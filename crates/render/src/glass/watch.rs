@@ -36,6 +36,19 @@ impl Eyes {
             Ok(Self { own, ctx })
         }
     }
+
+    /// Lets go of them for good. A driver keeps what a device had for the next one, until it is told to give it
+    /// back: that is for the caller, with [`Device::trim`].
+    pub fn end(self) {
+        // SAFETY: nobody else has them any more.
+        unsafe {
+            self.ctx.ClearState();
+            self.ctx.Flush();
+            if let Ok(d) = self.own.cast::<IDXGIDevice3>() {
+                d.Trim();
+            }
+        }
+    }
 }
 
 pub struct Watch {

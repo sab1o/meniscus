@@ -11,10 +11,11 @@ publish = false
 windows = "0.62"
 windows-core = "0.62"
 
+# Four minutes and a half to build: dev/env.sh has what takes seconds.
 [profile.release]
 opt-level = 3
-lto = "thin"
-codegen-units = 4
+lto = "fat"
+codegen-units = 1
 strip = true
 panic = "unwind"
 

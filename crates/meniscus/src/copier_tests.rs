@@ -320,6 +320,52 @@ fn copying() {
     }
 }
 
+#[test]
+fn neighbours_go_to_different_folders() {
+    let one = |d: usize, i: usize| One { from: PathBuf::from(format!("a/{d}/{i}")), to: PathBuf::from(format!("b/{d}/{i}")), size: 1, replace: false, rename: false, copied: false };
+    let files: Vec<One> = [5, 1, 0, 9, 3].into_iter().enumerate().flat_map(|(d, n)| (0..n).map(move |i| one(d, i))).collect();
+    let order = turns(&files, 3);
+    let mut all = order.clone();
+    all.sort_unstable();
+    assert_eq!(all, (0..files.len() as u32).collect::<Vec<_>>());
+    let folder = |i: u32| files[i as usize].to.parent().unwrap().to_path_buf();
+    assert!(folder(order[0]) != folder(order[1]) && folder(order[1]) != folder(order[2]) && folder(order[0]) != folder(order[2]));
+    assert_eq!(turns(&files, 2), (0..files.len() as u32).collect::<Vec<_>>());
+    assert!(turns(&[], 8).is_empty());
+}
+
+/// 10,000 small files, 4 KB each, in 100 folders, next to `robocopy /MT:16`:
+/// `cargo test -- --ignored --nocapture small_ones`.
+#[test]
+#[ignore = "a measurement"]
+fn small_ones() {
+    let t = Temp::new("small");
+    for i in 0..10_000 {
+        let at = t.at(&format!("from/small/{}", i / 100));
+        fs::create_dir_all(&at).unwrap();
+        fs::write(at.join(format!("file {i}.txt")), format!("{i} ").repeat(4096 / (i.to_string().len() + 1))).unwrap();
+    }
+    let mut took = [Vec::new(), Vec::new()];
+    for round in 0..3 {
+        for who in [round % 2, 1 - round % 2] {
+            let to = t.at(&format!("to/{round}-{who}"));
+            fs::create_dir_all(&to).unwrap();
+            let start = Instant::now();
+            if who == 1 {
+                let _ = std::process::Command::new("robocopy").args([&t.at("from/small"), &to]).args(["/E", "/MT:16", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]).output().unwrap();
+            } else {
+                fine(put(&[s(&t.at("from/small"))], &s(&to), false, Way::Both, false, None));
+            }
+            took[who].push(start.elapsed().as_secs_f32());
+            fs::remove_dir_all(&to).unwrap();
+        }
+    }
+    for (name, mut all) in ["ours", "robocopy"].iter().zip(took) {
+        all.sort_by(f32::total_cmp);
+        println!("{name}: median {:.2} s of {all:.2?}", all[1]);
+    }
+}
+
 /// Read by someone who does not let it go: copied, not removed, and another try only removes it.
 #[test]
 fn a_source_that_cannot_be_removed_stays_and_goes_later() {

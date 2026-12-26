@@ -1,11 +1,16 @@
-//! A window of files made ready before it is asked for: a process that has its libraries, the card's
-//! driver, the fonts and a hidden window, and waits to be told a folder. It becomes any other window of
-//! ours as well: Settings, Notepad, pictures, the task manager. Its memory is handed back while it
-//! waits, and it does nothing until it is told something.
+//! A window of files made ready before it is asked for: a process that has its libraries, the fonts and a
+//! hidden window, and waits to be told a folder. It becomes any other window of ours as well: Settings,
+//! Notepad, pictures, the task manager. It does nothing until it is told something.
+//!
+//! The card's driver alone takes as much memory as nine such processes, 55 MB of an NVIDIA card's, so it is loaded
+//! only once the dock says that something may be opened any moment ([`near`]), and a while after that this process
+//! makes room for one without it: a driver never quite leaves the process it was loaded in. Told a folder before
+//! the driver is there, it shows what a new window of files shows meanwhile (`first`).
 
 use super::*;
 use std::os::windows::process::CommandExt;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::os::windows::io::AsRawHandle;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Memory::{CreateMemoryResourceNotification, LowMemoryResourceNotification};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
@@ -14,17 +19,26 @@ use windows_core::PCWSTR;
 use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX2};
 
 /// Set on the window of the one that waits.
+#[cfg(not(test))]
 const MARK: PCWSTR = w!("meniscus.ready");
+#[cfg(test)]
+const MARK: PCWSTR = w!("meniscus.tested");
 /// The argument that starts it.
 pub const READY: &str = "--ready";
 /// With less of the memory free than this, in percent, none waits.
 const ROOM: u32 = 15;
 /// How long its making may go on behind it, in milliseconds.
 const SETTLE: u32 = 2000;
+/// How long it keeps the card's driver once nobody is near the dock any more.
+const KEEPS: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
+/// Something may be opened any moment.
+const NEAR: u32 = WM_APP + 70;
 
 thread_local! {
     /// Set while it waits: what it was told, once it was.
     static WAITS: RefCell<Option<Option<Vec<String>>>> = const { RefCell::new(None) };
+    /// When somebody was near last.
+    static CAME: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
 /// Set once this process was the one that waited: it hands nothing on.
@@ -84,6 +98,25 @@ pub fn start() {
     }
 }
 
+/// The pointer came near the dock, or a key went down that may open something: the one that waits gets ready
+/// for good. May be said as often as one likes, from any thread.
+pub fn near() {
+    static SAID: AtomicU32 = AtomicU32::new(0);
+    // SAFETY: a number.
+    let now = unsafe { windows::Win32::System::SystemInformation::GetTickCount() };
+    let last = SAID.load(Relaxed);
+    if last != 0 && now.wrapping_sub(last) < 2000 {
+        return;
+    }
+    SAID.store(now.max(1), Relaxed);
+    crate::helper::soon(|| {
+        if let Some(h) = find() {
+            // SAFETY: a post without pointers.
+            let _ = unsafe { PostMessageW(Some(h), NEAR, WPARAM(0), LPARAM(0)) };
+        }
+    });
+}
+
 /// Ends the one that waits.
 pub fn end() {
     if let Some(h) = find() {
@@ -109,6 +142,10 @@ pub(super) fn tells(hwnd: HWND, msg: u32, lparam: LPARAM) -> Option<LRESULT> {
             WAITS.set(Some(Some(told.split('\0').map(str::to_string).collect())));
             Some(LRESULT(1))
         }
+        NEAR => {
+            CAME.set(Some(Instant::now()));
+            Some(LRESULT(0))
+        }
         WM_CLOSE => {
             // SAFETY: our own window.
             let _ = unsafe { DestroyWindow(hwnd) };
@@ -125,18 +162,24 @@ pub(super) struct Made {
     pub surface: Surface,
 }
 
-pub(super) fn make(forced: Option<bool>) -> Result<Made> {
+/// What takes no driver.
+fn lean(forced: Option<bool>) -> Result<HWND> {
     crate::heaps::report("ready: start");
-    let dev = Device::new()?;
-    crate::heaps::report("ready: device");
     ui::paint::warm();
     crate::heaps::report("ready: letters");
     let (screen, scale) = crate::float::monitor();
     let (w, h) = ((1080.0 * scale) as i32, (690.0 * scale) as i32);
     let hwnd = window(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED, (screen.left, screen.top), (w, h))?;
-    let dark = forced.unwrap_or_else(style::dark);
-    crate::frame::dress(hwnd, dark);
+    crate::frame::dress(hwnd, forced.unwrap_or_else(style::dark));
     crate::heaps::report("ready: window");
+    Ok(hwnd)
+}
+
+/// The rest, with the driver.
+fn make(hwnd: HWND, dev: Device, forced: Option<bool>) -> Result<Made> {
+    let scale = crate::float::monitor().1;
+    let (w, h) = ((1080.0 * scale) as i32, (690.0 * scale) as i32);
+    let dark = forced.unwrap_or_else(style::dark);
     let surface = Surface::on(&dev, hwnd, w as u32, h as u32, 2)?;
     crate::heaps::report("ready: buffers");
     // Drawn once and not shown: shaders, letters and the usual pictures are made by it.
@@ -165,28 +208,61 @@ pub(super) fn run(forced: Option<bool>) -> Result<()> {
         return Ok(());
     }
     // SAFETY: COM of this thread, and its message loop.
-    let (made, args) = unsafe {
+    let (hwnd, made, args) = unsafe {
         OleInitialize(None)?;
         WAITS.set(Some(None));
-        let made = make(forced)?;
+        let hwnd = lean(forced)?;
         let _ = SetPriorityClass(GetCurrentProcess(), NORMAL_PRIORITY_CLASS);
         let low = CreateMemoryResourceNotification(LowMemoryResourceNotification)?;
-        SetPropW(made.hwnd, MARK, Some(HANDLE(1 as _)))?;
+        SetPropW(hwnd, MARK, Some(HANDLE(1 as _)))?;
         let mut msg = MSG::default();
+        let mut made: Option<Made> = None;
+        // The driver, on its way.
+        let mut comes: Option<std::thread::JoinHandle<Result<Device>>> = None;
         // Once what its making set going is over, its memory is handed back.
-        let mut settle = SETTLE;
+        let mut settles = true;
         let args = loop {
             if let Some(args) = WAITS.with_borrow_mut(|w| w.as_mut().and_then(Option::take)) {
                 break args;
             }
-            // Sleeps until a message is there, or memory runs low.
-            let woke = MsgWaitForMultipleObjects(Some(&[low]), false, settle, QS_ALLINPUT);
+            if let Some(dev) = comes.take_if(|c| c.is_finished()) {
+                // Where it cannot be had now, it is tried again when it is needed.
+                made = dev.join().ok().and_then(std::result::Result::ok).and_then(|dev| make(hwnd, dev, forced).ok());
+                if made.is_none() {
+                    CAME.set(None);
+                }
+                settles = true;
+                continue;
+            }
+            let came = CAME.get().map(|c| c.elapsed());
+            if made.is_none() && comes.is_none() && came.is_some_and(|c| c < KEEPS) {
+                comes = Some(std::thread::spawn(Device::new));
+            }
+            // Nobody came for so long: the next one waits without a driver.
+            if !settles && made.is_some() && came.is_none_or(|c| c >= KEEPS) {
+                let _ = RemovePropW(hwnd, MARK);
+                if !cfg!(test) && FindWindowW(w!("meniscus.Dock"), None).is_ok() {
+                    start();
+                }
+                return Ok(());
+            }
+            let left = match (settles, &made) {
+                (true, _) => SETTLE,
+                (_, Some(_)) => KEEPS.saturating_sub(came.unwrap_or_default()).as_millis() as u32 + 10,
+                _ => INFINITE,
+            };
+            // Sleeps until a message is there, the driver is, or memory runs low.
+            let both = [low, comes.as_ref().map_or(low, |c| HANDLE(c.as_raw_handle()))];
+            let woke = MsgWaitForMultipleObjects(Some(&both[..if comes.is_some() { 2 } else { 1 }]), false, left, QS_ALLINPUT);
             if woke == WAIT_OBJECT_0 {
                 return Ok(());
             }
-            if woke == WAIT_TIMEOUT {
-                rest(&made);
-                settle = INFINITE;
+            if woke == WAIT_TIMEOUT && settles {
+                match &made {
+                    Some(made) => rest(made),
+                    None => crate::lean::shed(),
+                }
+                settles = false;
             }
             while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 if msg.message == WM_QUIT {
@@ -198,11 +274,21 @@ pub(super) fn run(forced: Option<bool>) -> Result<()> {
         };
         WAITS.set(None);
         let _ = CloseHandle(low);
-        (made, args)
+        (hwnd, made, args)
     };
     let again = args.clone();
     BECAME.store(true, Relaxed);
-    let done = if args.first().is_some_and(|a| crate::OTHERS.contains(&a.as_str())) { become_other(forced, made, &args) } else { super::wake(forced, made, &args, true) };
+    let other = args.first().is_some_and(|a| crate::OTHERS.contains(&a.as_str()));
+    let done = match made {
+        Some(made) if !other => super::wake(forced, made, &args, true),
+        _ => {
+            let (dev, surface) = made.map(|m| (m.dev, m.surface)).unzip();
+            leave(hwnd, surface);
+            let done = if other { become_other(forced, &args) } else { super::fresh(forced, &args) };
+            drop(dev);
+            done
+        }
+    };
     // What cannot be done here, after a graphics driver's update say, is done the usual way.
     if done.is_err() {
         plain(&again);
@@ -210,9 +296,8 @@ pub(super) fn run(forced: Option<bool>) -> Result<()> {
     Ok(())
 }
 
-/// Another window of ours than one of files. The card's driver and the fonts stay for it.
-fn become_other(forced: Option<bool>, made: Made, args: &[String]) -> Result<()> {
-    let Made { hwnd, dev, surface } = made;
+/// The window that waited goes, and what is opened has its own.
+fn leave(hwnd: HWND, surface: Option<Surface>) {
     // SAFETY: our own window, on its own thread, which nobody has seen; and the messages it leaves.
     unsafe {
         drop(surface);
@@ -221,16 +306,49 @@ fn become_other(forced: Option<bool>, made: Made, args: &[String]) -> Result<()>
         while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {}
     }
     style::refresh();
+}
+
+/// Another window of ours than one of files.
+fn become_other(forced: Option<bool>, args: &[String]) -> Result<()> {
     super::another();
-    let done = crate::other(forced, args);
-    drop(dev);
-    done
+    crate::other(forced, args)
 }
 
 /// A new process that does not look for one that waits.
 fn plain(args: &[String]) {
     if let Ok(exe) = std::env::current_exe() {
         let _ = Command::new(exe).args(args).spawn();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Waits without the driver, has it once somebody was near, and goes when nobody came again.
+    #[test]
+    fn the_driver_is_there_only_while_somebody_is_near() {
+        let waits = std::thread::spawn(|| run(Some(true)).is_ok());
+        let until = |what: &str, yes: &dyn Fn() -> bool| {
+            let t = Instant::now();
+            while !yes() {
+                assert!(t.elapsed() < Duration::from_secs(20), "{what}");
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            t.elapsed()
+        };
+        // Without room in the memory none waits, and there is nothing to see.
+        until("it waits", &|| find().is_some() || waits.is_finished());
+        if waits.is_finished() {
+            return;
+        }
+        let before = crate::lean::commits() >> 20;
+        near();
+        let gone = until("it goes again", &|| waits.is_finished());
+        assert!(waits.join().unwrap());
+        assert!(gone >= KEEPS, "too soon: {gone:?}");
+        assert!(find().is_none());
+        println!("{before} MB before, {} with the driver, gone after {gone:.1?}", crate::lean::commits() >> 20);
     }
 }
 
@@ -251,7 +369,24 @@ pub fn timed(path: &str, say: &mut dyn FnMut(String)) -> Result<()> {
     };
     // SAFETY: COM of this thread.
     unsafe { OleInitialize(None)? };
-    let made = make(Some(true))?;
+    let hwnd = lean(Some(true))?;
+    crate::lean::shed();
+    crate::heaps::report("ready: without the driver");
+    // With MENISCUS_OPEN it is told the folder now, before anybody was near: see `mark`.
+    if std::env::var_os("MENISCUS_OPEN").is_some() {
+        std::thread::sleep(Duration::from_secs(1));
+        // SAFETY: a number.
+        let now = unsafe { windows::Win32::System::SystemInformation::GetSystemTimePreciseAsFileTime() };
+        super::mark(Box::leak(format!("since {}", u64::from(now.dwHighDateTime) << 32 | u64::from(now.dwLowDateTime)).into_boxed_str()));
+        leave(hwnd, None);
+        return super::fresh(Some(true), &["--files".to_string(), path.to_string()]);
+    }
+    let t = Instant::now();
+    let dev = Device::new()?;
+    let driver = t.elapsed();
+    crate::heaps::report("ready: device");
+    let made = make(hwnd, dev, Some(true))?;
+    say(format!("somebody near: the driver {:.0} ms, all ready after {:.0} ms", driver.as_secs_f64() * 1000.0, t.elapsed().as_secs_f64() * 1000.0));
     std::thread::sleep(Duration::from_millis(u64::from(SETTLE)));
     rest(&made);
     std::thread::sleep(Duration::from_secs(1));

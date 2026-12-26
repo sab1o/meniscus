@@ -51,7 +51,8 @@ pub fn have_windows(on: bool) {
     let _ = unsafe { SystemParametersInfoW(SPI_SETANIMATION, a.cbSize, Some((&raw mut a).cast()), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
 }
 
-fn ours() -> bool {
+/// Whether windows fade by our own setting.
+pub fn ours() -> bool {
     render::style::motion() && !windows_does()
 }
 

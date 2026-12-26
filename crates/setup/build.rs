@@ -1,8 +1,8 @@
-//! Puts what is installed into the setup, as it is: `MENISCUS_PAYLOAD` names the folder with Meniscus.exe and
+//! Puts what is installed into the setup, packed with zlib, less than half as large: `MENISCUS_PAYLOAD` names the folder with Meniscus.exe and
 //! meniscus_dialog.dll, `licenses/` comes from beside the crates. Without it the setup still builds, and says when it
 //! is run that there is nothing in it.
 
-use std::{env, fs, path::Path, path::PathBuf, process::Command};
+use std::{env, fs, io::Write, path::Path, path::PathBuf, process::Command};
 
 include!("../meniscus/icon.rs");
 
@@ -17,7 +17,12 @@ fn main() {
         let mut add = |name: &str, at: &Path| {
             println!("cargo:rerun-if-changed={}", at.display());
             assert!(at.is_file(), "{} is not there", at.display());
-            all += &format!("    ({name:?}, include_bytes!({:?})),\n", at.canonicalize().expect("a full path"));
+            let bytes = fs::read(at).expect("read what is installed");
+            let mut zip = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+            zip.write_all(&bytes).expect("pack");
+            let packed = out.join(format!("{}.z", name.replace('\\', "_")));
+            fs::write(&packed, zip.finish().expect("pack")).expect("write what is packed");
+            all += &format!("    ({name:?}, {}, include_bytes!({packed:?})),\n", bytes.len());
         };
         for name in ["Meniscus.exe", "meniscus_dialog.dll"] {
             add(name, &from.join(name));
@@ -28,7 +33,7 @@ fn main() {
             add(&format!(r"licenses\{}", at.file_name().expect("a name").to_string_lossy()), &at);
         }
     }
-    fs::write(out.join("payload.rs"), format!("/// Each file by its place in the folder of Meniscus.\npub const PAYLOAD: &[(&str, &[u8])] = &[\n{all}];\n")).expect("write payload.rs");
+    fs::write(out.join("payload.rs"), format!("/// Each file by its place in the folder of Meniscus, how large it is, and what it is, packed.\npub const PAYLOAD: &[(&str, usize, &[u8])] = &[\n{all}];\n")).expect("write payload.rs");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }

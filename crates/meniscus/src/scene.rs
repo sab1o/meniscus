@@ -1180,6 +1180,11 @@ impl Scene {
     }
 
     /// Whether something of the desktop lies there.
+    /// Whether the pointer is on something that lies on the desktop.
+    pub fn on_file(&self, at: Option<Point>) -> bool {
+        at.is_some_and(|p| self.lies(p))
+    }
+
     fn lies(&self, p: Point) -> bool {
         self.icon_hits.iter().any(|r| inside(p, *r))
     }

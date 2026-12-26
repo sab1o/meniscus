@@ -637,6 +637,84 @@ mod tests {
     use super::*;
     use crate::glass::board::Board;
 
+    /// How long the card takes over one frame of a sheet that melts into its button, and over one that rests, and what
+    /// they look like: with MENISCUS_GLASS naming a folder the pictures are kept there, or compared where they are.
+    #[test]
+    #[ignore = "a measurement"]
+    fn melting() {
+        const SIZE: (u32, u32) = (1100, 1000);
+        let dev = Device::new().unwrap();
+        let gpu = Gpu::new(&dev).unwrap();
+        let px: Vec<u8> = (0..SIZE.0 * SIZE.1).flat_map(|i| { let (x, y) = (i % SIZE.0, i / SIZE.0); [(x / 5) as u8, (y / 4) as u8, if (x / 40 + y / 40) % 2 == 0 { 220 } else { 40 }, 255] }).collect();
+        let behind = Canvas::of_pixels(&dev, SIZE.0, SIZE.1, &px).unwrap();
+        let face = Canvas::of_pixels(&dev, 900, 800, &px[..900 * 800 * 4]).unwrap();
+        let folder = std::env::var_os("MENISCUS_GLASS").map(std::path::PathBuf::from);
+        for (name, gaussian, bend, soft) in [("rests", 0.0, 0.0, 0.0), ("melts a little", 4.0, 0.0, 0.0), ("melts", 14.0, -9.0, 0.0), ("melts, soft contents", 24.0, -9.0, 6.0)] {
+            let look = Recipe::regular(300.0, true);
+            let frame = Frame {
+                sheet: [550.0, 450.0, 440.0, 380.0],
+                button: [300.0, 900.0, 60.0, 24.0],
+                outline: [28.0, 24.0, gaussian, 1.0],
+                refraction: look.refraction,
+                face: look.face,
+                fill: look.fill,
+                shade: [look.shadow[0], look.shadow[1], look.shadow[2], 1.0],
+                behind: [0.0, 0.0, SIZE.0 as f32, SIZE.1 as f32],
+                from_map: [240.0, 876.0, 1.0, 1.0],
+                into_map: [110.0, 70.0, 1.0, 1.0],
+                fade: [0.0, 0.0, 0.9, soft],
+                bend: [bend, 30.0, 8.0, 0.0],
+                ..Default::default()
+            };
+            let target = texture(&dev, SIZE.0, SIZE.1, false).unwrap();
+            let faces = [Some(&behind.shown), None, Some(&face.shown)];
+            gpu.draw(&target, SIZE, &frame, faces).unwrap();
+            // SAFETY: queries of the device, on this thread alone.
+            let mut took: Vec<f64> = unsafe {
+                let ctx = dev.d3d().GetImmediateContext().unwrap();
+                let query = |kind| {
+                    let mut q = None;
+                    dev.d3d().CreateQuery(&D3D11_QUERY_DESC { Query: kind, MiscFlags: 0 }, Some(&mut q)).unwrap();
+                    q.unwrap()
+                };
+                let (all, a, b) = (query(D3D11_QUERY_TIMESTAMP_DISJOINT), query(D3D11_QUERY_TIMESTAMP), query(D3D11_QUERY_TIMESTAMP));
+                (0..60)
+                    .map(|_| {
+                        ctx.Begin(&all);
+                        ctx.End(&a);
+                        for _ in 0..8 {
+                            gpu.draw(&target, SIZE, &frame, faces).unwrap();
+                        }
+                        ctx.End(&b);
+                        ctx.End(&all);
+                        let (mut from, mut to, mut rate) = (0u64, 0u64, D3D11_QUERY_DATA_TIMESTAMP_DISJOINT::default());
+                        while ctx.GetData(&all, Some((&raw mut rate).cast()), size_of_val(&rate) as u32, 0).is_err() || rate.Frequency == 0 {}
+                        let _ = ctx.GetData(&a, Some((&raw mut from).cast()), 8, 0);
+                        let _ = ctx.GetData(&b, Some((&raw mut to).cast()), 8, 0);
+                        (to - from) as f64 / rate.Frequency as f64 * 1e6 / 8.0
+                    })
+                    .collect()
+            };
+            took.sort_by(f64::total_cmp);
+            let mut same = String::new();
+            if let Some(folder) = &folder {
+                let mut view = None;
+                // SAFETY: a view of our own texture.
+                unsafe { dev.d3d().CreateShaderResourceView(&target, None, Some(&mut view)) }.unwrap();
+                let got = Canvas { shown: Shown { view: view.unwrap(), size: SIZE } }.read(&dev).unwrap();
+                let file = folder.join(format!("{name}.raw"));
+                match std::fs::read(&file) {
+                    Ok(was) => {
+                        let off: Vec<u8> = got.iter().zip(&was).map(|(a, b)| a.abs_diff(*b)).collect();
+                        same = format!("; {} of {} values differ, by {} at most", off.iter().filter(|o| **o > 0).count(), off.len(), off.iter().max().unwrap());
+                    }
+                    Err(_) => std::fs::write(file, got).unwrap(),
+                }
+            }
+            println!("{name}: median {:.0} us, 95 % {:.0}{same}", took[30], took[56]);
+        }
+    }
+
     /// At any scale of the screen the foot comes back to the last bit, and the rest as it was a quarter as large.
     #[test]
     fn what_was_kept_small_comes_back() {

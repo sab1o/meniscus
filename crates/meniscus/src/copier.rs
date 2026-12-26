@@ -217,12 +217,13 @@ struct Planner {
 
 impl Planner {
     /// One thing and all below it. Links are left where they are: following one can go in circles.
-    fn walk(&mut self, from: PathBuf, to: PathBuf, meta: &Metadata, replace: bool, rename: bool) {
+    /// `new`: the folder it goes to is not there yet, so nothing can be in the way.
+    fn walk(&mut self, from: PathBuf, to: PathBuf, meta: &Metadata, new: bool, replace: bool, rename: bool) {
         if meta.file_type().is_symlink() {
             self.wrong.push(format!("\u{201c}{}\u{201d} is a link and was left out.", named(&from)));
             return;
         }
-        let there = fs::symlink_metadata(&to).ok();
+        let there = if new { None } else { fs::symlink_metadata(&to).ok() };
         if let Some(t) = &there
             && (t.is_dir() != meta.is_dir() || meta.is_dir() && t.file_type().is_symlink())
         {
@@ -239,7 +240,7 @@ impl Planner {
         match inside {
             Ok(all) => {
                 for (name, meta) in all {
-                    self.walk(from.join(&name), to.join(&name), &meta, replace, rename);
+                    self.walk(from.join(&name), to.join(&name), &meta, there.is_none(), replace, rename);
                 }
             }
             Err(e) => self.wrong.push(said(&e, &from)),
@@ -292,7 +293,7 @@ fn plan(files: &[String], into: &str, cut: bool, way: Way, apart: bool) -> std::
             p.plan.fresh.push((from.clone(), to.clone()));
         }
         let rename = cut && !apart && volume(from.parent().unwrap_or(from)) == at;
-        p.walk(from.clone(), to, meta, replace, rename);
+        p.walk(from.clone(), to, meta, false, replace, rename);
     }
     Ok(p)
 }
@@ -344,6 +345,7 @@ unsafe extern "system" fn progress(_: i64, done: i64, _: i64, _: i64, _: u32, _:
     COPYPROGRESSROUTINE_PROGRESS(if going.goes_on() { 0 } else { CANCEL })
 }
 
+/// By Windows' own call, small files too: written by ourselves they take twice as long, as each is then looked at anew.
 fn copy(from: &Path, to: &Path, going: &mut Going) -> Result<()> {
     // SAFETY: two paths and a `Going` that outlive the call, which calls back on this thread.
     unsafe { CopyFileExW(&long(from), &long(to), Some(progress), Some((going as *mut Going).cast()), None, COPY_FILE_FAIL_IF_EXISTS) }.map_err(win)
@@ -407,15 +409,16 @@ fn one_file(one: &mut One, cut: bool, job: Option<&Job>) -> Result<()> {
         }
         return remove_source(one, &was);
     }
-    let old = fs::symlink_metadata(&one.to).ok();
-    if old.as_ref().is_some_and(|m| m.permissions().readonly()) && one.replace {
+    // Only what may be written over is looked at: all else says so itself if it is there.
+    let old = if one.replace { fs::symlink_metadata(&one.to).ok() } else { None };
+    if old.as_ref().is_some_and(|m| m.permissions().readonly()) {
         return Err(Error::from_raw_os_error(5));
     }
     if one.rename {
         return rename(&one.from, &one.to, one.replace);
     }
-    let was = fs::symlink_metadata(&one.from)?;
-    if old.is_some() && one.replace {
+    let was = if cut { Some(fs::symlink_metadata(&one.from)?) } else { None };
+    if old.is_some() {
         // Whole beside the old one first, then in its place in one step.
         let part = one.to.with_file_name(format!(".~copy-{}-{}.part", std::process::id(), serial()));
         let done = copy(&one.from, &part, &mut going).and_then(|()| {
@@ -431,7 +434,7 @@ fn one_file(one: &mut One, cut: bool, job: Option<&Job>) -> Result<()> {
         copy(&one.from, &one.to, &mut going)?;
     }
     one.copied = cut;
-    if cut { remove_source(one, &was) } else { Ok(()) }
+    was.map_or(Ok(()), |was| remove_source(one, &was))
 }
 
 /// A folder like `from`: its attributes and streams with it.
@@ -458,6 +461,41 @@ fn keep_times(from: &Path, to: &Path) {
     }
 }
 
+/// The order in which files are begun, so that `at_once` neighbours lie in different folders where there are as many.
+/// Two at a time is for drives that seek, which want one folder after the other.
+fn turns(files: &[One], at_once: usize) -> Vec<u32> {
+    let mut runs: Vec<std::ops::Range<u32>> = Vec::new();
+    for (i, f) in files.iter().enumerate() {
+        let i = i as u32;
+        match runs.last_mut() {
+            Some(r) if files[r.start as usize].to.parent() == f.to.parent() => r.end = i + 1,
+            _ => runs.push(i..i + 1),
+        }
+    }
+    if at_once <= 2 || runs.len() < 2 {
+        return (0..files.len() as u32).collect();
+    }
+    // As many folders as there are hands are open at a time; one that is done makes room for the next.
+    let mut waiting = runs.into_iter();
+    let mut open: Vec<_> = waiting.by_ref().take(at_once).collect();
+    let mut order = Vec::with_capacity(files.len());
+    while !open.is_empty() {
+        let mut i = 0;
+        while i < open.len() {
+            order.extend(open[i].next());
+            if !open[i].is_empty() {
+                i += 1;
+            } else if let Some(r) = waiting.next() {
+                open[i] = r;
+                i += 1;
+            } else {
+                open.remove(i);
+            }
+        }
+    }
+    order
+}
+
 impl Plan {
     /// Does it. What fails is noted and the rest goes on.
     pub fn run(&self, job: Option<&Arc<Job>>, at_once: usize) -> Done {
@@ -479,9 +517,11 @@ impl Plan {
         }
         let next = AtomicUsize::new(0);
         let failed = Mutex::new(Vec::new());
+        // Making files in one folder is done one after the other by Windows: each goes to a folder of its own.
+        let turns = turns(&self.files, at_once);
         let work = || {
-            while let Some(one) = self.files.get(next.fetch_add(1, Relaxed)) {
-                let mut one = one.clone();
+            while let Some(one) = turns.get(next.fetch_add(1, Relaxed)) {
+                let mut one = self.files[*one as usize].clone();
                 if let Err(e) = one_file(&mut one, self.cut, job) {
                     if job.is_some_and(Job::ended) {
                         return;

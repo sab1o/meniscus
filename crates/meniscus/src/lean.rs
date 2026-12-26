@@ -75,11 +75,16 @@ fn forget() {
     TWICE.store(false, Relaxed);
 }
 
+/// Whether nothing moved for a while.
+pub fn still() -> bool {
+    // SAFETY: a number.
+    unsafe { GetTickCount() }.wrapping_sub(MOVED.load(Relaxed)) > REST
+}
+
 /// The same from a thread beside the windows, once work nobody waited for is done: at once, unless something moves.
 pub fn aside() {
     forget();
-    // SAFETY: a number.
-    if unsafe { GetTickCount() }.wrapping_sub(MOVED.load(Relaxed)) > REST && !short() {
+    if still() && !short() {
         shed();
     }
 }

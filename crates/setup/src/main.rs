@@ -50,6 +50,21 @@ mod setup {
         RemoveNow,
     }
 
+    /// What the setup carries, as it is installed. zlib checks its sum.
+    fn unpacked(files: &[(&'static str, usize, &[u8])]) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+        use std::io::Read;
+        files
+            .iter()
+            .map(|(name, size, packed)| {
+                let mut bytes = Vec::with_capacity(*size);
+                match flate2::read::ZlibDecoder::new(*packed).read_to_end(&mut bytes) {
+                    Ok(n) if n == *size => Ok((*name, bytes)),
+                    _ => Err("This setup is damaged. Get it again from where you found it.".into()),
+                }
+            })
+            .collect()
+    }
+
     /// The PC, or two folders of a test in its place: then nothing is closed or started, and Windows is told nothing.
     struct Pc {
         to: PathBuf,
@@ -102,7 +117,10 @@ mod setup {
             let done = match asked.what {
                 What::Install | What::Update => {
                     let own = std::env::current_exe().and_then(std::fs::read).map_err(|e| format!("The setup could not read itself: {e}"))?;
-                    pc.install(PAYLOAD, &own, asked.what == What::Update, asked.away)
+                    // Before anything is touched: a setup that came broken says so and changes nothing.
+                    let files = unpacked(PAYLOAD)?;
+                    let files: Vec<_> = files.iter().map(|(name, bytes)| (*name, &bytes[..])).collect();
+                    pc.install(&files, &own, asked.what == What::Update, asked.away)
                 }
                 What::Remove => pc.moves_away(asked.quiet).unwrap_or_else(|| pc.remove()),
                 What::RemoveNow => pc.remove(),
@@ -274,7 +292,7 @@ mod setup {
             swap::remove(&self.to.join(DLL))?;
             let _ = swap::remove(&setup);
             let texts = self.to.join("licenses");
-            for (name, _) in PAYLOAD.iter().filter(|p| p.0.starts_with("licenses")) {
+            for (name, ..) in PAYLOAD.iter().filter(|p| p.0.starts_with("licenses")) {
                 let _ = std::fs::remove_file(self.to.join(name));
             }
             // What the user put there keeps its folder.
@@ -373,8 +391,24 @@ mod setup {
         /// With what a release carries: MENISCUS_PAYLOAD was set when this was built.
         #[test]
         fn it_carries_all_or_nothing() {
-            let has = |name: &str| PAYLOAD.iter().any(|p| p.0 == name && !p.1.is_empty());
-            assert!(PAYLOAD.is_empty() || has(EXE) && has(DLL));
+            let files = unpacked(PAYLOAD).unwrap();
+            let has = |name: &str| files.iter().any(|p| p.0 == name && p.1.starts_with(b"MZ"));
+            assert!(files.is_empty() || has(EXE) && has(DLL));
+        }
+
+        #[test]
+        fn a_broken_one_is_not_unpacked() {
+            use std::io::Write;
+            let what = b"what is installed ".repeat(1000);
+            let mut zip = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+            zip.write_all(&what).unwrap();
+            let mut zip = zip.finish().unwrap();
+            assert_eq!(unpacked(&[("a", what.len(), &zip)]).unwrap(), [("a", what.clone())]);
+            assert!(unpacked(&[("a", what.len() + 1, &zip)]).is_err());
+            assert!(unpacked(&[("a", what.len(), &zip[..zip.len() - 6])]).is_err());
+            // The sum at its end is of something else.
+            *zip.last_mut().unwrap() ^= 1;
+            assert!(unpacked(&[("a", what.len(), &zip)]).is_err());
         }
     }
 }

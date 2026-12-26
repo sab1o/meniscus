@@ -1,0 +1,71 @@
+rest 800
+shot 1-desktop
+point 1500 300
+rest 500
+win
+rest 1500
+shot 2-launcher
+key 1B
+rest 700
+click 1865 1047
+rest 1500
+shot 5-control
+key 1B
+rest 700
+cover
+run --files "C:\Users\Public\Documents\Weekend project"
+rest 1500
+place Files 410 90 1100 760
+rest 1200
+point 1700 300
+rest 400
+shot 3-files
+right 1005 400
+rest 1000
+shot 6-menu
+key 1B
+rest 500
+close
+cover
+run --tasks
+rest 2500
+place Tasks 410 90 1100 760
+rest 800
+click 518 272
+point 1700 300
+rest 9000
+shot 4-tasks
+close
+cover
+point 1300 700
+rest 400
+film a 460 0 1000 1080
+rest 300
+glide 1060 1047 500
+glide 925 1047 450
+glide 830 1047 350
+rest 150
+win
+rest 1000
+glide 1150 620 500
+type 72 f to c
+rest 1500
+key 1B
+rest 300
+key 1B
+rest 900
+cut
+cover
+point 1500 700
+rest 400
+film b 920 0 1000 1080
+rest 300
+glide 1865 1047 700
+rest 150
+click 1865 1047
+rest 1100
+glide 1700 760 600
+rest 700
+key 1B
+rest 900
+cut

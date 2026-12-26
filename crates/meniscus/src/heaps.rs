@@ -174,7 +174,7 @@ pub fn rest(dark: bool) -> windows_core::Result<()> {
     let play = |s: &mut Scene, on: &Surface, frames: usize| -> windows_core::Result<()> {
         for _ in 0..frames {
             s.frame(1.0 / 120.0)?;
-            s.ui.board.show(on)?;
+            if on.narrowed().is_some() { s.ui.board.widen(on, 0)? } else { s.ui.board.show(on)? }
         }
         Ok(())
     };
@@ -188,6 +188,37 @@ pub fn rest(dark: bool) -> windows_core::Result<()> {
     drop(photo);
     pump(1500);
     say("at rest");
+    // As the dock rests, with what looks behind a menu ready, and once that is let go of.
+    let rests = |all: &mut Vec<(Scene, Surface)>, what: &str| {
+        for (s, on) in all.iter_mut() {
+            // Panels on their way out.
+            let _ = play(s, on, 120);
+            if s.dock_only && let Some(top) = s.low() {
+                let _ = s.ui.board.narrow(on, top);
+            }
+            if let Some((wall, boxes)) = s.plain() {
+                let _ = s.ui.board.share(on, &wall.0, &boxes);
+            }
+            s.rest();
+        }
+        let eyes = render::glass::Eyes::new(&dev);
+        for _ in 0..4 {
+            pump(400);
+            all.iter().for_each(|s| s.1.let_go());
+            dev.trim();
+        }
+        crate::lean::shed();
+        pump(500);
+        say(&format!("{what}, ready to look behind a menu"));
+        if let Ok(eyes) = eyes {
+            eyes.end();
+        }
+        dev.trim();
+        crate::lean::shed();
+        pump(700);
+        say(&format!("{what}, with nothing ready"));
+    };
+    rests(&mut all, "handed back");
     let gn = 1;
     let to: HWND = hidden()?;
     menu::worker::send(menu::worker::Job::Fill { gn, reply: to.0 as isize, owner: to.0 as isize });
@@ -216,6 +247,7 @@ pub fn rest(dark: bool) -> windows_core::Result<()> {
     }
     pump(1500);
     say("a while later");
+    rests(&mut all, "after the launcher and menus");
     // What is typed into the launcher shows other lines and other icons at every letter.
     for word in ["win", "read", "note", "set", "chro", "sys", "log", "data"] {
         for (s, on) in all.iter_mut().filter(|s| s.0.dock_only) {
@@ -234,6 +266,7 @@ pub fn rest(dark: bool) -> windows_core::Result<()> {
     }
     pump(500);
     say("searched");
+    rests(&mut all, "after searches");
     if std::env::var_os("MENISCUS_QUIET").is_some() {
         pump(23_000);
         say("not searched for a while");
@@ -472,7 +505,7 @@ pub fn mem(dark: bool) -> windows_core::Result<()> {
     println!("device alone: card {:.1} MB, near {:.1} MB", at.0, at.1);
     let mut step = |what: &str| {
         let now = held();
-        println!("{what}: card {:+.1} MB, near {:+.1} MB (card {:.1})", now.0 - at.0, now.1 - at.1, now.0);
+        println!("{what}: card {:+.1} MB, near {:+.1} MB (card {:.1}, own {:.0})", now.0 - at.0, now.1 - at.1, now.0, crate::lean::commits() as f64 / 1048576.0);
         at = now;
     };
     let ms = |t: Instant| t.elapsed().as_secs_f64() * 1000.0;

@@ -214,6 +214,17 @@ fn window(how: WINDOW_EX_STYLE, (x, y): (i32, i32), (w, h): (i32, i32)) -> Resul
     }
 }
 
+/// Whether it has the frame that is never drawn.
+fn framed(hwnd: HWND, on: bool) {
+    // SAFETY: the style of our own window.
+    unsafe {
+        let frame = (WS_CAPTION.0 | WS_THICKFRAME.0) as isize;
+        let is = GetWindowLongPtrW(hwnd, GWL_STYLE) & !frame;
+        SetWindowLongPtrW(hwnd, GWL_STYLE, if on { is | frame } else { is });
+        let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 pub fn run(forced: Option<bool>, args: &[String]) -> Result<()> {
     // SAFETY: before anything of this process asks for sizes.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -229,6 +240,11 @@ pub fn run(forced: Option<bool>, args: &[String]) -> Result<()> {
         mark(Box::leak(format!("since {t}").into_boxed_str()));
     }
     mark("run");
+    fresh(forced, args)
+}
+
+/// A window with nothing made ready for it but, maybe, this process.
+fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
     let conf = config::Config::load();
     let Asked { path, marked, naming, resumed } = asked(args, &conf);
     // While the window is made, the folder is read, the fonts are loaded and the card's driver, which takes
@@ -274,6 +290,11 @@ pub fn run(forced: Option<bool>, args: &[String]) -> Result<()> {
         crate::frame::dress(hwnd, forced.unwrap_or_else(style::dark));
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         mark("window");
+        // Windows would paint its old frame and title over the picture while the window fades in.
+        let bare = quick.is_some() && crate::appear::ours();
+        if bare {
+            framed(hwnd, false);
+        }
         // Only where a picture is there to come: without one it opens with its first frame.
         let shown = quick.is_some() && key.kept(&conf) && crate::appear::open_unseen(hwnd);
         mark("unseen");
@@ -329,6 +350,10 @@ pub fn run(forced: Option<bool>, args: &[String]) -> Result<()> {
         mark("page");
         with(Window::draw);
         mark("first frame");
+        // The page lies over it from here on.
+        if bare {
+            framed(hwnd, true);
+        }
         if there.is_none() {
             crate::appear::open(hwnd);
         }

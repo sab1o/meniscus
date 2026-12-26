@@ -30,7 +30,37 @@ Texture2D into_face : register(t2);
 SamplerState smooth_clamp : register(s0);
 
 static const float SPAN = 1.516390;
-static const float TURN = 2.39996323; // the golden angle
+// Where the samples lie: spirals by the golden angle (2.39996323), the first two spread as a gaussian of 1, the
+// third over a disc of 1 with what each counts.
+static const float2 MELT[44] = {
+    float2(0.1511866, 0.0000000), float2(-0.1942111, 0.1779133), float2(0.0299032, -0.3407319), float2(0.2477290, 0.3231186),
+    float2(-0.4574181, -0.0809108), float2(0.4360369, -0.2773710), float2(-0.1467849, 0.5460326), float2(-0.2817777, -0.5425459),
+    float2(0.6154625, 0.2247659), float2(-0.6447008, 0.2661231), float2(0.3129833, -0.6688272), float2(0.2329611, 0.7427168),
+    float2(-0.7073620, -0.4099307), float2(0.8361428, -0.1838236), float2(-0.5142824, 0.7315138), float2(-0.1197683, -0.9242438),
+    float2(0.7413576, 0.6248169), float2(-1.0061603, 0.0416079), float2(0.7403866, -0.7367836), float2(-0.0499857, 1.0809877),
+    float2(-0.7175881, -0.8599103), float2(1.1478230, 0.1544380), float2(-0.9823838, 0.6835170), float2(0.2712642, -1.2057965),
+    float2(0.6342809, 1.1069047), float2(-1.2540990, -0.4000918), float2(1.2327180, -0.5695470), float2(-0.5407141, 1.2920088),
+    float2(-0.4889082, -1.3592895), float2(1.3189269, 0.6931910), float2(-1.4864313, 0.3918185), float2(0.8580288, -1.3344319),
+    float2(0.2774713, 1.6145262), float2(-1.3383802, -1.0365169), float2(1.7449631, -0.1445666), float2(-1.2314102, 1.3311183),
+    float2(0.0091766, -1.8810872), float2(1.3140079, 1.4485020), float2(-2.0306315, -0.1881985), float2(1.7010274, -1.2910191),
+    float2(-0.4027271, 2.2137444), float2(-1.2755651, -2.0270006), float2(2.5070634, 0.6870822), float2(-2.6623294, 1.3662635)
+};
+static const float2 SOFT[28] = {
+    float2(0.1898342, 0.0000000), float2(-0.2446905, 0.2241565), float2(0.0378112, -0.4308392), float2(0.3144298, 0.4101179),
+    float2(-0.5829040, -0.1031075), float2(0.5580141, -0.3549629), float2(-0.1886920, 0.7019248), float2(-0.3639588, -0.7007805),
+    float2(0.7990197, 0.2918007), float2(-0.8415442, 0.3473772), float2(0.4109355, -0.8781453), float2(0.3077954, 0.9813003),
+    float2(-0.9409461, -0.5452975), float2(1.1204611, -0.2463302), float2(-0.6947006, 0.9881401), float2(-0.1632112, -1.2594895),
+    float2(1.0200873, 0.8597307), float2(-1.3993962, 0.0578694), float2(1.0422023, -1.0371305), float2(-0.0713247, 1.5424621),
+    float2(-1.0399645, -1.2462250), float2(1.6937735, 0.2278948), float2(-1.4809415, 1.0304005), float2(0.4196777, -1.8655093),
+    float2(1.0139178, 1.7694219), float2(-2.0941539, -0.6680922), float2(2.1963066, -1.0147493), float2(-1.0954005, 2.6174035)
+};
+static const float2 DISC[16] = {
+    float2(0.1767767, 0.0000000), float2(-0.2257722, 0.2068258), float2(0.0345581, -0.3937712), float2(0.2845712, 0.3711728),
+    float2(-0.5222232, -0.0923739), float2(0.4946954, -0.3146847), float2(-0.1654659, 0.6155250), float2(-0.3155615, -0.6075944),
+    float2(0.6846422, 0.2500302), float2(-0.7122561, 0.2940090), float2(0.3433545, -0.7337286), float2(0.2537302, 0.8089320),
+    float2(-0.7647459, -0.4431859), float2(0.8971340, -0.1972324), float2(-0.5475069, 0.7787722), float2(-0.1264868, -0.9760897)
+};
+static const float COUNTS[16] = { 0.1358944, 0.1199264, 0.1058347, 0.0933988, 0.0824241, 0.0727390, 0.0641920, 0.0566492, 0.0499928, 0.0441185, 0.0389344, 0.0343595, 0.0303221, 0.0267592, 0.0236149, 0.0208401 };
 
 float4 vertex(uint id : SV_VertexID) : SV_Position {
     // Clockwise: the default rasterizer drops the other side.
@@ -42,8 +72,12 @@ float circular(float2 u) {
     return length(max(SPAN * u - SPAN + 1.0, 0.0)) / SPAN + 1.0 - 1.0 / SPAN;
 }
 
-// Distance to one rounded rectangle, then the outward direction.
-float3 plate(float2 at, float4 s, float r, float oval) {
+// Distance to one rounded rectangle, then the outward direction, and that direction half way to an ellipse's.
+struct Edge {
+    float d;
+    float2 n, oval;
+};
+Edge plate(float2 at, float4 s, float r) {
     float2 p = at - s.xy, h = s.zw;
     float2 side = float2(p.x < 0.0 ? -1.0 : 1.0, p.y < 0.0 ? -1.0 : 1.0);
     r = max(r, 0.01);
@@ -62,35 +96,48 @@ float3 plate(float2 at, float4 s, float r, float oval) {
     float2 o = max(q, 0.0);
     float2 n = dot(o, o) > 0.0 ? normalize(o) : (q.x > q.y ? float2(1.0, 0.0) : float2(0.0, 1.0));
     n *= side;
-    if (oval > 0.0) {
+    Edge out_;
+    out_.d = min(max(q.x, q.y), 0.0) + extent * edge;
+    out_.n = n;
+    out_.oval = n;
+    // Only contents that bend ask for it.
+    [branch] if (bend.x < -0.002) {
         float2 e = float2(p.x, h.x * p.y / max(h.y, 0.001));
-        if (dot(e, e) > 0.0) n = normalize(lerp(n, normalize(e), oval) + 1e-5);
+        if (dot(e, e) > 0.0) out_.oval = normalize(lerp(n, normalize(e), 0.5) + 1e-5);
     }
-    return float3(min(max(q.x, q.y), 0.0) + extent * edge, n);
+    return out_;
 }
 
-float3 nearer(float2 p, float oval) {
-    float3 a = plate(p, sheet_, outline.x, oval);
-    if (button_.z <= 0.0) return a;
-    float3 b = plate(p, button_, outline.y, oval);
-    return a.x < b.x ? a : b;
+Edge nearer(float2 p) {
+    Edge a = plate(p, sheet_, outline.x);
+    if (button_.z > 0.0) {
+        Edge b = plate(p, button_, outline.y);
+        if (b.d <= a.d) a = b;
+    }
+    return a;
 }
 
 // The outline with both shapes melted together.
-float3 melted(float2 p, float oval) {
-    const uint N = 44;
-    float3 sum = 0.0;
-    [loop] for (uint i = 0; i < N; i++) {
-        float2 way;
-        sincos(i * TURN, way.y, way.x);
-        sum += nearer(p + way * outline.z * sqrt(-2.0 * log(1.0 - (i + 0.5) / N)), oval);
+Edge melted(float2 p) {
+    Edge sum = (Edge)0;
+    [loop] for (uint i = 0; i < 44; i++) {
+        Edge e = nearer(p + MELT[i] * outline.z);
+        sum.d += e.d;
+        sum.n += e.n;
+        sum.oval += e.oval;
     }
-    return float3(sum.x / N, sum.yz / max(length(sum.yz), 0.0001));
+    sum.d /= 44.0;
+    sum.n /= max(length(sum.n), 0.0001);
+    sum.oval /= max(length(sum.oval), 0.0001);
+    return sum;
 }
 
-float3 field(float2 p, float oval) {
-    float3 f = nearer(p, oval);
-    [branch] if (outline.z >= 0.25) f = melted(p, oval);
+// The outline, exact from `deep` pixels inside to `far` outside of it. Beyond, nothing asks for more than on which
+// side a pixel is: no sample lies more than three gaussians away, so there is nothing to melt.
+Edge field(float2 p, float deep, float far) {
+    Edge f = nearer(p);
+    float reach = 3.3 * outline.z + 2.0;
+    [branch] if (outline.z >= 0.25 && f.d > -deep - reach && f.d < far + reach) f = melted(p);
     return f;
 }
 
@@ -108,15 +155,8 @@ float3 body(float2 p, float d, float2 n) {
     float radius = refraction.z * dpi;
     float3 col = 0.0;
     if (radius > 0.5) {
-        float lod = max(log2(radius * 0.55), 0.0), sum = 0.0;
-        [loop] for (uint i = 0; i < 16; i++) {
-            float g = (i + 0.5) / 16.0, w = exp(-2.0 * g);
-            float2 way;
-            sincos(i * TURN, way.y, way.x);
-            col += look(at + way * sqrt(g) * radius * 1.7, lod) * w;
-            sum += w;
-        }
-        col /= sum;
+        float lod = max(log2(radius * 0.55), 0.0);
+        [loop] for (uint i = 0; i < 16; i++) col += look(at + DISC[i] * radius * 1.7, lod) * COUNTS[i];
     } else {
         col = look(at, 0.0);
     }
@@ -165,11 +205,7 @@ float4 show(Texture2D s, float4 map, float2 p, float sigma, bool lit) {
     float lod = log2(max(max(1.0 / zoom.x, 1.0 / zoom.y) * max(1.0, sigma * 0.55), 1.0));
     float4 sum = 0.0;
     [loop] for (uint i = 0; i < n; i++) {
-        float2 o = 0.0;
-        if (n > 1) {
-            sincos(i * TURN, o.y, o.x);
-            o *= sigma * sqrt(-2.0 * log(1.0 - (i + 0.5) / n));
-        }
+        float2 o = n > 1 ? SOFT[i] * sigma : 0.0;
         float2 c = (p + o - map.xy) / zoom;
         if (all(c > 0.0) && all(c < size)) {
             float4 ink = s.SampleLevel(smooth_clamp, c / size, lod);
@@ -182,21 +218,22 @@ float4 show(Texture2D s, float4 map, float2 p, float sigma, bool lit) {
 float4 pixel(float4 at : SV_Position) : SV_Target {
     float2 p = at.xy;
     float dpi = outline.w;
-    float3 f = field(p, 0.0);
-    float cover = saturate(0.5 - f.x), shadow = 0.0;
+    // How deep the bevel and the rim light go, or the bending of the contents.
+    float deep = max(max(refraction.y, bend.y), 1.5) * max(dpi, 1.0);
+    Edge f = field(p, deep, 0.5);
+    float cover = saturate(0.5 - f.d), shadow = 0.0;
     if (shade.x > 0.0 && cover < 1.0) {
-        float s = field(p - float2(0.0, shade.z * dpi), 0.0).x / (shade.y * dpi);
+        float s = field(p - float2(0.0, shade.z * dpi), shade.y * dpi, 1.6 * shade.y * dpi).d / (shade.y * dpi);
         shadow = shade.x * (1.0 - smoothstep(-1.0, 1.6, s));
     }
     if (cover <= 0.0) return float4(0.0, 0.0, 0.0, shadow) * shade.w;
-    float3 col = body(p, f.x, f.yz);
+    float3 col = body(p, f.d, f.n);
     // The contents bend under the edge they are passing.
     float2 q = p;
     float whole = 1.0;
     if (bend.x < -0.002) {
-        float3 g = field(p, 0.5);
-        float t = saturate(-g.x / max(bend.y * dpi, 0.001));
-        q += g.yz * (1.0 - sqrt(max(1.0 - (1.0 - t) * (1.0 - t), 0.0))) * dpi * bend.x;
+        float t = saturate(-f.d / max(bend.y * dpi, 0.001));
+        q += f.oval * (1.0 - sqrt(max(1.0 - (1.0 - t) * (1.0 - t), 0.0))) * dpi * bend.x;
         // Words pulled far apart are no words: they go before they get there.
         whole = 1.0 - smoothstep(1.5, 9.0, length(q - p) / dpi);
     }

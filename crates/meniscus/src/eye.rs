@@ -4,8 +4,8 @@
 
 use render::Device;
 use render::glass::{Eyes, Piece, Watch};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::System::Performance::QueryPerformanceCounter;
@@ -45,8 +45,11 @@ struct Shared {
 pub struct Eye(Arc<Shared>);
 
 /// What looking needs, while no eye looks: one for all screens, as something is open on one of them at a time. It is
-/// kept once made: anew it takes 7 MB and 20 ms at every opening, used again 0.6 MB and 1 ms.
+/// kept between openings: anew it takes 20 ms, used again 1 ms. After a while without any it goes, and is made
+/// again when the pointer comes near: a second device takes 15 MB of a driver's.
 static READY: Mutex<Option<Eyes>> = Mutex::new(None);
+/// So long after the last look, or after the pointer was near.
+const KEEPS: Duration = Duration::from_secs(20);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -57,17 +60,42 @@ fn now() -> u64 {
     SINCE.elapsed().as_millis() as u64 + 1000
 }
 
+/// Of how many screens the pointer is near the dock.
+static NEAR: AtomicU32 = AtomicU32::new(0);
+/// How many look now, all that there are, and when a key went down that may open something.
+static LOOK: AtomicU32 = AtomicU32::new(0);
+static EYES: Mutex<Vec<Weak<Shared>>> = Mutex::new(Vec::new());
+static KEY: AtomicU64 = AtomicU64::new(0);
+
+/// The Windows key went down: what looking needs is made now, as making it while a panel opens may take a frame of it.
+/// From any thread.
+pub fn ahead() {
+    if LOOK.load(Relaxed) > 0 {
+        return;
+    }
+    KEY.store(now(), Relaxed);
+    crate::helper::soon(|| {
+        lock(&EYES).retain(|e| {
+            let Some(s) = e.upgrade() else { return false };
+            let _area = lock(&s.area);
+            s.wake.notify_one();
+            true
+        });
+    });
+}
+
 /// How many want a window of ours out of pictures of the screen: those others take, too, as a screen that is shared.
 static OUT: Mutex<Vec<(isize, u32)>> = Mutex::new(Vec::new());
-
 
 impl Eye {
     /// `glass` is the window left out of the pictures; `to` hears of each new one with `message`.
     pub fn open(dev: &Device, screen: RECT, glass: HWND, to: HWND, message: u32) -> Self {
         let shared = Arc::new(Shared::default());
+        lock(&EYES).push(Arc::downgrade(&shared));
         let (dev, s, glass, to) = (dev.clone(), shared.clone(), glass.0 as isize, to.0 as isize);
         let made = std::thread::Builder::new().name("eye".into()).spawn(move || {
             while let Some(first) = waits(&s, &dev) {
+                LOOK.fetch_add(1, Relaxed);
                 let ready = lock(&READY).take();
                 let own = ready.map_or_else(|| Eyes::new(&dev), Ok);
                 let eyes = own.as_ref().ok().cloned();
@@ -79,6 +107,7 @@ impl Eye {
                     *lock(&s.area) = None;
                 }
                 *lock(&s.piece) = None;
+                LOOK.fetch_sub(1, Relaxed);
             }
         });
         shared.blind.store(made.is_err(), Relaxed);
@@ -100,7 +129,8 @@ impl Eye {
 
     /// The pointer came near, or left.
     pub fn near(&self, near: bool) {
-        if self.0.near.swap(near, Relaxed) != near && near {
+        if self.0.near.swap(near, Relaxed) != near {
+            if near { NEAR.fetch_add(1, Relaxed) } else { NEAR.fetch_sub(1, Relaxed) };
             // Under the lock: who is about to wait must not miss it.
             let _area = lock(&self.0.area);
             self.0.wake.notify_one();
@@ -134,6 +164,7 @@ impl Eye {
 
 impl Drop for Eye {
     fn drop(&mut self) {
+        self.near(false);
         self.0.gone.store(true, Relaxed);
         self.at(None);
         self.0.wake.notify_one();
@@ -153,7 +184,7 @@ fn waits(s: &Shared, dev: &Device) -> Option<RECT> {
             return *area;
         }
         let near = s.near.load(Relaxed);
-        if near && !tried {
+        if (near || now().saturating_sub(KEY.load(Relaxed)) < 1000) && !tried {
             drop(area);
             // Under its lock: two docks made ready at once wait for one.
             let mut ready = lock(&READY);
@@ -165,7 +196,23 @@ fn waits(s: &Shared, dev: &Device) -> Option<RECT> {
             area = lock(&s.area);
             continue;
         }
-        area = s.wake.wait(area).unwrap_or_else(|e| e.into_inner());
+        if near || lock(&READY).is_none() {
+            area = s.wake.wait(area).unwrap_or_else(|e| e.into_inner());
+        } else {
+            let (back, slept) = s.wake.wait_timeout(area, KEEPS).unwrap_or_else(|e| e.into_inner());
+            area = back;
+            // Not while something moves: it would wait for the driver.
+            if slept.timed_out() && area.is_none() && NEAR.load(Relaxed) == 0 && crate::lean::still() {
+                drop(area);
+                let eyes = lock(&READY).take();
+                if let Some(eyes) = eyes {
+                    eyes.end();
+                    dev.trim();
+                    crate::lean::aside();
+                }
+                area = lock(&s.area);
+            }
+        }
         tried = false;
     }
 }
@@ -342,13 +389,13 @@ mod tests {
         let commit = || crate::lean::commits() as f64 / 1048576.0;
         crate::lean::shed();
         let (before, c) = (crate::lean::holds(), commit());
-        let eyes = Eyes::new(&dev).unwrap();
+        let mut eyes = Eyes::new(&dev).ok();
         println!("after a rest: made anew takes {:.1} MB, commits {:.1} MB", mb(before, crate::lean::holds()), commit() - c);
         let screen = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
         for kept in [false, true, true] {
             crate::lean::shed();
             let (before, t) = (crate::lean::holds(), std::time::Instant::now());
-            let own = if kept { eyes.clone() } else { Eyes::new(&dev).unwrap() };
+            let own = if kept { eyes.clone().unwrap() } else { Eyes::new(&dev).unwrap() };
             let mut w = Watch::of(&dev, own, screen).unwrap();
             let ms = t.elapsed().as_secs_f64() * 1000.0;
             let ready = crate::lean::holds();
@@ -356,6 +403,18 @@ mod tests {
                 let _ = w.next(50);
             }
             println!("kept {kept}: watches after {ms:.1} ms, took {:.1} MB, {:.1} MB with some frames", mb(before, ready), mb(before, crate::lean::holds()));
+        }
+        for _ in 0..3 {
+            let was = commit();
+            if let Some(eyes) = eyes.take() {
+                eyes.end();
+            }
+            dev.trim();
+            std::thread::sleep(Duration::from_millis(200));
+            let without = commit();
+            let t = std::time::Instant::now();
+            eyes = Eyes::new(&dev).ok();
+            println!("ended: commits {was:.1} MB, then {without:.1} MB; made again in {:.1} ms, {:.1} MB", t.elapsed().as_secs_f64() * 1000.0, commit());
         }
     }
 

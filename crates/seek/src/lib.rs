@@ -705,7 +705,8 @@ fn write(disk: &Disk, whole: bool, home: &str) -> Option<()> {
         old = None;
     }
     let from = changed.unwrap_or_else(|| vec![disk.root]);
-    let new = disk.walk(from, 3, &|id| old.as_ref().is_some_and(|o| o.folder(id).is_some()));
+    // The first time somebody may be waiting for it: 3 s instead of 5 for two million files. Later it is a few folders.
+    let new = disk.walk(from, if old.is_none() { threads() } else { 3 }, &|id| old.as_ref().is_some_and(|o| o.folder(id).is_some()));
     let have = files(disk.serial);
     let n = have.last().map_or(0, |f| f.0) + 1;
     base::write(disk, mark, &new, old.as_ref(), home, &folder.join(format!("{:08x}-{n}.names", disk.serial))).ok()?;

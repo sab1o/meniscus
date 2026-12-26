@@ -2106,6 +2106,9 @@ impl Window {
             times("near", 0.0, &[]);
         }
         self.near = near;
+        if near {
+            crate::files::standby::near();
+        }
         if near && self.looks() {
             self.eye().near(true);
         } else if let Some(eye) = &self.eye {
@@ -2793,6 +2796,10 @@ fn input_lang() -> Option<[char; 2]> {
             self.look_behind(false);
         }
         self.nears(near);
+        // What lies on the desktop may be opened with the next click.
+        if self.desktop_only && moved && self.scene.on_file(to) {
+            crate::files::standby::near();
+        }
         if moved {
             self.wake();
         }
@@ -3313,12 +3320,9 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let _ = KillTimer(Some(hwnd), SPARE_TIMER);
                 crate::files::standby::start();
                 crate::update::tick();
-                // What the first panel would wait for, and hold beside all else it needs.
+                // What the first panel would wait for.
                 with(hwnd, |w| {
                     if w.dock_only && !std::mem::replace(&mut w.readied, true) {
-                        if w.looks() {
-                            w.eye().near(true);
-                        }
                         w.scene.find.prepare(hwnd);
                     }
                 });
