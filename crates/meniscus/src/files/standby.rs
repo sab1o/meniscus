@@ -61,7 +61,7 @@ fn find() -> Option<HWND> {
 /// Has one of our windows opened, by the one that waits or by a new process.
 pub fn opens(args: &[&str]) {
     let args: Vec<String> = args.iter().map(ToString::to_string).collect();
-    if !hand(&args) {
+    if !host::here(&args) && !host::hand(&args) && !hand(&args) {
         plain(&args);
     }
 }
@@ -71,7 +71,11 @@ pub fn hand(args: &[String]) -> bool {
     if BECAME.load(Relaxed) {
         return false;
     }
-    let Some(to) = find() else { return false };
+    find().is_some_and(|to| tell(to, args))
+}
+
+/// Tells a window of another process of ours what to open. False when it did not take it.
+pub(super) fn tell(to: HWND, args: &[String]) -> bool {
     let told: Vec<u16> = args.join("\0").encode_utf16().collect();
     let data = COPYDATASTRUCT { dwData: 1, cbData: (told.len() * 2) as u32, lpData: told.as_ptr().cast_mut().cast() };
     let mut took = 0;
@@ -125,6 +129,16 @@ pub fn end() {
     }
 }
 
+/// The arguments in a message of [`tell`].
+pub(super) fn told(data: &COPYDATASTRUCT) -> Vec<String> {
+    if data.lpData.is_null() {
+        return Vec::new();
+    }
+    // SAFETY: Windows brought the bytes over, as many as it says.
+    let units = unsafe { std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2) };
+    String::from_utf16_lossy(units).split('\0').map(str::to_string).collect()
+}
+
 /// What the window procedure leaves to this while it waits.
 pub(super) fn tells(hwnd: HWND, msg: u32, lparam: LPARAM) -> Option<LRESULT> {
     if WAITS.with_borrow(Option::is_none) {
@@ -133,13 +147,10 @@ pub(super) fn tells(hwnd: HWND, msg: u32, lparam: LPARAM) -> Option<LRESULT> {
     match msg {
         WM_COPYDATA => {
             // SAFETY: the sender's data, alive while it waits for the answer.
-            let told = unsafe {
-                let data = &*(lparam.0 as *const COPYDATASTRUCT);
-                String::from_utf16_lossy(std::slice::from_raw_parts(data.lpData as *const u16, data.cbData as usize / 2))
-            };
+            let args = told(unsafe { &*(lparam.0 as *const COPYDATASTRUCT) });
             // SAFETY: a property of our own window.
             let _ = unsafe { RemovePropW(hwnd, MARK) };
-            WAITS.set(Some(Some(told.split('\0').map(str::to_string).collect())));
+            WAITS.set(Some(Some(args)));
             Some(LRESULT(1))
         }
         NEAR => {
@@ -315,7 +326,7 @@ fn become_other(forced: Option<bool>, args: &[String]) -> Result<()> {
 }
 
 /// A new process that does not look for one that waits.
-fn plain(args: &[String]) {
+pub(super) fn plain(args: &[String]) {
     if let Ok(exe) = std::env::current_exe() {
         let _ = Command::new(exe).args(args).spawn();
     }

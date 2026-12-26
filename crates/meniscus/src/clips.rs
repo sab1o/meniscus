@@ -176,7 +176,7 @@ impl Clips {
                 }
             }
             _ => {
-                self.field.key(vk, held(VK_CONTROL), held(VK_SHIFT));
+                self.field.key(vk, crate::field::ctrl(), held(VK_SHIFT));
                 self.asked();
             }
         }

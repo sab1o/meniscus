@@ -524,7 +524,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 });
             }
             WM_KEYDOWN => {
-                let ctrl = crate::field::held(VK_CONTROL);
+                let ctrl = crate::field::ctrl();
                 with(|w| {
                     w.page.key(VIRTUAL_KEY(wparam.0 as u16), ctrl);
                     w.again();

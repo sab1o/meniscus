@@ -219,10 +219,10 @@ impl Drop for Watch {
 impl Canvas {
     /// Lays a piece of the screen over the same place of this picture of all of it.
     pub fn lay(&self, dev: &Device, piece: &Piece) -> Result<()> {
-        let (size, (x, y), (w, h)) = (self.size(), piece.at, piece.size);
-        if x + w > size.0 || y + h > size.1 {
+        if !self.holds(piece.at, piece.size) {
             return Err(Error::empty());
         }
+        let (x, y) = (piece.at.0, piece.at.1 - self.top);
         dev.with_dxgi(|| {
             let _has = Has::new(&piece.reads.1)?;
             // SAFETY: under the device's lock; the piece lies inside, and both have one format.

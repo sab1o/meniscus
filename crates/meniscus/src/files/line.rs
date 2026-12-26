@@ -304,14 +304,14 @@ impl Line {
             rows.extend(known.into_iter().filter(|k| fits(k.0)).map(|(w, note, icon)| Hint { icon, name: w.into(), note, words: w.into(), line: w.into() }));
         }
         if !(low.is_empty() && head.is_empty()) {
-            let mut fit: Vec<(bool, bool, &Row)> = self.names.iter().filter(|r| if low.chars().count() < 2 { r.name.to_lowercase().starts_with(&low) } else { r.name.to_lowercase().contains(&low) }).map(|r| (!r.name.to_lowercase().starts_with(&low), !r.dir, r)).collect();
+            let mut fit: Vec<(bool, bool, &Row)> = self.names.iter().filter(|r| if low.chars().count() < 2 { r.name().to_lowercase().starts_with(&low) } else { r.name().to_lowercase().contains(&low) }).map(|r| (!r.name().to_lowercase().starts_with(&low), !r.dir, r)).collect();
             fit.sort_by_key(|f| (f.0, f.1));
             rows.extend(fit.into_iter().take(MOST - rows.len().min(MOST)).map(|(_, _, r)| Hint {
                 icon: if r.dir { Icon::Folder } else { Icon::Clipboard },
-                name: r.name.clone(),
+                name: r.name().to_string(),
                 note: "",
-                words: format!("{head}{}{}", r.name, if r.dir { "\\" } else { "" }),
-                line: Path::new(&dir).join(&r.name).to_string_lossy().into_owned(),
+                words: format!("{head}{}{}", r.name(), if r.dir { "\\" } else { "" }),
+                line: Path::new(&dir).join(r.name()).to_string_lossy().into_owned(),
             }));
         }
         // What is there already, word for word, is no news.

@@ -1,0 +1,50 @@
+-- 2026-12-26T03:00
+small ours: median 1.14s of [1.10s, 1.14s, 1.17s]
+small Windows: median 10.66s of [10.56s, 10.66s, 10.68s]
+large.bin ours: median 250.04ms of [246.82ms, 250.04ms, 431.81ms]
+large.bin Windows: median 433.26ms of [268.45ms, 433.26ms, 529.70ms]
+-- 2026-12-26T03:01
+open 4.7486ms, 0 folders read again, 2429908 names
+median 1.4, 95 % 7.4, worst 7.9 ms
+-- 2026-12-26T03:03
+ours: median 3.04s of [2.79s, 2.88s, 3.04s, 3.09s, 3.44s]
+ours, marked: median 4.01s of [3.90s, 4.00s, 4.01s, 4.10s, 4.11s]
+tar -xf: median 2.65s of [1.34s, 1.47s, 2.65s, 2.91s, 2.97s]
+Expand-Archive: median 6.09s of [6.03s, 6.06s, 6.09s, 6.45s, 6.55s]
+-- 2026-12-26T03:05
+Windows' zip folder: median 21.83s of [21.55s, 21.72s, 21.83s, 22.76s, 24.25s]
+-- 2026-12-26T03:25
+small ours: median 2.58s of [2.53s, 2.58s, 4.07s]
+small Windows: median 22.60s of [22.34s, 22.60s, 23.32s]
+-- 2026-12-26T03:28
+small ours: median 2.38s of [2.33s, 2.38s, 4.23s]
+small Windows: median 22.36s of [21.71s, 22.36s, 23.50s]
+large.bin ours: median 340.89ms of [234.35ms, 340.89ms, 541.43ms]
+large.bin Windows: median 474.33ms of [414.61ms, 474.33ms, 839.66ms]
+-- 2026-12-26T04:43
+near       1000 files: window 32 ms, names 110 ms (116, 108, 110), still 466 ms, 1 MB
+near      10000 files: window 46 ms, names 121 ms (121, 123, 117), still 479 ms, 1 MB
+near     100000 files: window 69 ms, names 296 ms (286, 314, 296), still 503 ms, 0 MB
+nobody     1000 files: window 29 ms, names 240 ms (251, 240, 240), still 240 ms, 5 MB
+nobody    10000 files: window 30 ms, names 239 ms (239, 246, 34), still 919 ms, 6 MB
+nobody   100000 files: window 29 ms, names 288 ms (34, 300, 288), still 300 ms, 5 MB
+-- 2026-12-26T04:51
+near       1000 files: window 33 ms, names 115 ms (115, 108, 115), still 467 ms, 1 MB
+near      10000 files: window 46 ms, names 119 ms (125, 115, 119), still 482 ms, 1 MB
+near     100000 files: window 74 ms, names 303 ms (312, 303, 297), still 510 ms, 0 MB
+nobody     1000 files: window 30 ms, names 239 ms (239, 240, 234), still 239 ms, 5 MB
+nobody    10000 files: window 29 ms, names 240 ms (239, 246, 240), still 240 ms, 5 MB
+nobody   100000 files: window 31 ms, names 282 ms (282, 282, 282), still 282 ms, 5 MB
+-- 2026-12-26T04:54
+small ours: median 750.41ms of [681.29ms, 750.41ms, 762.80ms]
+small Windows: median 10.61s of [10.53s, 10.61s, 11.49s]
+large.bin ours: median 236.16ms of [233.37ms, 236.16ms, 238.28ms]
+large.bin Windows: median 258.54ms of [255.39ms, 258.54ms, 375.03ms]
+small ours: median 678.80ms of [667.61ms, 678.80ms, 694.17ms]
+small Windows: median 10.54s of [10.50s, 10.54s, 10.69s]
+large.bin ours: median 237.13ms of [236.71ms, 237.13ms, 239.33ms]
+large.bin Windows: median 261.56ms of [255.94ms, 261.56ms, 392.81ms]
+-- 2026-12-26T04:56
+open 4.1102ms, 0 folders read again, 2489691 names
+ours: median 1.42 s of [1.40, 1.42, 1.50]
+robocopy: median 2.07 s of [2.03, 2.07, 2.13]

@@ -40,7 +40,8 @@ pub(crate) struct Stamps {
     big: RefCell<HashMap<(usize, u32), Big>>,
 }
 
-/// Where `r` lies in pixels, and how many of those a DIP has. None while things are turned.
+/// Where `r` lies in pixels, and how many of those a DIP has. None while things are turned; moved by whole pixels, as
+/// where only the foot of a surface is drawn, they are not.
 fn pixels(ctx: &ID2D1DeviceContext, r: D2D_RECT_F) -> Option<([f32; 4], f32)> {
     let (mut turn, mut dpi) = (Matrix3x2::default(), (0.0, 0.0));
     // SAFETY: plain queries.
@@ -49,7 +50,8 @@ fn pixels(ctx: &ID2D1DeviceContext, r: D2D_RECT_F) -> Option<([f32; 4], f32)> {
         ctx.GetDpi(&mut dpi.0, &mut dpi.1);
     }
     let s = dpi.0 / 96.0;
-    (turn == Matrix3x2::identity()).then_some(([r.left * s, r.top * s, (r.right - r.left) * s, (r.bottom - r.top) * s], s))
+    let (down, straight) = (turn.M32 * s, Matrix3x2 { M32: 0.0, ..turn } == Matrix3x2::identity());
+    (straight && (down - down.round()).abs() < 0.002).then_some(([r.left * s, r.top * s, (r.right - r.left) * s, (r.bottom - r.top) * s], s))
 }
 
 impl Stamps {

@@ -1,0 +1,459 @@
+{
+ "bad": 0,
+ "wrong": [],
+ "copy": [
+  {
+   "workload": "small-5000",
+   "place": "same-drive",
+   "files": 5000,
+   "folders": 50,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 6,
+      "median": 687.73,
+      "least": 667.61,
+      "most": 762.8
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      681.29,
+      750.41,
+      762.8,
+      667.61,
+      678.8,
+      694.17
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 6,
+      "median": 10575,
+      "least": 10500,
+      "most": 11490
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      10530,
+      10610,
+      11490,
+      10500,
+      10540,
+      10690
+     ],
+     "times_ours": 15.377
+    }
+   ]
+  },
+  {
+   "workload": "small-10000",
+   "place": "same-drive",
+   "files": 10000,
+   "folders": 100,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 3,
+      "median": 1420,
+      "least": 1400,
+      "most": 1500
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      1400,
+      1420,
+      1500
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 3,
+      "median": 2070,
+      "least": 2030,
+      "most": 2130
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      2030,
+      2070,
+      2130
+     ],
+     "times_ours": 1.4577
+    }
+   ]
+  },
+  {
+   "workload": "one-large",
+   "place": "same-drive",
+   "files": 1,
+   "folders": 0,
+   "bytes": 1073741824,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 6,
+      "median": 236.92,
+      "least": 233.37,
+      "most": 239.33
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      233.37,
+      236.16,
+      238.28,
+      236.71,
+      237.13,
+      239.33
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 6,
+      "median": 260.05,
+      "least": 255.39,
+      "most": 392.81
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      255.39,
+      258.54,
+      375.03,
+      255.94,
+      261.56,
+      392.81
+     ],
+     "times_ours": 1.0976
+    }
+   ]
+  }
+ ],
+ "pack": [
+  {
+   "workload": "small-5000",
+   "place": "same-drive",
+   "files": 5000,
+   "folders": 50,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 140.08,
+      "least": 137.83,
+      "most": 144.17
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": 88080527,
+     "all_ms": [
+      142.55,
+      140.08,
+      139.14,
+      137.83,
+      144.17
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 1,
+      "median": 4480,
+      "least": 4480,
+      "most": 4480
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": 58670420,
+     "all_ms": [
+      4480
+     ],
+     "times_ours": 31.982
+    },
+    {
+     "way": "compress-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 1,
+      "median": 7580,
+      "least": 7580,
+      "most": 7580
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": 58302796,
+     "all_ms": [
+      7580
+     ],
+     "times_ours": 54.112
+    }
+   ]
+  }
+ ],
+ "unpack": [
+  {
+   "workload": "small-5000",
+   "place": "same-drive",
+   "files": 5000,
+   "folders": 50,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 3040,
+      "least": 2790,
+      "most": 3440
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      2790,
+      2880,
+      3040,
+      3090,
+      3440
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "meniscus-marked",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 4010,
+      "least": 3900,
+      "most": 4110
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      3900,
+      4000,
+      4010,
+      4100,
+      4110
+     ],
+     "times_ours": 1.3191
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2650,
+      "least": 1340,
+      "most": 2970
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      1340,
+      1470,
+      2650,
+      2910,
+      2970
+     ],
+     "times_ours": 0.87171
+    },
+    {
+     "way": "expand-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 6090,
+      "least": 6030,
+      "most": 6550
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      6030,
+      6060,
+      6090,
+      6450,
+      6550
+     ],
+     "times_ours": 2.0033
+    },
+    {
+     "way": "windows-zip-folder",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 21830,
+      "least": 21550,
+      "most": 24250
+     },
+     "cpu_ms": null,
+     "peak_commit": null,
+     "out_bytes": null,
+     "all_ms": [
+      21550,
+      21720,
+      21830,
+      22760,
+      24250
+     ],
+     "times_ours": 7.1809
+    }
+   ]
+  }
+ ],
+ "search": [
+  {
+   "drive": "real",
+   "index": {
+    "kind": "index",
+    "drive": "real",
+    "names": 2429908,
+    "bytes": 115168436,
+    "questions": 15
+   },
+   "checked": null,
+   "build_ms": {
+    "runs": 3,
+    "median": 578,
+    "least": 467,
+    "most": 903
+   },
+   "open_first_ms": {
+    "runs": 1,
+    "median": 4.7486,
+    "least": 4.7486,
+    "most": 4.7486
+   },
+   "open_again_ms": null,
+   "first_ms": null,
+   "ms": {
+    "runs": 60,
+    "median": 1.4,
+    "p95": 7.4,
+    "most": 7.9
+   },
+   "only_told": true,
+   "refresh_ms": null,
+   "kinds": []
+  }
+ ],
+ "folders": [
+  {
+   "workload": "1000 files",
+   "way": "waiting, pointer near",
+   "went_wrong": 0,
+   "look_ms": null,
+   "steps": {
+    "names": {
+     "runs": 6,
+     "median": 112.5,
+     "least": 108,
+     "most": 116
+    }
+   }
+  },
+  {
+   "workload": "10000 files",
+   "way": "waiting, pointer near",
+   "went_wrong": 0,
+   "look_ms": null,
+   "steps": {
+    "names": {
+     "runs": 6,
+     "median": 120,
+     "least": 115,
+     "most": 125
+    }
+   }
+  },
+  {
+   "workload": "100000 files",
+   "way": "waiting, pointer near",
+   "went_wrong": 0,
+   "look_ms": null,
+   "steps": {
+    "names": {
+     "runs": 6,
+     "median": 300,
+     "least": 286,
+     "most": 314
+    }
+   }
+  },
+  {
+   "workload": "1000 files",
+   "way": "waiting",
+   "went_wrong": 0,
+   "look_ms": null,
+   "steps": {
+    "names": {
+     "runs": 6,
+     "median": 240,
+     "least": 234,
+     "most": 251
+    }
+   }
+  },
+  {
+   "workload": "10000 files",
+   "way": "waiting",
+   "went_wrong": 0,
+   "look_ms": null,
+   "steps": {
+    "names": {
+     "runs": 6,
+     "median": 239.5,
+     "least": 34,
+     "most": 246
+    }
+   }
+  },
+  {
+   "workload": "100000 files",
+   "way": "waiting",
+   "went_wrong": 0,
+   "look_ms": null,
+   "steps": {
+    "names": {
+     "runs": 6,
+     "median": 282,
+     "least": 34,
+     "most": 300
+    }
+   }
+  }
+ ]
+}

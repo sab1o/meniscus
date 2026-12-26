@@ -1,0 +1,68 @@
+{
+  "about": "An older measurement, kept because the README stood on it. It was made by hand with the scripts and tests of that day, before `dev/benchmark.ps1`: three or five runs each, in one case one, no warm-up, and nobody compared what came out byte for byte. Each number is taken from the text files in `raw`; which one stands in `runs.jsonl`. Copying, ZIP and search ran in the quick developer build, not in the one people download. The copier got faster in the course of that evening: the slower runs from before are in `raw` only.",
+  "when_utc": "2026-12-26 03:00 to 04:56",
+  "processor": {
+    "name": "AMD Ryzen 7 9700X",
+    "cores": 8,
+    "threads": 8
+  },
+  "memory": {
+    "gb": 32,
+    "modules": 2,
+    "mt_per_second": 6000
+  },
+  "graphics": [
+    {
+      "name": "NVIDIA GeForce RTX 5070",
+      "driver": "32.0.16.3020"
+    },
+    {
+      "name": "AMD Radeon Graphics",
+      "driver": "32.0.21042.62"
+    }
+  ],
+  "screens": [
+    {
+      "size": "1920 x 1080",
+      "hz": 165,
+      "scaling_percent": 100,
+      "main": true
+    },
+    {
+      "size": "1920 x 1080",
+      "scaling_percent": 100,
+      "main": false
+    }
+  ],
+  "drive": {
+    "model": "MSI M450 1 TB",
+    "interface": "NVMe",
+    "kind": "SSD",
+    "file_system": "NTFS",
+    "size_gb": 931,
+    "free_gb": 126
+  },
+  "windows": {
+    "edition": "Home",
+    "version": "26H2",
+    "build": "26340.10280"
+  },
+  "power": {
+    "plan": "Balanced"
+  },
+  "defender": {
+    "real_time_protection": true
+  },
+  "tools": {
+    "rust": "rustc 1.96.0 (ac68faa20 2026-05-25)",
+    "gcc": "16.1.0"
+  },
+  "meniscus": {
+    "source_version": "1.0.0",
+    "test_build": "quick developer build: opt-level 2, no LTO, 16 codegen units",
+    "installed": {
+      "is": "the installed Meniscus of that evening",
+      "version": "1.0.0"
+    }
+  }
+}

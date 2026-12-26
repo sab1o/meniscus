@@ -84,6 +84,7 @@ const SAME: &[&[&str]] = &[
 const BEFORE: &[(&str, &str)] = &[
     ("Clock panel", "Panel behind the clock"),
     ("System tray", "Hidden icons"),
+    ("Only on the main screen", "On every screen, primary monitor"),
     ("Middle mouse button", "Middle button"),
     ("Animations in Meniscus", "Glass moves"),
     ("Window animations in all apps", "Windows of all apps animate"),

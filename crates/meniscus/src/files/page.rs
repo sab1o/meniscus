@@ -543,8 +543,8 @@ impl Layout {
 
     /// All that is written in a row, its name first. `short`: endings are hidden, by Windows' setting.
     pub fn words(&self, r: Rect, row: &Row, short: bool, facts: bool) -> Vec<Words> {
-        let hidden = !row.dir && !row.ext.is_empty() && (short || matches!(row.ext.as_str(), "lnk" | "url"));
-        let name = std::path::Path::new(&row.name).file_stem().filter(|_| hidden).map_or_else(|| row.name.clone(), |s| s.to_string_lossy().into_owned());
+        let hidden = !row.dir && !row.ext().is_empty() && (short || matches!(row.ext(), "lnk" | "url"));
+        let name = std::path::Path::new(row.name()).file_stem().filter(|_| hidden).map_or_else(|| row.name().to_string(), |s| s.to_string_lossy().into_owned());
         let at = self.name(r);
         if self.grid {
             let mut all = vec![(at, name, 13.5, Weight::Medium, Side::Middle, true)];
@@ -555,7 +555,7 @@ impl Layout {
             return all;
         }
         let col = |from: f32, to: f32| Rect::new(r.x + r.w * from, r.y, r.w * (to - from) - 14.0, r.h);
-        let kind = if row.ext == "drive" { "Drive".into() } else if row.dir { "Folder".into() } else if row.ext.is_empty() { "File".into() } else { row.ext.to_uppercase() };
+        let kind = if row.ext() == "drive" { "Drive".into() } else if row.dir { "Folder".into() } else if row.ext().is_empty() { "File".into() } else { row.ext().to_uppercase() };
         let mut all = vec![
             (at, name, 15.0, Weight::Regular, Side::Left, true),
             (col(0.52, 0.76), folder::when(row.date), 14.0, Weight::Regular, Side::Left, false),
@@ -716,7 +716,7 @@ impl Files {
     /// The picture of a window without a folder in it.
     pub fn plate(dev: &Device, key: &first::Key) -> Result<first::Plate> {
         let (send, ahead) = channel();
-        let _ = send.send(Ok(Vec::new()));
+        let _ = send.send((Ok(Vec::new()), (0, false, true)));
         let mut files = Self::new(dev, key.size, key.scale, key.dark, 0, &key.path, None, ahead)?;
         files.show_as(key.view);
         files.ui.still = true;
@@ -764,7 +764,7 @@ impl Files {
 
     /// Selects `name` and opens its right-click menu, plus the Picture submenu if it is a picture.
     pub fn pic_menu_film(&mut self, name: &str) {
-        if let Some(i) = self.shown.iter().position(|r| self.rows[*r].name.eq_ignore_ascii_case(name)) {
+        if let Some(i) = self.shown.iter().position(|r| self.rows[*r].name().eq_ignore_ascii_case(name)) {
             self.choose_only(i);
             let p = self.place(i);
             self.ask(point(p.x + 80.0, p.center().y));
@@ -846,7 +846,7 @@ impl Files {
         self.post.clone()
     }
 
-    fn path(&self) -> String {
+    pub fn path(&self) -> String {
         self.tabs[self.now].path.clone()
     }
 
@@ -908,7 +908,7 @@ impl Files {
         }
         let turn = self.turn.fetch_add(1, Relaxed) + 1;
         self.settle();
-        folder::read(self.path(), flag("Hidden"), turn, self.post.clone());
+        folder::read(self.path(), flag("Hidden"), self.sort, turn, self.turn.clone(), self.post.clone());
     }
 
     /// Settings changed, here or in another window.
@@ -968,7 +968,7 @@ impl Files {
     pub fn changed(&mut self) {
         if self.query.is_empty() {
             let turn = self.turn.fetch_add(1, Relaxed) + 1;
-            folder::read(self.path(), flag("Hidden"), turn, self.post.clone());
+            folder::read(self.path(), flag("Hidden"), self.sort, turn, self.turn.clone(), self.post.clone());
         }
         if let Some(split) = &mut self.split
             && split.mate.query.is_empty()
@@ -994,7 +994,8 @@ impl Files {
     pub fn devices_changed(&mut self) {
         folder::read_drives(self.post.clone());
         let cur = self.path();
-        if cur != HOME && cur.get(1..3) == Some(":\\") && !std::path::Path::new(&cur).exists() {
+        // The drive of another computer is not asked: it may take many seconds to answer.
+        if cur != HOME && cur.get(1..3) == Some(":\\") && !crate::open::far(&cur) && !std::path::Path::new(&cur).exists() {
             self.go(HOME);
         }
     }
@@ -1076,7 +1077,7 @@ impl Files {
         let turn = self.turn.load(Relaxed);
         while let Ok(got) = self.get.try_recv() {
             match got {
-                Got::Rows(t, rows) if t == turn => {
+                Got::Rows(t, (rows, order)) if t == turn => {
                     if rows.is_err() {
                         let cur = self.path();
                         let up = split::existing_ancestor(&cur);
@@ -1088,21 +1089,23 @@ impl Files {
                     }
                     self.trouble = rows.as_ref().err().cloned();
                     self.rows = rows.unwrap_or_default();
-                    self.arrange();
+                    self.arrange_from(Some(order));
                     if let Some(s) = self.tabs[self.now].pending_scroll.take() {
                         self.tabs[self.now].scroll = s;
                         self.fresh = true;
                     }
                     if self.counts() {
-                        let folders = self.rows.iter().filter(|r| r.dir).map(|r| r.path.clone()).collect();
+                        let folders = self.rows.iter().filter(|r| r.dir).map(|r| r.path().to_string()).collect();
                         sizes::count(folders, turn, self.turn.clone(), self.post.clone());
                     }
                     self.read_anew();
                     // What is gone is not chosen anymore.
-                    let there: HashSet<&String> = self.rows.iter().map(|r| &r.path).collect();
-                    self.chosen.retain(|c| there.contains(c));
+                    if !self.chosen.is_empty() {
+                        let there: HashSet<&str> = self.rows.iter().map(|r| r.path()).collect();
+                        self.chosen.retain(|c| there.contains(c.as_str()));
+                    }
                     if let Some(want) = self.awaited.take() {
-                        if let Some(i) = self.shown.iter().position(|i| self.rows[*i].path.eq_ignore_ascii_case(&want)) {
+                        if let Some(i) = self.shown.iter().position(|i| self.rows[*i].path().eq_ignore_ascii_case(&want)) {
                             self.choose_only(i);
                             if std::mem::take(&mut self.naming_next) {
                                 self.name();
@@ -1123,7 +1126,7 @@ impl Files {
                         self.lines.clear();
                     }
                     for (row, line) in hits {
-                        self.lines.insert(row.path.clone(), line);
+                        self.lines.insert(row.path().to_string(), line);
                         self.rows.push(row);
                     }
                     self.looking = !done;
@@ -1132,12 +1135,6 @@ impl Files {
                 Got::Icon(key, image) => {
                     self.asked.remove(&key);
                     let image = image.map(|i| (i.width, i.height, i.to_premultiplied_bgra()));
-                    // Where Windows has only a white page, ours stands.
-                    if let Some(ext) = key.strip_prefix('.').filter(|e| folder::bare(e)) {
-                        let pic = self.ui.board.flat(64.0, 64.0, || folder::sheet(&self.ui, Rect::new(0.0, 0.0, 64.0, 64.0), ext)).ok();
-                        self.faces.insert(key, (pic, self.frame, 0));
-                        continue;
-                    }
                     let print = image.as_ref().map_or(0, print_of);
                     // The same as is on show already, mostly.
                     if print != 0 && self.faces.get(&key).is_some_and(|f| f.2 == print && f.0.is_some()) {
@@ -1185,7 +1182,7 @@ impl Files {
                 Got::Facts(t, facts) if self.pane_turn(t) => self.pane_facts(facts),
                 Got::Sum(t, sum) if self.pane_turn(t) => self.pane_sum(sum),
                 Got::Weight(t, path, n) if t == turn => {
-                    if let Some(r) = self.rows.iter_mut().find(|r| r.path == path) {
+                    if let Some(r) = self.rows.iter_mut().find(|r| r.path() == path) {
                         r.size = n;
                     }
                     if self.sort.0 == 3 {
@@ -1254,12 +1251,20 @@ impl Files {
 
     /// Sorts the rows and picks out those the search is about.
     fn arrange(&mut self) {
+        self.arrange_from(None);
+    }
+
+    /// `lie`: how the rows are sorted already, where that is known.
+    fn arrange_from(&mut self, lie: Option<folder::Order>) {
         if self.path() != HOME {
             let counts = self.counts();
             for r in self.rows.iter_mut().filter(|r| r.dir && counts) {
-                r.size = sizes::known(&r.path).unwrap_or(sizes::SOON);
+                r.size = sizes::known(r.path()).unwrap_or(sizes::SOON);
             }
-            folder::sort(&mut self.rows, self.sort.0, self.sort.1, self.conf.folders_first);
+            // The sizes of folders were only put in now.
+            if self.sort.0 == 3 || lie != Some((self.sort.0, self.sort.1, self.conf.folders_first)) {
+                folder::sort(&mut self.rows, self.sort.0, self.sort.1, self.conf.folders_first);
+            }
         }
         let words = seek::Query::new(&self.query, seek::Clock::now());
         let path = self.path();
@@ -1279,7 +1284,7 @@ impl Files {
         let (path, words) = (self.path(), self.query.to_lowercase());
         if words.is_empty() {
             self.put_back();
-            folder::read(path, flag("Hidden"), turn, self.post.clone());
+            folder::read(path, flag("Hidden"), self.sort, turn, self.turn.clone(), self.post.clone());
         } else if self.inside() {
             // What was found for the words before stays until the first of these is there.
             (self.stale, self.looking) = (true, true);
@@ -1311,7 +1316,7 @@ impl Files {
     }
 
     fn choose_only(&mut self, i: usize) {
-        if let Some(p) = self.row(i).map(|r| r.path.clone()) {
+        if let Some(p) = self.row(i).map(|r| r.path().to_string()) {
             self.chosen = HashSet::from([p]);
             (self.anchor, self.cursor) = (i, Some(i));
             self.reveal(i);
@@ -1319,7 +1324,7 @@ impl Files {
     }
 
     fn shown_paths(&self) -> Vec<String> {
-        self.shown.iter().map(|i| self.rows[*i].path.clone()).collect()
+        self.shown.iter().map(|i| self.rows[*i].path().to_string()).collect()
     }
 
     fn choose(&mut self, i: usize) {
@@ -1341,7 +1346,7 @@ impl Files {
 
     /// In the order they stand in.
     fn picked(&self) -> Vec<String> {
-        self.shown.iter().map(|i| &self.rows[*i].path).filter(|p| self.chosen.contains(*p)).cloned().collect()
+        self.shown.iter().map(|i| self.rows[*i].path()).filter(|p| self.chosen.contains(*p)).map(String::from).collect()
     }
 
     fn open(&mut self) {
@@ -1352,19 +1357,19 @@ impl Files {
         if self.path() == BIN {
             return self.look();
         }
-        let picked: Vec<Row> = self.shown.iter().map(|i| &self.rows[*i]).filter(|r| self.chosen.contains(&r.path)).cloned().collect();
+        let picked: Vec<Row> = self.shown.iter().map(|i| &self.rows[*i]).filter(|r| self.chosen.contains(r.path())).cloned().collect();
         if let [one] = picked.as_slice()
-            && (one.dir || self.conf.enter && self.archive.is_none() && zip::known(&one.ext))
+            && (one.dir || self.conf.enter && self.archive.is_none() && zip::known(one.ext()))
         {
-            let path = one.path.clone();
+            let path = one.path().to_string();
             self.go(&path);
             return;
         }
         let (dirs, files): (Vec<Row>, Vec<Row>) = picked.into_iter().partition(|r| r.dir);
         for r in dirs {
-            self.new_tab(&r.path);
+            self.new_tab(r.path());
         }
-        let files: Vec<String> = files.into_iter().map(|r| r.path).collect();
+        let files: Vec<String> = files.into_iter().map(|r| r.path().to_string()).collect();
         if self.archive.is_some() && !files.is_empty() {
             self.note = Some("Opening\u{2026}");
             folder::take_out(files, false, self.post.clone());
@@ -1415,8 +1420,8 @@ impl Files {
         } else if at.x > SIDE && at.y > self.top() {
             let bin = self.path() == BIN;
             let enter = self.conf.enter;
-            let row = (0..self.shown.len()).find(|i| inside(self.place(*i), at)).and_then(|i| self.row(i)).filter(|r| opens_in_tab(bin, r.dir, &r.ext, enter));
-            if let Some(path) = row.map(|r| r.path.clone()) {
+            let row = (0..self.shown.len()).find(|i| inside(self.place(*i), at)).and_then(|i| self.row(i)).filter(|r| opens_in_tab(bin, r.dir, r.ext(), enter));
+            if let Some(path) = row.map(|r| r.path().to_string()) {
                 self.tabs.push(Tab::new(&path));
             }
         } else if let Some(path) = self.spots.iter().find(|s| inside(s.0, at)).map(|s| s.1.clone()) {
@@ -1428,11 +1433,11 @@ impl Files {
         if self.chosen.len() > 1 && self.path() != BIN && self.path() != HOME && self.archive.is_none() {
             return self.batch_rename();
         }
-        if let Some(r) = self.cursor.and_then(|i| self.row(i)).filter(|r| r.ext != "drive" && self.path() != BIN && self.chosen.contains(&r.path)) {
+        if let Some(r) = self.cursor.and_then(|i| self.row(i)).filter(|r| r.ext() != "drive" && self.path() != BIN && self.chosen.contains(r.path())) {
             // The ending stays as it is unless it is typed over.
-            let whole = r.name.chars().count();
-            let stem = if r.dir || r.ext.is_empty() { whole } else { whole - r.ext.chars().count() - 1 };
-            self.typing = Some((Typing::Name, Field::new(&r.name, stem)));
+            let whole = r.name().chars().count();
+            let stem = if r.dir || r.ext().is_empty() { whole } else { whole - r.ext().chars().count() - 1 };
+            self.typing = Some((Typing::Name, Field::new(r.name(), stem)));
         }
     }
 
@@ -1440,14 +1445,14 @@ impl Files {
         let new = new.trim().to_string();
         if let Some(r) = self.cursor.and_then(|i| self.row(i)).cloned()
             && !new.is_empty()
-            && new != r.name
+            && new != r.name()
             && self.changeable()
         {
-            let to = std::path::Path::new(&r.path).with_file_name(&new).to_string_lossy().into_owned();
-            fileops::run(File::Rename(new.clone()), vec![r.path.clone()]);
+            let to = std::path::Path::new(r.path()).with_file_name(&new).to_string_lossy().into_owned();
+            fileops::run(File::Rename(new.clone()), vec![r.path().to_string()]);
             // Shown at once; the disk confirms it a moment later, or puts the old name back.
             if let Some(i) = self.cursor.and_then(|i| self.shown.get(i).copied()) {
-                (self.rows[i].name, self.rows[i].path) = (new, to.clone());
+                self.rows[i] = self.rows[i].moved(&new, &to);
             }
             self.chosen = HashSet::from([to.clone()]);
             self.awaited = Some(to);
@@ -1470,7 +1475,7 @@ impl Files {
             return self.act(Pick::AskWipe);
         }
         // Off the page at once. If the disk disagrees, the next reading brings it back.
-        self.rows.retain(|r| !self.chosen.contains(&r.path));
+        self.rows.retain(|r| !self.chosen.contains(r.path()));
         self.chosen.clear();
         self.arrange();
         self.cursor = None;
@@ -1488,7 +1493,7 @@ impl Files {
                 let (name, end) = if text { ("New text file", ".txt") } else { ("New folder", "") };
                 if n == 1 { format!("{name}{end}") } else { format!("{name} ({n}){end}") }
             })
-            .find(|n| !self.rows.iter().any(|r| r.name.eq_ignore_ascii_case(n)))
+            .find(|n| !self.rows.iter().any(|r| r.name().eq_ignore_ascii_case(n)))
             .unwrap_or_default();
         let to = std::path::Path::new(&path).join(&name).to_string_lossy().into_owned();
         (self.awaited, self.naming_next) = (Some(to), true);
@@ -1575,7 +1580,7 @@ impl Files {
             // What was asked about goes, whatever has been picked since.
             Pick::Wipe => {
                 let doomed = std::mem::take(&mut self.doomed);
-                self.rows.retain(|r| !doomed.contains(&r.path));
+                self.rows.retain(|r| !doomed.iter().any(|d| d == r.path()));
                 self.chosen.clear();
                 self.cursor = None;
                 self.arrange();
@@ -1586,7 +1591,7 @@ impl Files {
                 }
             }
             Pick::Restore => {
-                self.rows.retain(|r| !self.chosen.contains(&r.path));
+                self.rows.retain(|r| !self.chosen.contains(r.path()));
                 self.chosen.clear();
                 self.cursor = None;
                 self.arrange();
@@ -1594,7 +1599,7 @@ impl Files {
             }
             Pick::AskWipe => {
                 self.doomed = self.picked();
-                let names: Vec<_> = self.rows.iter().filter(|r| self.doomed.contains(&r.path)).map(|r| r.name.clone()).collect();
+                let names: Vec<_> = self.rows.iter().filter(|r| self.doomed.iter().any(|d| d == r.path())).map(|r| r.name().to_string()).collect();
                 let title = if let [one] = names.as_slice() { format!("Delete \u{201c}{one}\u{201d}?") } else { format!("Delete {} items?", names.len()) };
                 self.sure(title, if names.len() == 1 { "It will be gone for good. You can\u{2019}t undo this." } else { "They will be gone for good. You can\u{2019}t undo this." }, "Delete", Pick::Wipe);
             }
@@ -1605,7 +1610,7 @@ impl Files {
                 self.alert = Some(Alert::new(&self.ui, self.ui.clicked.get(), "Restore everything?", &about, words));
             }
             Pick::All => {
-                self.chosen = self.rows.iter().map(|r| r.path.clone()).collect();
+                self.chosen = self.rows.iter().map(|r| r.path().to_string()).collect();
                 self.shown = (0..self.rows.len()).collect();
                 self.act(Pick::Restore);
             }
@@ -1710,8 +1715,8 @@ impl Files {
                     .shown
                     .iter()
                     .map(|i| &self.rows[*i])
-                    .filter(|r| self.chosen.contains(&r.path) && !r.dir && super::picture::is_picture(&r.ext))
-                    .map(|r| r.path.clone())
+                    .filter(|r| self.chosen.contains(r.path()) && !r.dir && super::picture::is_picture(r.ext()))
+                    .map(|r| r.path().to_string())
                     .collect();
                 super::picture::run(pics, action, self.post.clone());
             }
@@ -1727,7 +1732,7 @@ impl Files {
     }
 
     fn ask(&mut self, at: Point) {
-        let all: Vec<&Row> = self.rows.iter().filter(|r| self.chosen.contains(&r.path)).collect();
+        let all: Vec<&Row> = self.rows.iter().filter(|r| self.chosen.contains(r.path())).collect();
         if self.path() == BIN {
             let one = all.len() == 1;
             let rows = if !all.is_empty() {
@@ -1743,17 +1748,17 @@ impl Files {
         let real = self.path() != HOME;
         let zipped = self.archive.is_some();
         let writes = self.archive.as_ref().is_none_or(|a| inside::writable(&a.0));
-        let turns = all.iter().all(|r| super::picture::can_rotate_ext(&r.ext));
+        let turns = all.iter().all(|r| super::picture::can_rotate_ext(r.ext()));
         let rows = if let Some(first) = all.first() {
             let one = all.len() == 1;
             let file = one && !first.dir;
-            let drive = first.ext == "drive";
+            let drive = first.ext() == "drive";
             if drive && one {
-                self.aside = first.path.clone();
+                self.aside = first.path().to_string();
             }
-            let eject = drive && one && eject::ejectable(&first.path);
+            let eject = drive && one && eject::ejectable(first.path());
             let some = |on: bool, icon, name, pick| on.then(|| act(icon, name, pick));
-            let own = if file && !zipped { kind_row(&first.ext) } else { None };
+            let own = if file && !zipped { kind_row(first.ext()) } else { None };
             let open = own.filter(|k| k.0).map_or((Icon::Open, "Open", Pick::Open), |k| (k.1, k.2, k.3));
             let under = own.filter(|k| !k.0).map(|k| act(k.1, k.2, k.3));
             let quick = [
@@ -1761,10 +1766,10 @@ impl Files {
                 act(Icon::Clipboard, "Copy", Pick::Copy),
                 act(Icon::Pen, "Rename", Pick::Rename).on(writes && (one || !zipped)),
             ];
-            let on = all.iter().all(|r| self.pinned(&r.path));
-            let all_pics = !all.is_empty() && !zipped && all.iter().all(|r| !r.dir && super::picture::is_picture(&r.ext));
-            let archives = zipped || all.iter().all(|r| !r.dir && zip::known(&r.ext));
-            let pack = all.iter().all(|r| r.ext != "drive").then(|| {
+            let on = all.iter().all(|r| self.pinned(r.path()));
+            let all_pics = !all.is_empty() && !zipped && all.iter().all(|r| !r.dir && super::picture::is_picture(r.ext()));
+            let archives = zipped || all.iter().all(|r| !r.dir && zip::known(r.ext()));
+            let pack = all.iter().all(|r| r.ext() != "drive").then(|| {
                 let (icon, name) = zip::row(archives);
                 act(icon, name, Pick::Zips(archives)).more()
             });
@@ -1776,8 +1781,8 @@ impl Files {
                         some(one && first.dir, Icon::Add, "Open in new tab", Pick::Tab),
                         some(one && first.dir && !zipped, Icon::Windowed, "Open in new window", Pick::Window),
                         some(file, Icon::Grid, "Open with", Pick::With).map(|a| if zipped { a } else { a.more() }),
-                        some(file && !zipped && crate::notepad::KINDS.contains(&first.ext.as_str()), Icon::Marker, "Edit in Notepad", Pick::Edit),
-                        some(file && !zipped && matches!(first.ext.as_str(), "exe" | "bat" | "cmd" | "msi"), Icon::Person, "Run as administrator", Pick::Admin),
+                        some(file && !zipped && crate::notepad::edits(first.ext()), Icon::Marker, "Edit in Notepad", Pick::Edit),
+                        some(file && !zipped && matches!(first.ext(), "exe" | "bat" | "cmd" | "msi"), Icon::Person, "Run as administrator", Pick::Admin),
                         some(eject, Icon::Eject, "Eject", Pick::Eject),
                         some(one && !drive, Icon::Reveal, "Quick look", Pick::Look).map(|a| a.keys("Space")),
                         some(file && !zipped && (!real || !self.query.is_empty()), Icon::Folder, "Show in its folder", Pick::Reveal),
@@ -1902,7 +1907,7 @@ impl Files {
             BIN.into()
         } else {
             let row = (0..self.shown.len()).find(|i| inside(self.place(*i), at)).and_then(|i| self.row(i));
-            row.filter(|r| (r.dir || self.archive.is_none() && r.ext == "zip") && !files.contains(&r.path)).map_or_else(|| self.path(), |r| r.path.clone())
+            row.filter(|r| (r.dir || self.archive.is_none() && r.ext() == "zip") && !files.iter().any(|f| f == r.path())).map_or_else(|| self.path(), |r| r.path().to_string())
         };
         // Nothing goes back to where it is just taken from, or into an archive that cannot be written.
         if self.lifted.as_ref() == Some(&into) || inside::split(&into).is_some_and(|a| !inside::writable(&a.0)) {
@@ -1919,7 +1924,7 @@ impl Files {
     fn look(&mut self) {
         let Some(i) = self.cursor else { return };
         let from = self.place(i);
-        let Some(row) = self.row(i).filter(|r| r.ext != "drive").cloned() else { return };
+        let Some(row) = self.row(i).filter(|r| r.ext() != "drive").cloned() else { return };
         if !self.peek.as_ref().is_some_and(|p| p.open) {
             self.ui.put(id("files-look"), 0, 0.0);
         }
@@ -1953,7 +1958,7 @@ impl Files {
         ui.paint.plate(b, 0.0, faded(ui.ink.page, 0.55 * k.clamp(0.0, 1.0)));
         // SAFETY: a plain query of our own bitmap.
         let size = |pic: &ID2D1Bitmap1| unsafe { (pic.GetPixelSize().width.max(1) as f32, pic.GetPixelSize().height.max(1) as f32) };
-        let photo = !row.dir && !matches!(row.ext.as_str(), "exe" | "lnk" | "url" | "ico" | "msi") && folder::face(&row) == row.path;
+        let photo = !row.dir && !matches!(row.ext(), "exe" | "lnk" | "url" | "ico" | "msi") && folder::face(&row) == row.path();
         let most = (b.w - 72.0, b.h - 72.0);
         const BAR: f32 = 64.0;
         // A small picture is not blown up; an icon stands in the middle.
@@ -1987,7 +1992,7 @@ impl Files {
                 let line = 21.0;
                 let end = (lines.len() as f32 * line + 24.0 - body.h).max(0.0);
                 p.scroll = p.scroll.clamp(0.0, end);
-                let off = ui.spring(id(("files-look-scroll", &row.path)), 0, p.scroll, 0.18, 1.0);
+                let off = ui.spring(id(("files-look-scroll", row.path())), 0, p.scroll, 0.18, 1.0);
                 ui.paint.plate(body, 20.0, faded(ui.ink.page, 0.6));
                 ui.paint.rounded(body, 20.0, 1.0, || {
                     let first = (off / line).floor().max(0.0) as usize;
@@ -2009,7 +2014,7 @@ impl Files {
                         if let Some(s) = small.as_ref().filter(|_| p.picture.is_some()) {
                             ui.paint.image(at, s, 1.0);
                         }
-                        let sharp = if p.picture.is_some() { ui.spring_from(id(("files-look", &row.path)), 3, 0.0, 1.0, 0.16, 1.0).clamp(0.0, 1.0) } else { 1.0 };
+                        let sharp = if p.picture.is_some() { ui.spring_from(id(("files-look", row.path())), 3, 0.0, 1.0, 0.16, 1.0).clamp(0.0, 1.0) } else { 1.0 };
                         ui.paint.image(at, pic, sharp);
                     });
                 } else {
@@ -2018,7 +2023,7 @@ impl Files {
                 }
             }
             let head = Rect::new(r.x + 24.0, r.y + 11.0, r.w - 24.0 - 116.0, 24.0);
-            ui.paint.text(head, &row.name, 17.0, Weight::Bold, Side::Left, ui.ink.text);
+            ui.paint.text(head, row.name(), 17.0, Weight::Bold, Side::Left, ui.ink.text);
             ui.paint.text(Rect { y: head.y + 22.0, h: 20.0, ..head }, &look::facts(&row, p.holds), 13.0, Weight::Regular, Side::Left, ui.ink.second);
             for (n, (icon, name)) in [(Icon::Open, "Open"), (Icon::Close, "Close")].into_iter().enumerate() {
                 let at = point(r.right() - 74.0 + 42.0 * n as f32, r.y + BAR / 2.0);
@@ -2089,7 +2094,7 @@ impl Files {
             }
         } else if c != ' ' {
             self.search_from(c);
-        } else if self.cursor.and_then(|i| self.row(i)).is_some_and(|r| self.chosen.contains(&r.path)) {
+        } else if self.cursor.and_then(|i| self.row(i)).is_some_and(|r| self.chosen.contains(r.path())) {
             self.look();
         }
     }
@@ -2183,7 +2188,7 @@ impl Files {
                         Typing::Path | Typing::Wish | Typing::Control(_) => {}
                         // The first that begins with the words, however they are sorted, or else the first.
                         Typing::Search => {
-                            let names: Vec<String> = self.shown.iter().map(|i| self.rows[*i].name.clone()).collect();
+                            let names: Vec<String> = self.shown.iter().map(|i| self.rows[*i].name().to_string()).collect();
                             self.choose_only(super::select::type_jump(&names, None, &words).unwrap_or(0));
                         }
                     }
@@ -2250,11 +2255,11 @@ impl Files {
                 } else {
                     let bin = self.path() == BIN;
                     let enter = self.conf.enter;
-                    let picked: Vec<Row> = self.shown.iter().map(|i| &self.rows[*i]).filter(|r| self.chosen.contains(&r.path)).cloned().collect();
+                    let picked: Vec<Row> = self.shown.iter().map(|i| &self.rows[*i]).filter(|r| self.chosen.contains(r.path())).cloned().collect();
                     if let [one] = picked.as_slice()
-                        && opens_in_tab(bin, one.dir, &one.ext, enter)
+                        && opens_in_tab(bin, one.dir, one.ext(), enter)
                     {
-                        self.new_tab(&one.path);
+                        self.new_tab(one.path());
                     } else {
                         self.open();
                     }
@@ -2462,16 +2467,16 @@ impl Files {
     /// icon of its kind stands in.
     fn inner(&mut self, i: usize) -> Option<ID2D1Bitmap1> {
         let r = self.row(i)?;
-        if self.archive.is_none() || r.dir || look::plain(&r.ext) || folder::face(r) != r.path {
+        if self.archive.is_none() || r.dir || look::plain(r.ext()) || folder::face(r) != r.path() {
             return None;
         }
-        let key = r.path.clone();
+        let key = r.path().to_string();
         if let Some((pic, seen, _)) = self.faces.get_mut(&key) {
             *seen = self.frame;
             return pic.clone();
         }
         if self.asked.insert(key.clone()) {
-            self.fetch.ask(key.clone(), key);
+            self.fetch.ask(key.clone(), key, self.frame);
         }
         None
     }
@@ -2485,24 +2490,29 @@ impl Files {
     /// Looks up (or starts fetching) the icon/thumbnail for `r` in the shared cache.
     pub(super) fn face_for(&mut self, r: &Row, zipped: bool) -> Option<ID2D1Bitmap1> {
         let (key, path) = if zipped {
-            (format!("in {}", if r.dir { "folder" } else { &r.ext }), String::new())
+            (format!("in {}", if r.dir { "folder" } else { r.ext() }), String::new())
         } else {
-            (folder::face(r), r.path.clone())
+            (folder::face(r), r.path().to_string())
         };
         if let Some((pic, seen, _)) = self.faces.get_mut(&key) {
             *seen = self.frame;
             return pic.clone();
         }
+        // Where Windows has only a white page, ours stands: nobody has to be asked for it.
+        if let Some(face) = key.strip_prefix('.').filter(|e| folder::bare(e)).and_then(|ext| first::sheet(ext, self.ui.board.scale)) {
+            let pic = self.picture(&face, print_of(&face));
+            self.faces.insert(key, (pic.clone(), self.frame, print_of(&face)));
+            return pic;
+        }
         // As it was last, until Windows gives it anew.
-        let usable = !key.strip_prefix('.').is_some_and(folder::bare);
-        if let Some(face) = usable.then(|| self.learned.get(&key).cloned().or_else(|| self.kept.get(&key)?.face())).flatten() {
+        if let Some(face) = self.learned.get(&key).cloned().or_else(|| self.kept.get(&key)?.face()) {
             let print = print_of(&face);
             let pic = self.picture(&face, print);
             self.faces.insert(key.clone(), (pic, self.frame, print));
         }
         if self.asked.insert(key.clone()) {
             let path = if path.is_empty() { inside::like(r)? } else { path };
-            self.fetch.ask(key.clone(), path);
+            self.fetch.ask(key.clone(), path, self.frame);
         }
         self.faces.get(&key).and_then(|f| f.0.clone())
     }
@@ -2635,13 +2645,13 @@ impl Files {
             }
             if pic.is_none() && let Some(row) = self.row(i) {
                 waiting.insert(folder::face(row));
-                waiting.insert(format!("in {}", if row.dir { "folder" } else { &row.ext }));
+                waiting.insert(format!("in {}", if row.dir { "folder" } else { row.ext() }));
             }
             let Some(row) = self.row(i).cloned() else { continue };
-            let key = id(("file", &row.path));
+            let key = id(("file", row.path()));
             let over = on_page && self.band.is_none() && self.ui.over(r.grown(-3.0));
             let ui = &self.ui;
-            let on = self.chosen.contains(&row.path);
+            let on = self.chosen.contains(row.path());
             let lit = ui.spring(key, 0, if on { 1.0 } else { 0.0 }, 0.14, 1.0).clamp(0.0, 1.0);
             let wash = ui.spring(key, 1, if over { 1.0 } else { 0.0 }, 0.16, 1.0).clamp(0.0, 1.0);
             let plate = if self.tiles() { r.grown(-3.0) } else { Rect::new(r.x, r.y + 1.0, r.w, r.h - 2.0) };
@@ -2651,20 +2661,20 @@ impl Files {
             if self.focus_ring && self.cursor == Some(i) && !on {
                 ui.paint.ring(plate, round, 1.5, faded(ui.ink.accent, 0.65 * seen));
             }
-            let aimed = ui.spring(key, 7, if self.over.is_some_and(|p| p.x >= SIDE) && self.aimed.as_ref() == Some(&row.path) { 1.0 } else { 0.0 }, 0.18, 1.0).clamp(0.0, 1.0);
+            let aimed = ui.spring(key, 7, if self.over.is_some_and(|p| p.x >= SIDE) && self.aimed.as_deref() == Some(row.path()) { 1.0 } else { 0.0 }, 0.18, 1.0).clamp(0.0, 1.0);
             if aimed > 0.01 {
                 ui.paint.plate(plate, round, faded(ui.ink.accent, 0.35 * aimed));
                 ui.paint.ring(plate, round, 1.5, faded(ui.ink.accent, aimed));
             }
             let mut written = layout.words(r, &row, bare, self.conf.facts);
             // Found by what is in it: the name, and the line beside it.
-            let line = self.lines.get(&row.path).filter(|_| !self.query.is_empty() && self.contents);
+            let line = self.lines.get(row.path()).filter(|_| !self.query.is_empty() && self.contents);
             if line.is_some() {
                 written.truncate(1);
                 written[0].0.w = r.w * 0.34 - 50.0;
             }
             // Of what a search found it counts where it lies.
-            let lies = row.path.rsplit_once('\\').map(|p| p.0).filter(|p| !self.query.is_empty() && self.archive.is_none() && !p.is_empty() && self.path() != BIN);
+            let lies = row.path().rsplit_once('\\').map(|p| p.0).filter(|p| !self.query.is_empty() && self.archive.is_none() && !p.is_empty() && self.path() != BIN);
             if let Some(lies) = lies && self.tiles() && let Some(fact) = written.get_mut(1) {
                 fact.1 = lies.rsplit('\\').next().unwrap_or(lies).into();
             }
@@ -2687,7 +2697,7 @@ impl Files {
                     ui.paint.rounded(box_, 7.0_f32.min(box_.shorter() / 5.0), own * seen, || ui.paint.image(box_, pic, 1.0));
                 }
                 let came = came * (1.0 - own);
-                let photo = !row.dir && !matches!(row.ext.as_str(), "exe" | "lnk" | "url" | "ico" | "msi") && self.archive.is_none() && folder::face(&row) == row.path;
+                let photo = !row.dir && !matches!(row.ext(), "exe" | "lnk" | "url" | "ico" | "msi") && self.archive.is_none() && folder::face(&row) == row.path();
                 if photo {
                     ui.paint.rounded(box_, 7.0_f32.min(box_.shorter() / 5.0), came * seen, || ui.paint.image(box_, pic, 1.0));
                 } else {
@@ -2699,7 +2709,7 @@ impl Files {
             if naming {
                 if let Some((_, field)) = &mut self.typing {
                     let well = words.grown(3.0);
-                    let come = ui.spring_from(id(("files-naming", &row.path)), 0, 0.0, 1.0, 0.18, 1.0).clamp(0.0, 1.0);
+                    let come = ui.spring_from(id(("files-naming", row.path())), 0, 0.0, 1.0, 0.18, 1.0).clamp(0.0, 1.0);
                     ui.paint.plate(well, well.h.min(30.0) / 2.0, faded(ui.ink.page, come));
                     ui.paint.ring(well, well.h.min(30.0) / 2.0, 1.5, faded(ui.ink.accent, come));
                     let (r, size, side) = (Rect::new(words.x + 6.0, words.y, words.w - 12.0, words.h), if layout.grid { 13.5 } else { 15.0 }, if layout.grid { Side::Middle } else { Side::Left });
@@ -2733,7 +2743,7 @@ impl Files {
                     ui.hint(&t, lies, plate);
                 } else if over && ui.paint.width(&name, 13.5, Weight::Medium) > words.w {
                     let t = ui::Touch::over();
-                    ui.hint(&t, &row.name, plate);
+                    ui.hint(&t, row.name(), plate);
                 }
             }
             if over && ui.pointer.pressed {
@@ -2818,7 +2828,7 @@ impl Files {
             return;
         }
         let path = self.last.take().map(|l| l.0).unwrap_or_default();
-        if let Some(i) = (0..self.shown.len()).find(|i| self.row(*i).is_some_and(|r| r.path == path)) {
+        if let Some(i) = (0..self.shown.len()).find(|i| self.row(*i).is_some_and(|r| r.path() == path)) {
             self.ui.pointer.pressed = false;
             self.choose_only(i);
             self.open();
@@ -2834,7 +2844,7 @@ impl Files {
                 self.named(words);
             }
             if let Some(i) = pressed {
-                let path = self.row(i).map(|r| r.path.clone()).unwrap_or_default();
+                let path = self.row(i).map(|r| r.path().to_string()).unwrap_or_default();
                 let again = self.last.take().is_some_and(|(k, t, _)| k == path && t.elapsed().as_secs_f32() < TWICE);
                 if again && !self.held.ctrl && !self.held.shift {
                     self.choose_only(i);
@@ -2898,7 +2908,7 @@ impl Files {
                 for i in 0..self.shown.len() {
                     let t = self.place(i).grown(-10.0);
                     if t.x < r.right() && r.x < t.right() && t.y < r.bottom() && r.y < t.bottom() {
-                        chosen.insert(self.rows[self.shown[i]].path.clone());
+                        chosen.insert(self.rows[self.shown[i]].path().to_string());
                     }
                 }
                 self.chosen = chosen;
@@ -2918,7 +2928,7 @@ impl Files {
             self.asked_for = !self.paned;
             match asked {
                 Some(i) => {
-                    if !self.row(i).is_some_and(|r| self.chosen.contains(&r.path)) {
+                    if !self.row(i).is_some_and(|r| self.chosen.contains(r.path())) {
                         self.choose_only(i);
                     }
                     self.cursor = Some(i);
@@ -3113,7 +3123,7 @@ impl Files {
         let words = if let Some(note) = self.note {
             note.into()
         } else if n > 0 {
-            let sum: u64 = self.rows.iter().filter(|r| self.chosen.contains(&r.path)).map(Row::bytes).sum();
+            let sum: u64 = self.rows.iter().filter(|r| self.chosen.contains(r.path())).map(Row::bytes).sum();
             let picked = grouped(n);
             if sum > 0 { format!("{picked} selected  ·  {}", folder::bytes(sum)) } else { format!("{picked} selected") }
         } else {
@@ -3540,6 +3550,7 @@ impl Files {
                     // Not in Windows' own explorer.
                     "open" | "explore" if self.picked().iter().any(|p| std::path::Path::new(p).is_dir()) => self.open(),
                     "opennewwindow" | "opennewprocess" => self.act(Pick::Window),
+                    "edit" if self.picked().iter().all(|p| crate::notepad::instead(p)) => self.act(Pick::Edit),
                     "opennewtab" => self.act(Pick::Tab),
                     "opencontaining" => self.act(Pick::Reveal),
                     _ => self.act.push(Do::Command(gn, n)),

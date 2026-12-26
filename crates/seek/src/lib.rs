@@ -9,6 +9,8 @@ mod disk;
 mod query;
 pub mod typo;
 mod made;
+#[cfg(test)]
+mod measure;
 
 #[doc(hidden)]
 pub use made::{made_again, made_up};
@@ -374,7 +376,8 @@ impl Drive {
     fn span(&self, words: &Words, from: usize, to: usize) -> Span {
         let all = self.base.folders();
         let mut met = Vec::new();
-        if !words.simple() {
+        // A word for a kind or a time is the file's alone to meet.
+        if !words.simple() && words.plain | words.place != 0 {
             met = vec![0; to - from];
             // What each name meets, on several threads: there are a great many folders.
             let each = met.len().div_ceil(threads()).max(1);
@@ -420,13 +423,20 @@ impl Drive {
             };
             parts.extend((0..k).map(|i| (span, cut(i), cut(i + 1))).filter(|p| p.1 < p.2));
         }
+        let fresh = self.fresh_parts();
         let next = AtomicUsize::new(0);
         let one = || {
             let mut best = Best::new(most);
-            while let Some(&(span, a, b)) = parts.get(next.fetch_add(1, Relaxed)) {
+            loop {
+                let n = next.fetch_add(1, Relaxed);
                 if ask.stale() {
                     break;
                 }
+                let Some(&(span, a, b)) = parts.get(n) else {
+                    let Some(part) = fresh.get(n - parts.len()) else { break };
+                    self.fresh(part, words, ask, hide, wrong, &mut best);
+                    continue;
+                };
                 let look = Look { drive: self, words, span, hide, old, quiet: ask.quiet };
                 match wrong {
                     Some(w) => look.nearly((a, b), w, &pieces, &mut best),
@@ -437,7 +447,7 @@ impl Drive {
             best.cut();
             best.all
         };
-        let threads = parts.len().min(threads());
+        let threads = (parts.len() + fresh.len()).min(threads());
         let mut best = Best::new(most);
         std::thread::scope(|s| {
             let others: Vec<_> = (1..threads).map(|_| s.spawn(one)).collect();
@@ -446,16 +456,34 @@ impl Drive {
                 best.all.extend(t.join().unwrap_or_default());
             }
         });
-        self.fresh(words, ask, hide, wrong, &mut best);
         best.cut();
         best.all
     }
 
-    /// The same in the folders that were read again.
-    fn fresh(&self, words: &Words, ask: &Ask, hide: bool, wrong: Option<(usize, usize)>, best: &mut Best) {
+    /// The folders that were read again, in shares of about as many names.
+    fn fresh_parts(&self) -> Vec<Vec<(&u64, &Listing)>> {
+        const SHARE: usize = 4096;
+        let mut out = Vec::new();
+        let (mut part, mut names) = (Vec::new(), 0);
+        for f in &self.new {
+            part.push(f);
+            names += f.1.rows.len() + 16;
+            if names >= SHARE {
+                out.push(std::mem::take(&mut part));
+                names = 0;
+            }
+        }
+        if !part.is_empty() {
+            out.push(part);
+        }
+        out
+    }
+
+    /// The same in some folders that were read again.
+    fn fresh(&self, part: &[(&u64, &Listing)], words: &Words, ask: &Ask, hide: bool, wrong: Option<(usize, usize)>, best: &mut Best) {
         let all = self.base.folders();
         let mut low = Vec::new();
-        for (id, l) in &self.new {
+        for &(id, l) in part {
             // As near as it was, or as the one is that it is new in.
             let mut near = *id;
             let flags = loop {
@@ -543,25 +571,30 @@ impl Look<'_> {
         !(self.hide && self.drive.base.folders()[f].flags & WITHIN != 0 || self.old.binary_search(&(f as u32)).is_ok())
     }
 
-    fn take(&self, f: usize, i: usize, best: &mut Best, fit: impl FnOnce(&[u8], About) -> Option<u8>) {
+    /// Takes the name if it is good enough. False once nothing in its folder can be: all of it belongs to
+    /// programs, and enough is there that does not. `good`: how well a name fits at best that does not begin with
+    /// what was typed.
+    fn take(&self, f: usize, i: usize, best: &mut Best, good: u8, fit: impl FnOnce(&[u8], About) -> Option<u8>) -> bool {
         let base = &self.drive.base;
         let (flags, time) = (base.flags()[i], base.times()[i]);
         if self.hide && flags & HIDDEN != 0 {
-            return;
+            return true;
         }
         let name = self.drive.written(i);
         let near = noise(base.folders()[f].flags & 3, name, flags);
         // Where the best a name could do is already behind what is there, it is not looked at: one that does
         // not begin with what was typed is a word in it at best.
-        if (near + 1, 2, Reverse(time)) > best.worst && !name.starts_with(self.words.query.all.as_bytes()) {
-            return;
+        if (near + 1, good, Reverse(time)) > best.worst && (good == TYPO || !name.starts_with(self.words.query.all.as_bytes())) {
+            return near < NOISE || NOISE < best.worst.0 || self.quiet || base.folders()[f].flags & 3 != NOISE;
         }
         let about = About { dir: flags & DIR != 0, time, folder: self.span.met.get(f - self.span.from).copied().unwrap_or(0) };
         best.take(near, At::Base(f as u32, i as u32), time, self.quiet, || fit(name, about));
+        true
     }
 
-    /// Every name in these folders that has this written in it.
-    fn found(&self, (a, b): (usize, usize), word: &Finder, mut each: impl FnMut(usize, usize)) {
+    /// Every name in these folders that has this written in it. Where `each` says no, the rest of that folder
+    /// is left out.
+    fn found(&self, (a, b): (usize, usize), word: &Finder, mut each: impl FnMut(usize, usize) -> bool) {
         let (all, starts, low) = (self.drive.base.folders(), self.drive.base.starts(), self.drive.base.low());
         let (last, end) = (all[b].first as usize, starts[all[b].first as usize] as usize);
         let (mut f, mut i) = (a, all[a].first as usize);
@@ -583,33 +616,33 @@ impl Look<'_> {
                 step *= 2;
             }
             f += all[f..(f + step).min(b)].partition_point(|x| x.first as usize <= i) - 1;
-            if self.open(f) {
-                each(f, i);
+            if !self.open(f) || !each(f, i) {
+                i = all[f + 1].first as usize;
+                at = starts[i] as usize;
             }
         }
     }
 
     /// One word: only the names that have it.
     fn written(&self, part: (usize, usize), best: &mut Best) {
-        self.found(part, &self.words.each[0], |f, i| self.take(f, i, best, |name, _| Some(self.words.fit(name))));
+        self.found(part, &self.words.each[0], |f, i| self.take(f, i, best, 2, |name, _| Some(self.words.fit(name))));
     }
 
     /// Several words, or one that asks for more than letters.
     fn met(&self, (a, b): (usize, usize), best: &mut Best) {
         let (words, all) = (self.words, self.drive.base.folders());
         let fit = |name: &[u8], about| words.meets(name, about).then(|| words.fit(name));
-        for f in a..b {
-            if !self.open(f) {
-                continue;
-            }
+        // A word that the folders lack and only letters meet: only names with it can do.
+        let anchor = |f: usize| {
             let met = self.span.met.get(f - self.span.from).copied().unwrap_or(0);
-            // A word that the folders lack and only letters meet: only names with it can do.
-            let anchor = words.order.iter().copied().find(|&i| words.query.terms[i].written() && met >> i & 1 == 0);
-            match anchor {
-                Some(w) => self.found((f, f + 1), &words.each[w], |f, i| self.take(f, i, best, fit)),
-                None => (all[f].first as usize..all[f + 1].first as usize).for_each(|i| self.take(f, i, best, fit)),
-            }
-        }
+            words.order.iter().copied().find(|&i| words.query.terms[i].written() && met >> i & 1 == 0)
+        };
+        self.runs((a, b), anchor, |part, by| match by {
+            Some(w) => self.found(part, &words.each[w], |f, i| self.take(f, i, best, 2, fit)),
+            None => (part.0..part.1).filter(|&f| self.open(f)).for_each(|f| {
+                let _ = (all[f].first as usize..all[f + 1].first as usize).all(|i| self.take(f, i, best, 2, fit));
+            }),
+        });
     }
 
     /// Names close to the word. Where another word has to be written in them, those with that one are looked
@@ -618,19 +651,35 @@ impl Look<'_> {
         let words = self.words;
         let close = |name: &[u8], about| words.nearly(name, about, wrong).then_some(TYPO);
         let in_pieces = |part, best: &mut Best| {
-            for (piece, _) in pieces {
-                self.found(part, piece, |f, i| self.take(f, i, best, close));
+            for (n, (piece, _)) in pieces.iter().enumerate() {
+                // One that has a piece before this one too was looked at with that. Counted twice it would
+                // take the place of another.
+                let first = |name: &[u8]| pieces[..n].iter().all(|p| p.0.find(name).is_none());
+                self.found(part, piece, |f, i| self.take(f, i, best, TYPO, |name, about| if first(name) { close(name, about) } else { None }));
             }
         };
         let Some(other) = words.order.iter().copied().find(|&i| i != wrong.0 && words.query.terms[i].written()) else {
             return in_pieces((a, b), best);
         };
-        for f in (a..b).filter(|&f| self.open(f)) {
-            if self.span.met.get(f - self.span.from).is_some_and(|met| met >> other & 1 == 1) {
-                in_pieces((f, f + 1), best);
+        let has = |f: usize| self.span.met.get(f - self.span.from).is_some_and(|met| met >> other & 1 == 1);
+        self.runs((a, b), has, |part, has| {
+            if has {
+                in_pieces(part, best);
             } else {
-                self.found((f, f + 1), &words.each[other], |f, i| self.take(f, i, best, close));
+                self.found(part, &words.each[other], |f, i| self.take(f, i, best, TYPO, close));
             }
+        });
+    }
+
+    /// Folders beside one another that are looked through the same way go in one: to begin anew for each of
+    /// a great many small ones takes longer than the looking.
+    fn runs<K: PartialEq>(&self, (a, b): (usize, usize), way: impl Fn(usize) -> K, mut each: impl FnMut((usize, usize), K)) {
+        let mut from = a;
+        while from < b {
+            let this = way(from);
+            let to = (from + 1..b).find(|&f| way(f) != this).unwrap_or(b);
+            each((from, to), this);
+            from = to;
         }
     }
 }

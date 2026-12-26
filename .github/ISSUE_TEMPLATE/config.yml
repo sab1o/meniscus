@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Something about safety
+    url: https://github.com/sab1o/meniscus/blob/main/SECURITY.md
+    about: Please do not write it into a public issue. This page says how.
+  - name: The taskbar is gone, or something else is wrong
+    url: https://github.com/sab1o/meniscus/blob/main/docs/TROUBLESHOOTING.md
+    about: Look here first. It may be quick.

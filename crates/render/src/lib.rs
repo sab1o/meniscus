@@ -2,6 +2,7 @@
 //! the look the user chose.
 
 mod device;
+mod direct;
 pub mod film;
 pub mod frames;
 pub mod glass;

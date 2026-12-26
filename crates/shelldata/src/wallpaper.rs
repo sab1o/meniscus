@@ -7,6 +7,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
 use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{BOOL, HSTRING, Owned, w};
 
@@ -21,6 +22,53 @@ pub fn now() -> Option<Image> {
 pub fn small(longest: u32) -> Option<Image> {
     let app = drawn_by_an_app().map(|all| icons::shrunk(all, longest));
     app.or_else(|| decoded(&file()?, longest))
+}
+
+/// How Windows lays the picture on a screen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Fit {
+    Centre,
+    Tile,
+    Stretch,
+    /// All of it, with the ground beside it.
+    Whole,
+    #[default]
+    Fill,
+}
+
+/// That, and the colour where no picture is, as blue, green and red.
+pub fn laid() -> (Fit, [u8; 3]) {
+    let word = |name| {
+        let (mut text, mut size) = ([0u16; 16], 32);
+        // SAFETY: Windows is told how much room there is.
+        let got = unsafe { RegGetValueW(HKEY_CURRENT_USER, w!(r"Control Panel\Desktop"), name, RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&mut size)) };
+        got.is_ok().then(|| String::from_utf16_lossy(&text).trim_end_matches('\0').to_owned())
+    };
+    // SAFETY: a plain query.
+    let c = unsafe { GetSysColor(COLOR_DESKTOP) }.to_le_bytes();
+    (fit(word(w!("WallpaperStyle")).as_deref(), word(w!("TileWallpaper")).as_deref()), [c[2], c[1], c[0]])
+}
+
+/// 22 is one picture over all screens, which here is one for each.
+fn fit(style: Option<&str>, tile: Option<&str>) -> Fit {
+    match (style, tile) {
+        (Some("0"), Some("1")) => Fit::Tile,
+        (Some("0"), _) => Fit::Centre,
+        (Some("2"), _) => Fit::Stretch,
+        (Some("6"), _) => Fit::Whole,
+        _ => Fit::Fill,
+    }
+}
+
+/// Another one than before: another file, the same one written anew, or laid otherwise. Quick.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Mark(Option<String>, [Option<std::time::SystemTime>; 2], (Fit, [u8; 3]));
+
+pub fn mark() -> Mark {
+    let written = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+    let file = file();
+    let dates = [file.as_deref().and_then(written), kept().as_deref().and_then(written)];
+    Mark(file, dates, laid())
 }
 
 /// An app for moving wallpapers draws in a window of its own inside the desktop's: no file has that.
@@ -120,8 +168,12 @@ fn file() -> Option<String> {
     if path.is_empty() {
         return None;
     }
-    let copy = || std::env::var("APPDATA").ok().map(|a| a + r"\Microsoft\Windows\Themes\TranscodedWallpaper").filter(|c| Path::new(c).exists());
-    if Path::new(&path).exists() { Some(path) } else { copy() }
+    if Path::new(&path).exists() { Some(path) } else { kept() }
+}
+
+/// Windows' own copy of the last picture.
+fn kept() -> Option<String> {
+    std::env::var("APPDATA").ok().map(|a| a + r"\Microsoft\Windows\Themes\TranscodedWallpaper").filter(|c| Path::new(c).exists())
 }
 
 /// The first picture in a file, whatever its name says it is, with no side longer than `longest`.
@@ -179,6 +231,14 @@ mod tests {
         let one = read("one", &PNG, 1).unwrap();
         assert_eq!((one.width, one.height, one.bgra.len()), (1, 1, 4));
         assert!(one.bgra[0] == 0 && one.bgra[1].abs_diff(128) <= 1 && one.bgra[2].abs_diff(128) <= 1 && one.bgra[3] == 255, "{:?}", one.bgra);
+    }
+
+    #[test]
+    fn the_ways_to_lay_it_are_known() {
+        let all = [("0", "1", Fit::Tile), ("0", "0", Fit::Centre), ("2", "0", Fit::Stretch), ("6", "0", Fit::Whole), ("10", "0", Fit::Fill), ("22", "0", Fit::Fill)];
+        assert!(all.iter().all(|(s, t, is)| fit(Some(s), Some(t)) == *is));
+        assert_eq!(fit(None, None), Fit::Fill);
+        assert_eq!(mark(), mark());
     }
 
     #[test]

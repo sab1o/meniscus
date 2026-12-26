@@ -1,0 +1,49 @@
+name: Something is slow
+description: It stutters, takes long, or uses too much
+labels: [performance]
+body:
+  - type: markdown
+    attributes:
+      value: "**Everybody can see this.** Look at a picture before you add it: a desktop shows names, files and messages."
+  - type: textarea
+    id: what
+    attributes:
+      label: "What is slow, and when"
+      description: "Always, or only the first time? On battery?"
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: "Numbers, if you have some"
+      description: "What Tasks shows, or the SUMMARY.md of dev\\benchmark.ps1. For memory, say which column: Memory and Commit size are not the same."
+  - type: input
+    id: version
+    attributes:
+      label: "Version of Meniscus"
+      description: "Settings, About"
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: "Windows"
+      description: "Press Win+R, type winver"
+      placeholder: "Windows 11 25H2, build 26200.1234"
+    validations:
+      required: true
+  - type: input
+    id: pc
+    attributes:
+      label: "Processor, memory, and graphics card with its driver"
+      placeholder: "Ryzen 7 9700X, 32 GB, RTX 5070, driver 32.0.16.3020"
+    validations:
+      required: true
+  - type: input
+    id: screens
+    attributes:
+      label: "Your screens"
+      placeholder: "2 x 1920x1080, 165 Hz and 60 Hz, 100 %"
+    validations:
+      required: true

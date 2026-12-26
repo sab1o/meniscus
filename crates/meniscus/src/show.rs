@@ -596,7 +596,7 @@ pub fn proc<H: Host>(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
             WM_KEYDOWN => {
                 let held = crate::field::held;
                 with(&mut |w| {
-                    w.page.key(VIRTUAL_KEY(wparam.0 as u16), held(VK_CONTROL), held(VK_SHIFT));
+                    w.page.key(VIRTUAL_KEY(wparam.0 as u16), crate::field::ctrl(), held(VK_SHIFT));
                     w.again();
                 });
             }

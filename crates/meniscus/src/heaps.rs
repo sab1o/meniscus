@@ -483,6 +483,56 @@ pub fn page(dark: bool) -> windows_core::Result<()> {
     Ok(())
 }
 
+/// What windows of files take that share one process: `--shots .../many`, with MENISCUS_MANY their number. Each
+/// has a thread of its own, as in a process of its own, beside every screen.
+pub fn many(dark: bool) -> windows_core::Result<()> {
+    use std::sync::{Arc, Barrier};
+    use std::time::{Duration, Instant};
+    use windows::Win32::UI::WindowsAndMessaging::*;
+    use windows_core::w;
+    const SIZE: (u32, u32) = (1080, 690);
+    let n = std::env::var("MENISCUS_MANY").ok().and_then(|s| s.parse().ok()).unwrap_or(1);
+    let all = Arc::new(Barrier::new(n + 1));
+    let threads: Vec<_> = (0..n).map(|i| {
+        let all = all.clone();
+        std::thread::spawn(move || -> windows_core::Result<()> {
+            // SAFETY: COM of this thread, and a window of its own.
+            let hwnd = unsafe {
+                windows::Win32::System::Ole::OleInitialize(None)?;
+                CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("STATIC"), w!(""), WS_POPUP, -20000, -20000, SIZE.0 as i32, SIZE.1 as i32, None, None, None, None)?
+            };
+            // SAFETY: as above.
+            let _ = unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+            let t = Instant::now();
+            let dev = render::Device::new()?;
+            let surface = render::Surface::on(&dev, hwnd, SIZE.0, SIZE.1, 2)?;
+            let mut files = crate::files::film_of(&dev, SIZE, dark, r"C:\Windows\System32")?;
+            for k in 0..240 {
+                files.ready();
+                files.ui.pointer.at = Some(ui::point(500.0, 150.0 + k as f32));
+                files.frame(1.0 / 60.0)?;
+                files.ui.board.show(&surface)?;
+                if k == 0 {
+                    println!("window {i}: first frame after {:.0} ms", t.elapsed().as_secs_f64() * 1000.0);
+                }
+            }
+            files.ui.rest();
+            dev.trim();
+            all.wait();
+            all.wait();
+            Ok(())
+        })
+    }).collect();
+    all.wait();
+    std::thread::sleep(Duration::from_secs(1));
+    let dev = render::Device::new()?;
+    let (card, near) = dev.holds();
+    println!("{n} windows: card {:.1} MB, near {:.1} MB, own {:.1} MB", card as f64 / 1048576.0, near as f64 / 1048576.0, crate::lean::commits() as f64 / 1048576.0);
+    all.wait();
+    threads.into_iter().for_each(|t| drop(t.join()));
+    Ok(())
+}
+
 /// What each kind of thing takes on the card: `--shots .../mem`. Two screens, each with a desktop and a dock,
 /// built step by step as [`crate::window`] does, in windows nobody sees.
 pub fn mem(dark: bool) -> windows_core::Result<()> {
@@ -741,6 +791,34 @@ pub fn mem(dark: bool) -> windows_core::Result<()> {
             on.let_go();
         }
         dev.trim();
+    }
+    // Taken apart again as it is at rest: what each part gives back.
+    for (s, on) in all.iter_mut().filter(|s| s.0.desktop_only) {
+        if let Some((wall, boxes)) = s.plain() {
+            s.ui.board.share(on, &wall.0, &boxes)?;
+        }
+    }
+    let settled = || {
+        for _ in 0..5 {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            dev.trim();
+        }
+    };
+    all.iter_mut().for_each(|s| s.0.rest());
+    all.iter().for_each(|s| s.1.let_go());
+    settled();
+    step("at rest once more");
+    while let Some((mut s, on)) = all.pop() {
+        let what = if s.dock_only { "dock" } else { "desktop" };
+        s.no_behind();
+        settled();
+        step(&format!("{what} {}: without the picture behind its glass", all.len()));
+        drop(on);
+        settled();
+        step("  its window");
+        drop(s);
+        settled();
+        step("  its scene");
     }
     Ok(())
 }
@@ -1176,4 +1254,16 @@ pub fn touch(dark: bool) -> windows_core::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    /// `--shots .../mem` without the program.
+    #[test]
+    #[ignore = "a list to read: what each part of the desktop takes on the card"]
+    fn what_the_desktop_holds() {
+        // SAFETY: about this thread.
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+        super::mem(true).unwrap();
+    }
 }

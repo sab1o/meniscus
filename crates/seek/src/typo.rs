@@ -97,7 +97,40 @@ mod tests {
         // Every close text has a piece in it.
         for word in ["spotfy", "calcualtor", "dicsord", "setings", "ocnfig"] {
             let text = ["spotify", "calculator", "discord", "settings", "config"].into_iter().find(|n| is(n, word)).unwrap();
-            assert!(pieces(word).iter().any(|p| text.contains(std::str::from_utf8(&p.0).unwrap())), "{word}");
+            assert!(has_piece(text.as_bytes(), word), "{word}");
         }
+    }
+
+    fn has_piece(text: &[u8], word: &str) -> bool {
+        pieces(word).iter().any(|p| memchr::memmem::find(text, &p.0).is_some())
+    }
+
+    /// Words with mistakes made in every way: what is close is never missed for want of a piece.
+    #[test]
+    fn no_close_name_lacks_a_piece() {
+        let mut seed = 7u32;
+        let mut any = |n: usize| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 16) as usize % n
+        };
+        let mut met = 0;
+        for _ in 0..200_000 {
+            let word: String = (0..4 + any(9)).map(|_| char::from(b'a' + any(4) as u8)).collect();
+            let mut text = word.clone().into_bytes();
+            for _ in 0..any(3) {
+                let i = any(text.len() - 1);
+                match any(4) {
+                    0 => text[i] = b'a' + any(4) as u8,
+                    1 => drop(text.remove(i)),
+                    2 => text.insert(i, b'a' + any(4) as u8),
+                    _ => text.swap(i, i + 1),
+                }
+            }
+            if close(&text, word.as_bytes(), most(&word)) {
+                met += 1;
+                assert!(has_piece(&text, &word), "{} {word}", String::from_utf8_lossy(&text));
+            }
+        }
+        assert!(met > 50_000, "{met}");
     }
 }

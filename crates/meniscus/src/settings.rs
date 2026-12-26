@@ -1120,7 +1120,7 @@ impl Settings {
         match k {
             VK_ESCAPE if self.asks || !self.found.0.is_empty() => self.stop(),
             VK_RETURN if self.asks => self.enter(),
-            VK_F if held(VK_CONTROL) => self.asks = true,
+            VK_F if crate::field::ctrl() => self.asks = true,
             VK_TAB if !self.asks => {
                 let i = TABS.iter().position(|t| t.3 == self.tab).unwrap_or(0);
                 let step = if held(VK_SHIFT) { TABS.len() - 1 } else { 1 };
@@ -1129,7 +1129,7 @@ impl Settings {
                 self.ui.go_on(true);
             }
             _ if self.asks => {
-                let took = self.search.key(k, held(VK_CONTROL), held(VK_SHIFT));
+                let took = self.search.key(k, crate::field::ctrl(), held(VK_SHIFT));
                 self.look_for();
                 return took;
             }
@@ -1206,8 +1206,8 @@ impl Tab {
                 *look = Default::default();
             }
             Tab::Dock => back!(left, apart, everywhere, hides, hide_after, reveal, speed, size, shrink, closes, lift, names, peek, date, corner, panel, dock_bin),
-            Tab::Launcher => back!(extent, columns, app_icons, app_names, start_all, pin_rows, last, most_used, find_files, find_pages, answers, actions, web, learn, web_enter, run_box, emoji, person, foot),
-            Tab::Switcher => back!(previews, titles, here, minimized),
+            Tab::Launcher => back!(extent, columns, app_icons, app_names, launcher_main, start_all, pin_rows, last, most_used, find_files, find_pages, answers, actions, web, learn, web_enter, run_box, emoji, person, foot),
+            Tab::Switcher => back!(previews, titles, switcher_main, here, minimized),
             Tab::Clipboard => back!(paste, plain, lines, pictures),
             Tab::Snip => back!(snip, print, shots),
             Tab::Replay => back!(replay, replay_seconds, replay_keys, replay_lines, replay_rate, replay_bits, replay_small, replay_sound, replay_mic, replay_ear),
@@ -1236,17 +1236,25 @@ impl Tab {
                 f.card("Icons", 1);
                 f.switch("Same shape for all apps", &mut c.shape);
                 f.note("In the dock and the launcher. Off shows every icon as its app drew it.");
-                f.card("Motion", 2);
+                f.card("Motion", 4);
                 let mut moves = !look.reduce_motion;
                 if f.switch("Animations in Meniscus", &mut moves) {
                     look.reduce_motion = !moves;
+                }
+                let mut pace = usize::from(look.quick);
+                if f.choice("Animation speed", &["Regular", "Faster"], &mut pace) {
+                    look.quick = pace == 1;
+                }
+                let mut act = !look.calm_icons;
+                if f.switch("Icons move when you point at them", &mut act) {
+                    look.calm_icons = !act;
                 }
                 let mut apps = pc.apps_move;
                 if f.switch("Window animations in all apps", &mut apps) && !pc.demo {
                     crate::appear::have_windows(apps);
                     pc.apps_move = crate::appear::windows_does();
                 }
-                f.note("The second switch changes how Windows animates all apps when you open, close or minimize a window.");
+                f.note("The last switch changes how Windows animates all apps when you open, close or minimize a window.");
             }
             Tab::Dock => {
                 if f.whole() {
@@ -1261,7 +1269,10 @@ impl Tab {
                     c.left = at == 0;
                 }
                 f.switch("Time and status in the right corner", &mut c.apart);
-                f.switch("On every screen", &mut c.everywhere);
+                let mut only = !c.everywhere;
+                if f.switch("Only on the main screen", &mut only) {
+                    c.everywhere = !only;
+                }
                 f.switch("Hide when not in use", &mut c.hides);
                 if f.out("hides", stays) {
                     f.choice("Hides after", &["At once", "1 s", "2 s", "5 s"], &mut c.hide_after);
@@ -1300,7 +1311,7 @@ impl Tab {
                 f.note("What you see when you click the clock. The date is always shown. The appearance buttons switch between light and dark.");
             }
             Tab::Launcher => {
-                f.card("Look", 4);
+                f.card("Look", 5);
                 f.choice("Launcher size", &["Compact", "Regular", "Large"], &mut c.extent);
                 let mut at = c.columns.clamp(5, 7) - 5;
                 if f.choice("Apps in a row", &["5", "6", "7"], &mut at) {
@@ -1308,6 +1319,7 @@ impl Tab {
                 }
                 f.choice("App icons", &["Small", "Regular", "Large"], &mut c.app_icons);
                 f.switch("App names", &mut c.app_names);
+                f.switch("Only on the main screen", &mut c.launcher_main);
                 f.card("Home", 4);
                 let mut at = usize::from(c.start_all);
                 if f.choice("Opens on", &["Home", "All apps"], &mut at) {
@@ -1351,9 +1363,10 @@ impl Tab {
                 }
             }
             Tab::Switcher => {
-                f.card("Windows", 4);
+                f.card("Windows", 5);
                 f.choice("Size", &["Small", "Medium", "Large"], &mut c.previews);
                 f.switch("Titles under the windows", &mut c.titles);
+                f.switch("Only on the main screen", &mut c.switcher_main);
                 f.switch("Only from the screen you are on", &mut c.here);
                 f.switch("Minimized windows too", &mut c.minimized);
                 f.note("Hold Alt and press Tab. A quick tap goes straight to the last window.");
@@ -2071,7 +2084,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             WM_CHAR => {
                 with(|w| {
-                    if let Some(c) = char::from_u32(wparam.0 as u32) {
+                    if let Some(c) = crate::field::letter(wparam.0) {
                         w.settings.typed(c);
                     }
                     w.again();

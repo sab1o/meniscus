@@ -89,7 +89,9 @@ impl Device {
         let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_PREVENT_INTERNAL_THREADING_OPTIMIZATIONS;
         // SAFETY: plain creation calls; the results go into locals.
         unsafe {
-            D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), flags, None, D3D11_SDK_VERSION, Some(&mut d3d), None, Some(&mut now))?;
+            let mut with = |flags| D3D11CreateDevice(None, D3D_DRIVER_TYPE_HARDWARE, HMODULE::default(), flags, None, D3D11_SDK_VERSION, Some(&mut d3d), None, Some(&mut now));
+            // Instant replay films with it too, where the driver can.
+            with(flags | D3D11_CREATE_DEVICE_VIDEO_SUPPORT).or_else(|_| with(flags))?;
             let d3d: ID3D11Device = d3d.ok_or_else(Error::empty)?;
             let now: ID3D11DeviceContext = now.ok_or_else(Error::empty)?;
             let _ = now.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);
@@ -104,13 +106,13 @@ impl Device {
         }
     }
 
-    pub(crate) fn d3d(&self) -> &ID3D11Device {
+    pub fn d3d(&self) -> &ID3D11Device {
         &self.0.d3d
     }
 
     /// Runs what uses the immediate context or a swap chain, while nobody else does, Direct2D included. All
     /// windows wait for it: nothing in there may wait for anything.
-    pub(crate) fn with_dxgi<T>(&self, call: impl FnOnce() -> Result<T>) -> Result<T> {
+    pub fn with_dxgi<T>(&self, call: impl FnOnce() -> Result<T>) -> Result<T> {
         let result = {
             let _alone = Alone::new(&self.0.lock);
             call()

@@ -279,6 +279,43 @@ fn lay(pixels: &mut [u8], size: (u32, u32), at: Rect, scale: f32, (w, h, face): 
     }
 }
 
+/// How much of the dot at `x`, `y` lies in this rounded square.
+fn within(r: Rect, round: f32, x: f32, y: f32) -> f32 {
+    let c = r.center();
+    let (dx, dy) = ((x - c.x).abs() - r.w / 2.0 + round, (y - c.y).abs() - r.h / 2.0 + round);
+    (0.5 - (dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - round)).clamp(0.0, 1.0)
+}
+
+/// The page of our own that stands for files of this ending, as [`folder::sheet`] draws it: by the processor,
+/// so that the first picture has it and the page shows the very same.
+pub fn sheet(ext: &str, scale: f32) -> Option<Face> {
+    let px = (64.0 * scale).ceil().max(1.0) as u32;
+    let all = px as f32;
+    let page = Rect::around(ui::point(all / 2.0, all / 2.0), all * 0.74, all * 0.92);
+    let (round, ear) = (page.w * 0.16, page.w * 0.3);
+    let corner = Rect::new(page.right() - ear, page.y, ear, ear);
+    let dots = || (0..px * px).map(|i| ((i % px) as f32 + 0.5, (i / px) as f32 + 0.5));
+    let ground: Vec<u8> = dots()
+        .flat_map(|(x, y)| {
+            let turned = within(corner, round * 0.7, x, y);
+            let edge = 1.0 - 0.16 * (1.0 - within(page.grown(-1.0), round - 1.0, x, y));
+            let c = |page: f32, ear: f32| ((page + (ear - page) * turned) * edge * 255.0).round() as u8;
+            [c(0.965, 0.83), c(0.955, 0.8), c(0.95, 0.78), 255]
+        })
+        .collect();
+    let s = Sketch::new((px, px), 1.0).ok()?;
+    s.ground(&ground).ok()?;
+    let letters = ext.chars().take(4).collect::<String>().to_uppercase();
+    s.text(Rect::new(page.x, page.y + page.h * 0.42, page.w, page.h * 0.44), &letters, (page.w * 0.27).max(7.0), Weight::Bold, Side::Middle, [0.22, 0.24, 0.28, 1.0]);
+    let mut pixels = s.read()?;
+    for (dot, (x, y)) in pixels.chunks_exact_mut(4).zip(dots()) {
+        let seen = within(page, round, x, y);
+        dot[3] = 255;
+        dot.iter_mut().for_each(|c| *c = (f32::from(*c) * seen).round() as u8);
+    }
+    Some((px, px, pixels))
+}
+
 /// The arrow between two steps of the path, as `Icon::Right` ten high.
 fn arrow(pixels: &mut [u8], size: (u32, u32), at: (f32, f32), scale: f32, ink: Rgba) {
     let far = |x: f32, y: f32| {
@@ -343,7 +380,10 @@ fn written(Ready(plate, s): Ready, key: &Key, conf: &Config, rows: Option<&[Row]
         let mut open: HashMap<String, Option<Face>> = HashMap::new();
         for (i, row) in rows.iter().enumerate().take_while(|(i, _)| visible(l, *i)) {
             let key = folder::face(row);
-            let face = open.entry(key).or_insert_with_key(|k| faces.get(k).and_then(Squeezed::face));
+            let face = open.entry(key).or_insert_with_key(|k| match k.strip_prefix('.').filter(|e| folder::bare(e)) {
+                Some(ext) => sheet(ext, scale),
+                None => faces.get(k).and_then(Squeezed::face),
+            });
             if let Some(face) = face {
                 let r = l.icon(l.place(i));
                 let k = (r.w / face.0.max(1) as f32).min(r.h / face.1.max(1) as f32).min(if l.grid { 1.0 } else { 9.0 } / scale.min(1.0));
@@ -419,15 +459,9 @@ pub fn both(dev: &render::Device, path: &str, new: Option<bool>, size: (u32, u32
     if let Some(list) = new {
         key.view = View { list, by: 1, down: true };
     }
-    let read = || {
-        let mut rows = folder::list(path, page::flag("Hidden")).unwrap_or_default();
-        if path != HOME {
-            folder::sort(&mut rows, key.view.by, key.view.down, conf.folders_first);
-        }
-        rows
-    };
+    let read = || folder::listed(path, page::flag("Hidden"), (key.view.by, key.view.down, conf.folders_first));
     let (send, ahead) = std::sync::mpsc::channel();
-    let _ = send.send(Ok(read()));
+    let _ = send.send(read());
     let mut files = page::Files::new(dev, size, 1.0, dark, 0, path, None, ahead)?;
     files.show_as(key.view);
     for _ in 0..60 {
@@ -437,7 +471,7 @@ pub fn both(dev: &render::Device, path: &str, new: Option<bool>, size: (u32, u32
     }
     learn(files.learned.clone());
     let plate = page::Files::plate(dev, &key)?;
-    let quick = written(Ready(plate, Sketch::new(size, 1.0)?), &key, &conf, Some(&read())).unwrap_or_default();
+    let quick = written(Ready(plate, Sketch::new(size, 1.0)?), &key, &conf, Some(&read().0.unwrap_or_default())).unwrap_or_default();
     Ok([quick, files.ui.board.read()?])
 }
 
@@ -451,7 +485,7 @@ pub fn timed(path: &str, step: &mut dyn FnMut(&str)) -> windows_core::Result<()>
     let size = (1080, 690);
     let key = Key::of(path, size, 1.0, true, &conf);
     let ready = ready(&key, &conf);
-    let rows = ahead.recv_timeout(std::time::Duration::from_millis(25)).ok().and_then(Result::ok);
+    let rows = ahead.recv_timeout(std::time::Duration::from_millis(25)).ok().and_then(|l| l.0.ok());
     step(if rows.is_some() { "rows" } else { "rows not there yet" });
     let picture = ready.and_then(|r| frame(r, &key, &conf, rows.as_deref()));
     step(if picture.is_some() { "processor picture" } else { "no kept frame" });
@@ -461,7 +495,7 @@ pub fn timed(path: &str, step: &mut dyn FnMut(&str)) -> windows_core::Result<()>
     let hwnd = unsafe { CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, windows_core::w!("STATIC"), None, WS_POPUP, 0, 0, 1080, 690, None, None, None, None)? };
     let surface = render::Surface::on(&dev, hwnd, size.0, size.1, 2)?;
     let (send, ahead) = std::sync::mpsc::channel();
-    let _ = send.send(folder::ahead(path).recv().unwrap_or_else(|_| Ok(Vec::new())));
+    let _ = send.send(folder::ahead(path).recv().unwrap_or_else(|_| (Ok(Vec::new()), (0, false, true))));
     step("listed again");
     let mut files = page::Files::new(&dev, size, 1.0, true, 0, path, None, ahead)?;
     step("page");
@@ -501,6 +535,25 @@ pub fn timed(path: &str, step: &mut dyn FnMut(&str)) -> windows_core::Result<()>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Of every size a screen has: the page fills its square as it should, with letters on it, clear around.
+    #[test]
+    fn a_page_of_our_own() {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let (w, h, pixels) = sheet("txt", scale).unwrap();
+            assert_eq!((w, h, pixels.len()), ((64.0 * scale) as u32, (64.0 * scale) as u32, (w * h * 4) as usize));
+            let dot = |x: f32, y: f32| &pixels[((y * h as f32) as usize * w as usize + (x * w as f32) as usize) * 4..][..4];
+            assert_eq!(dot(0.02, 0.5), [0; 4]);
+            assert_eq!(dot(0.5, 0.25), [246, 244, 242, 255]);
+            assert_eq!(dot(0.8, 0.12), [212, 204, 199, 255]);
+            let row = &pixels[(0.68 * h as f32) as usize * w as usize * 4..][..w as usize * 4];
+            assert!(row.chunks_exact(4).any(|d| d[3] == 255 && d[0] < 120), "no letters at {scale}");
+            assert!(pixels.chunks_exact(4).all(|d| d[..3].iter().all(|c| *c <= d[3])), "not premultiplied");
+        }
+        let t = std::time::Instant::now();
+        (0..50).for_each(|_| drop(sheet("json", 1.0)));
+        println!("{:?} each", t.elapsed() / 50);
+    }
 
     #[test]
     fn a_picture_comes_back() {

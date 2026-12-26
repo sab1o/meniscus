@@ -221,7 +221,7 @@ static CUT: AtomicU32 = AtomicU32::new(0);
 pub fn cut() {
     // SAFETY: a number.
     let now = unsafe { GetTickCount() };
-    if now.wrapping_sub(CUT.load(Relaxed)) < APART || holds() <= MUCH || short() {
+    if now.wrapping_sub(CUT.load(Relaxed)) < APART || crate::replay::joined() || holds() <= MUCH || short() {
         return;
     }
     CUT.store(now, Relaxed);
@@ -238,6 +238,10 @@ pub fn closes() {
 
 /// Hands back at once: free pages of the heaps for good, and those that nobody touches until they are.
 pub fn shed() {
+    // The film that is kept, and what makes it, is needed sixty times a second.
+    if crate::replay::joined() {
+        return render::settle();
+    }
     // HEAP_OPTIMIZE_RESOURCES_INFORMATION: its version and no flags.
     let all = [1u32, 0];
     // SAFETY: a struct of the size told, for all heaps of this process; the second asks Windows to take the

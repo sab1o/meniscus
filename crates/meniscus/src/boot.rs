@@ -64,7 +64,9 @@ pub fn prefetch() {
 }
 
 /// Before the others that start at sign-in while the dock is not there yet, and like them after.
+/// Also while it films: see `replay::here`.
 pub fn hurry(on: bool) {
+    let on = on || crate::replay::joined();
     use windows::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS, SetPriorityClass};
     // SAFETY: of this process.
     let _ = unsafe { SetPriorityClass(GetCurrentProcess(), if on { ABOVE_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS }) };

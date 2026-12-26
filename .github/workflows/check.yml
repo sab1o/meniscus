@@ -1,0 +1,95 @@
+# Whether it builds, whether its tests pass, and whether the pages say what the results say. It can read this repository and nothing
+# else: it has no secret, writes nothing and releases nothing.
+name: Check
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pages:
+    name: Pages, results and scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Every link leads somewhere
+        run: node dev/links.js
+      - name: The summaries are what the runs say
+        run: node --test benchmarks/summary.test.js
+      - name: The charts and the figures are what the summaries say
+        run: node dev/charts.js --check
+      - name: The scripts for Git Bash
+        run: shellcheck -s bash -S error dev/*.sh
+
+  windows:
+    name: Build and tests on Windows
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Rust 1.96.0, and the GCC that is here
+        run: |
+          rustup toolchain install 1.96.0-x86_64-pc-windows-gnu --profile minimal --component clippy
+          rustup override set 1.96.0-x86_64-pc-windows-gnu
+          rustc -V; gcc --version | head -1; windres --version | head -1
+      - name: The packages of Cargo.lock
+        run: cargo fetch --locked
+      - name: Verify registry checksums, withdrawal status and extracted sources
+        shell: pwsh
+        run: ./dev/check-dependencies.ps1 -CheckRegistry
+      - name: Test deployment checks with inert files
+        shell: powershell
+        run: ./dev/verify-build.tests.ps1
+      - name: The scripts for PowerShell can be read
+        shell: powershell
+        run: |
+          $bad = 0
+          foreach ($f in Get-ChildItem dev -Filter *.ps1) {
+            $wrong = $null; $null = [Management.Automation.Language.Parser]::ParseFile($f.FullName, [ref]$null, [ref]$wrong)
+            foreach ($w in $wrong) { "$($f.Name), line $($w.Extent.StartLineNumber): $($w.Message)"; $bad++ }
+          }
+          exit [int]($bad -gt 0)
+      - name: The program and the library, without a warning
+        run: |
+          . dev/env.sh
+          build
+          ! grep -E "^warning" "$S/build.txt"
+      # Some tests may need a graphics card, sound or a desktop that this PC does not have. If one fails here and not on a real PC, say so
+      # in the test, with the reason. Do not leave it out here.
+      - name: All tests
+        run: bash dev/tests.sh
+      # Only what is wrong for sure. Clippy has matters of taste to say about this code as well, and rustfmt would write all of it anew.
+      - name: What Clippy knows to be wrong
+        run: |
+          . dev/env.sh
+          cargo clippy $A --workspace -- -A clippy::all -D clippy::correctness
+      # With small files and few runs. It says that the measurements work, not how fast anything is.
+      - name: The measurements work
+        run: |
+          . dev/env.sh
+          out="$S/measured"; mkdir -p "$out"; export MENISCUS_OUT="$out/runs.jsonl" MENISCUS_SMALL=1 MENISCUS_TRIALS=2 MENISCUS_REST=50 SEEK_OUT="$out/runs.jsonl"
+          for suite in copy pack unpack; do MENISCUS_SUITE=$suite cargo test $A -p meniscus -- --ignored --exact --nocapture measure::suite; done
+          SEEK_MEASURE=made SEEK_COUNT=200000 SEEK_ROUNDS=3 cargo test $A -p seek -- --ignored --exact --nocapture measure::names
+          echo '{ "asked": { "trial_run": true } }' > "$out/environment.json"
+          node benchmarks/summary.js "$out" && cat "$out/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY"
+      - name: What was said, if something went wrong
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: what-was-said
+          path: target/dev/*.txt
+          retention-days: 7

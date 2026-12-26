@@ -1,7 +1,7 @@
 //! What lies in the Recycle Bin, read from the disk as Windows keeps it: every thing thrown away is a
 //! `$R…`, and a `$I…` beside it says what it was called, how large it was and when it went.
 
-use super::folder::{Row, ending};
+use super::folder::Row;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::GetLogicalDrives;
@@ -45,8 +45,8 @@ pub fn list() -> Vec<Row> {
             let Ok(m) = std::fs::symlink_metadata(&there) else { continue };
             let Some((was, size, date)) = std::fs::read(&path).ok().and_then(|b| read(&b)) else { continue };
             let dir = m.file_attributes() & 16 != 0;
-            let name = was.rsplit('\\').next().unwrap_or(&was).to_string();
-            out.push(Row { ext: if dir { String::new() } else { ending(&name) }, name, path: there.to_string_lossy().into_owned(), dir, size, date });
+            let name = was.rsplit('\\').next().unwrap_or(&was);
+            out.push(Row::new(name, &there.to_string_lossy(), dir, size, date));
         }
     }
     out
@@ -106,9 +106,9 @@ pub fn restore(was: &[String]) -> std::io::Result<()> {
 
 fn back_to(all: &[Row], was: &[String]) -> std::io::Result<()> {
     for w in was {
-        let last = all.iter().filter(|r| origin(&r.path).is_some_and(|o| o.eq_ignore_ascii_case(w))).max_by_key(|r| r.date);
+        let last = all.iter().filter(|r| origin(r.path()).is_some_and(|o| o.eq_ignore_ascii_case(w))).max_by_key(|r| r.date);
         if let Some(r) = last {
-            back(&r.path)?;
+            back(r.path())?;
         }
     }
     Ok(())
@@ -133,7 +133,7 @@ fn wipe_all(all: &[Row]) -> bool {
             j.set(i as u64, all.len() as u64);
         }
         // What stays is left for Windows' own emptying.
-        let _ = wipe(&r.path);
+        let _ = wipe(r.path());
     }
     true
 }
@@ -180,7 +180,7 @@ mod tests {
             std::fs::write(dir.join(format!("$I{n}.txt")), said).unwrap();
             std::fs::write(dir.join(format!("$R{n}.txt")), text).unwrap();
             let path = dir.join(format!("$R{n}.txt")).to_string_lossy().into_owned();
-            Row { name: "was.txt".into(), ext: "txt".into(), path, dir: false, size: 1, date }
+            Row::new("was.txt", &path, false, 1, date)
         };
         let all = [thrown("A", 1, "older"), thrown("B", 2, "newer")];
         back_to(&all, &[dir.join("was.txt").to_string_lossy().into_owned()]).unwrap();

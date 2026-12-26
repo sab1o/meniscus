@@ -6,6 +6,7 @@ pub mod apps;
 pub mod bench;
 pub mod clock;
 pub mod icons;
+pub mod photo;
 pub mod items;
 pub mod log;
 pub mod wallpaper;

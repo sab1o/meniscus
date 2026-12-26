@@ -42,6 +42,45 @@ pub fn held(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0.into()) < 0 }
 }
 
+/// Whether Ctrl is held for a shortcut. AltGr is told as Ctrl and Alt: it makes letters, and is no Ctrl.
+pub fn ctrl() -> bool {
+    held(VK_CONTROL) && !held(VK_MENU)
+}
+
+/// The letter a WM_CHAR brings. Emoji and rare letters come as two halves; `high` keeps the first.
+pub fn character(high: &mut Option<u16>, unit: u16) -> Option<char> {
+    let first = high.take();
+    match unit {
+        0xd800..=0xdbff => {
+            *high = Some(unit);
+            None
+        }
+        0xdc00..=0xdfff => char::decode_utf16([first?, unit]).next()?.ok(),
+        _ => char::from_u32(unit.into()),
+    }
+}
+
+/// [`character`] for the windows of this thread: one of them has the keyboard at a time.
+pub fn letter(unit: usize) -> Option<char> {
+    thread_local!(static HIGH: std::cell::Cell<Option<u16>> = const { std::cell::Cell::new(None) });
+    let mut high = HIGH.take();
+    let c = character(&mut high, unit as u16);
+    HIGH.set(high);
+    c
+}
+
+#[test]
+fn a_pair_of_units_makes_one_letter() {
+    let mut high = None;
+    let letters: String = "é@字😀".encode_utf16().filter_map(|u| character(&mut high, u)).collect();
+    assert_eq!(letters, "é@字😀");
+    assert_eq!(character(&mut high, 0xd83d), None);
+    assert_eq!(character(&mut high, 65), Some('A'));
+    assert_eq!(character(&mut high, 0xde00), None);
+    let letters: String = "a😀字".encode_utf16().filter_map(|u| letter(u.into())).collect();
+    assert_eq!(letters, "a😀字");
+}
+
 impl Field {
     /// The first `chosen` letters of it are chosen.
     pub fn new(s: &str, chosen: usize) -> Self {

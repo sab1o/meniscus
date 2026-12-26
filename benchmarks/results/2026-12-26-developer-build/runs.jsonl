@@ -1,0 +1,109 @@
+{"kind": "files", "bench": "copy", "workload": "small-5000", "files": 5000, "folders": 50}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 681.29, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 750.41, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 762.8, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 667.61, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 678.8, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 694.17, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "windows-shell", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 10530, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "windows-shell", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 10610, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "windows-shell", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 11490, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "windows-shell", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 10500, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "windows-shell", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 10540, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "small-5000", "way": "windows-shell", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 10690, "from": "runs.txt 04:54, second"}
+{"kind": "files", "bench": "copy", "workload": "small-10000", "files": 10000, "folders": 100}
+{"kind": "run", "bench": "copy", "workload": "small-10000", "way": "meniscus", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 1400, "from": "runs.txt 04:56"}
+{"kind": "run", "bench": "copy", "workload": "small-10000", "way": "meniscus", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 1420, "from": "runs.txt 04:56"}
+{"kind": "run", "bench": "copy", "workload": "small-10000", "way": "meniscus", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 1500, "from": "runs.txt 04:56"}
+{"kind": "run", "bench": "copy", "workload": "small-10000", "way": "robocopy-mt16", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 2030, "from": "runs.txt 04:56"}
+{"kind": "run", "bench": "copy", "workload": "small-10000", "way": "robocopy-mt16", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 2070, "from": "runs.txt 04:56"}
+{"kind": "run", "bench": "copy", "workload": "small-10000", "way": "robocopy-mt16", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 2130, "from": "runs.txt 04:56"}
+{"kind": "files", "bench": "copy", "workload": "one-large", "files": 1, "folders": 0, "bytes": 1073741824}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "meniscus", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 233.37, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "meniscus", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 236.16, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "meniscus", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 238.28, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "meniscus", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 236.71, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "meniscus", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 237.13, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "meniscus", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 239.33, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "windows-shell", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 255.39, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "windows-shell", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 258.54, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "windows-shell", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 375.03, "from": "runs.txt 04:54, first"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "windows-shell", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 255.94, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "windows-shell", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 261.56, "from": "runs.txt 04:54, second"}
+{"kind": "run", "bench": "copy", "workload": "one-large", "way": "windows-shell", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 392.81, "from": "runs.txt 04:54, second"}
+{"kind": "files", "bench": "pack", "workload": "small-5000", "files": 5000, "folders": 50}
+{"kind": "run", "bench": "pack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 142.5455, "from": "pack.txt", "out_bytes": 88080527}
+{"kind": "run", "bench": "pack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 140.0806, "from": "pack.txt", "out_bytes": 88080527}
+{"kind": "run", "bench": "pack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 139.1403, "from": "pack.txt", "out_bytes": 88080527}
+{"kind": "run", "bench": "pack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 4, "warmup": false, "ok": true, "ms": 137.8326, "from": "pack.txt", "out_bytes": 88080527}
+{"kind": "run", "bench": "pack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 5, "warmup": false, "ok": true, "ms": 144.1734, "from": "pack.txt", "out_bytes": 88080527}
+{"kind": "run", "bench": "pack", "workload": "small-5000", "way": "tar", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 4480, "from": "pack.txt", "out_bytes": 58670420}
+{"kind": "run", "bench": "pack", "workload": "small-5000", "way": "compress-archive", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 7580, "from": "pack.txt", "out_bytes": 58302796}
+{"kind": "files", "bench": "unpack", "workload": "small-5000", "files": 5000, "folders": 50}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 2790, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 2880, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 3040, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 4, "warmup": false, "ok": true, "ms": 3090, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus", "place": "same-drive", "round": 5, "warmup": false, "ok": true, "ms": 3440, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus-marked", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 3900, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus-marked", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 4000, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus-marked", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 4010, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus-marked", "place": "same-drive", "round": 4, "warmup": false, "ok": true, "ms": 4100, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "meniscus-marked", "place": "same-drive", "round": 5, "warmup": false, "ok": true, "ms": 4110, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "tar", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 1340, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "tar", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 1470, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "tar", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 2650, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "tar", "place": "same-drive", "round": 4, "warmup": false, "ok": true, "ms": 2910, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "tar", "place": "same-drive", "round": 5, "warmup": false, "ok": true, "ms": 2970, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "expand-archive", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 6030, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "expand-archive", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 6060, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "expand-archive", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 6090, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "expand-archive", "place": "same-drive", "round": 4, "warmup": false, "ok": true, "ms": 6450, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "expand-archive", "place": "same-drive", "round": 5, "warmup": false, "ok": true, "ms": 6550, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "windows-zip-folder", "place": "same-drive", "round": 1, "warmup": false, "ok": true, "ms": 21550, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "windows-zip-folder", "place": "same-drive", "round": 2, "warmup": false, "ok": true, "ms": 21720, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "windows-zip-folder", "place": "same-drive", "round": 3, "warmup": false, "ok": true, "ms": 21830, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "windows-zip-folder", "place": "same-drive", "round": 4, "warmup": false, "ok": true, "ms": 22760, "from": "against.txt"}
+{"kind": "run", "bench": "unpack", "workload": "small-5000", "way": "windows-zip-folder", "place": "same-drive", "round": 5, "warmup": false, "ok": true, "ms": 24250, "from": "against.txt"}
+{"kind": "index", "drive": "real", "names": 2429908, "bytes": 115168436, "questions": 15}
+{"kind": "told", "bench": "search", "drive": "real", "median": 1.4, "p95": 7.4, "most": 7.9, "runs": 60, "from": "runs.txt 03:01"}
+{"kind": "run", "bench": "search-open", "drive": "real", "round": 1, "first": true, "ms": 4.7486, "ok": true, "from": "runs.txt 03:01"}
+{"kind": "run", "bench": "search-build", "drive": "real", "round": 1, "ms": 578, "ok": true, "from": "index.txt"}
+{"kind": "run", "bench": "search-build", "drive": "real", "round": 2, "ms": 467, "ok": true, "from": "index.txt"}
+{"kind": "run", "bench": "search-build", "drive": "real", "round": 3, "ms": 903, "ok": true, "from": "index.txt"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting, pointer near", "round": 1, "warmup": false, "ok": true, "ms": 116, "names_ms": 116, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting, pointer near", "round": 2, "warmup": false, "ok": true, "ms": 108, "names_ms": 108, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting, pointer near", "round": 3, "warmup": false, "ok": true, "ms": 110, "names_ms": 110, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting, pointer near", "round": 1, "warmup": false, "ok": true, "ms": 115, "names_ms": 115, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting, pointer near", "round": 2, "warmup": false, "ok": true, "ms": 108, "names_ms": 108, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting, pointer near", "round": 3, "warmup": false, "ok": true, "ms": 115, "names_ms": 115, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting, pointer near", "round": 1, "warmup": false, "ok": true, "ms": 121, "names_ms": 121, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting, pointer near", "round": 2, "warmup": false, "ok": true, "ms": 123, "names_ms": 123, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting, pointer near", "round": 3, "warmup": false, "ok": true, "ms": 117, "names_ms": 117, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting, pointer near", "round": 1, "warmup": false, "ok": true, "ms": 125, "names_ms": 125, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting, pointer near", "round": 2, "warmup": false, "ok": true, "ms": 115, "names_ms": 115, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting, pointer near", "round": 3, "warmup": false, "ok": true, "ms": 119, "names_ms": 119, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting, pointer near", "round": 1, "warmup": false, "ok": true, "ms": 286, "names_ms": 286, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting, pointer near", "round": 2, "warmup": false, "ok": true, "ms": 314, "names_ms": 314, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting, pointer near", "round": 3, "warmup": false, "ok": true, "ms": 296, "names_ms": 296, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting, pointer near", "round": 1, "warmup": false, "ok": true, "ms": 312, "names_ms": 312, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting, pointer near", "round": 2, "warmup": false, "ok": true, "ms": 303, "names_ms": 303, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting, pointer near", "round": 3, "warmup": false, "ok": true, "ms": 297, "names_ms": 297, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting", "round": 1, "warmup": false, "ok": true, "ms": 251, "names_ms": 251, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting", "round": 2, "warmup": false, "ok": true, "ms": 240, "names_ms": 240, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting", "round": 3, "warmup": false, "ok": true, "ms": 240, "names_ms": 240, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting", "round": 1, "warmup": false, "ok": true, "ms": 239, "names_ms": 239, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting", "round": 2, "warmup": false, "ok": true, "ms": 240, "names_ms": 240, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "1000 files", "way": "waiting", "round": 3, "warmup": false, "ok": true, "ms": 234, "names_ms": 234, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting", "round": 1, "warmup": false, "ok": true, "ms": 239, "names_ms": 239, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting", "round": 2, "warmup": false, "ok": true, "ms": 246, "names_ms": 246, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting", "round": 3, "warmup": false, "ok": true, "ms": 34, "names_ms": 34, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting", "round": 1, "warmup": false, "ok": true, "ms": 239, "names_ms": 239, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting", "round": 2, "warmup": false, "ok": true, "ms": 246, "names_ms": 246, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "10000 files", "way": "waiting", "round": 3, "warmup": false, "ok": true, "ms": 240, "names_ms": 240, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting", "round": 1, "warmup": false, "ok": true, "ms": 34, "names_ms": 34, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting", "round": 2, "warmup": false, "ok": true, "ms": 300, "names_ms": 300, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting", "round": 3, "warmup": false, "ok": true, "ms": 288, "names_ms": 288, "from": "runs.txt 04:43"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting", "round": 1, "warmup": false, "ok": true, "ms": 282, "names_ms": 282, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting", "round": 2, "warmup": false, "ok": true, "ms": 282, "names_ms": 282, "from": "lists.txt, 04:51"}
+{"kind": "run", "bench": "folder", "workload": "100000 files", "way": "waiting", "round": 3, "warmup": false, "ok": true, "ms": 282, "names_ms": 282, "from": "lists.txt, 04:51"}

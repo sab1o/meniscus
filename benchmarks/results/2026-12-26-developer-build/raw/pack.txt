@@ -1,0 +1,8 @@
+ours 142.5455ms 88080527 bytes
+ours 140.0806ms 88080527 bytes
+ours 139.1403ms 88080527 bytes
+ours 137.8326ms 88080527 bytes
+ours 144.1734ms 88080527 bytes
+tar -a: 4.48 s 58670420 bytes
+Compress-Archive: 7.58 s 58302796 bytes
+alldone

@@ -1030,6 +1030,12 @@ pub fn run(paths: Vec<String>, how: How, post: Post, shows: bool) {
     });
 }
 
+/// For measurements: into a folder that is there, without a window.
+#[cfg(test)]
+pub fn into(zip: &Path, to: &Path) -> Result<()> {
+    unzip(zip, to)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1121,7 +1127,7 @@ mod tests {
         let own = from.join("own.tar");
         pack_over(&[from.to_string_lossy().into_owned()], &own).unwrap();
         pack_over(&[from.to_string_lossy().into_owned()], &own).unwrap();
-        assert!(inside::list(&own.to_string_lossy(), "from").unwrap().iter().all(|r| !r.name.contains("own")));
+        assert!(inside::list(&own.to_string_lossy(), "from").unwrap().iter().all(|r| !r.name().contains("own")));
         std::fs::write(dir.join("bad.zip"), "not one").unwrap();
         let (bad, before) = ([dir.join("bad.zip").to_string_lossy().into_owned()], there());
         assert!(Source::of(&bad).unwrap().loose(&to).is_err());
@@ -1490,13 +1496,14 @@ mod tests {
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
         let top = dir("against");
         let from = top.join("small");
-        let mut seed = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos() as u64;
+        let (mut seed, mut whole) = (7u64, 0);
         for i in 0..5000 {
             let mut bytes = Vec::with_capacity(32 << 10);
             while bytes.len() < 32 << 10 {
                 seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
                 bytes.extend_from_slice(format!("line {} of {}\n", seed >> 40, seed >> 58).as_bytes());
             }
+            whole += bytes.len() as u64;
             let at = from.join(format!("{}", i / 100));
             std::fs::create_dir_all(&at).unwrap();
             std::fs::write(at.join(format!("file {i}.txt")), bytes).unwrap();
@@ -1527,7 +1534,8 @@ mod tests {
                 }
             }
             let took = t.elapsed();
-            assert_eq!(std::fs::read_dir(out.join("small")).unwrap().count(), 50);
+            let all: Vec<_> = (0..50).flat_map(|d| std::fs::read_dir(out.join("small").join(d.to_string())).unwrap()).map(|e| e.unwrap().metadata().unwrap().len()).collect();
+            assert_eq!((all.len(), all.iter().sum::<u64>()), (5000, whole));
             std::fs::remove_dir_all(&out).unwrap();
             took
         };

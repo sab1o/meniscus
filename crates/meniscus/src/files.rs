@@ -8,6 +8,7 @@ pub mod eject;
 mod ages;
 mod first;
 pub mod folder;
+mod host;
 mod line;
 mod look;
 mod page;
@@ -61,7 +62,7 @@ pub fn ordered(folder: &str, by: usize, down: bool) -> Vec<String> {
     let mut rows = folder::list(folder, false).unwrap_or_default();
     rows.retain(|r| !r.dir);
     folder::sort(&mut rows, by, down, false);
-    rows.into_iter().map(|r| r.path).collect()
+    rows.into_iter().map(|r| r.path().to_string()).collect()
 }
 
 /// Opens a window of files: a folder, or `--select` and `--rename` with a file.
@@ -177,6 +178,18 @@ fn asked(args: &[String], conf: &config::Config) -> Asked {
     Asked { path, marked, naming, resumed }
 }
 
+/// The drives, asked on a thread of their own: one that sleeps takes seconds to answer.
+fn drives_soon() -> std::sync::mpsc::Receiver<Vec<folder::Drive>> {
+    let (send, get) = std::sync::mpsc::channel();
+    std::thread::spawn(move || send.send(folder::drives()));
+    get
+}
+
+/// Those that answered by now or do in a moment. The page asks as well, and shows them whenever they come.
+fn those(drives: &std::sync::mpsc::Receiver<Vec<folder::Drive>>) -> Vec<folder::Drive> {
+    drives.recv_timeout(Duration::from_millis(10)).unwrap_or_default()
+}
+
 /// How many windows of files are on the screen or in the dock.
 fn shown() -> usize {
     let (mut n, mut after) = (0, None);
@@ -229,18 +242,22 @@ pub fn run(forced: Option<bool>, args: &[String]) -> Result<()> {
     // SAFETY: before anything of this process asks for sizes.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     if args.iter().any(|a| a == standby::READY) {
-        return standby::run(forced);
+        let done = standby::run(forced);
+        host::finish();
+        return done;
     }
     // From another program, as the shell: the one that waits takes it.
     let whole: Vec<String> = args.iter().map(|a| if !a.starts_with("--") && std::path::Path::new(a).exists() { std::path::absolute(a).map_or_else(|_| a.clone(), |p| p.to_string_lossy().into_owned()) } else { a.clone() }).collect();
-    if !args.iter().any(|a| a == "--since") && standby::hand(&whole) {
+    if !args.iter().any(|a| a == "--since") && (host::hand(&whole) || standby::hand(&whole)) {
         return Ok(());
     }
     if let Some(t) = after(args, "--since") {
         mark(Box::leak(format!("since {t}").into_boxed_str()));
     }
     mark("run");
-    fresh(forced, args)
+    let done = fresh(forced, args);
+    host::finish();
+    done
 }
 
 /// A window with nothing made ready for it but, maybe, this process.
@@ -251,7 +268,7 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
     // longest.
     let mut ahead = folder::ahead(&path);
     let dev = std::thread::spawn(Device::new);
-    let drives = std::thread::spawn(folder::drives);
+    let drives = drives_soon();
     // Its first picture is made by the processor meanwhile.
     let (screen, scale) = crate::float::monitor();
     let (w, h) = ((1080.0 * scale) as i32, (690.0 * scale) as i32);
@@ -260,24 +277,34 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
         let (send, get) = std::sync::mpsc::channel();
         let read = std::mem::replace(&mut ahead, get);
         let (key, conf, whole) = (key.clone(), config::Config::load(), marked.is_none());
+        let (show, pictures) = std::sync::mpsc::channel::<(Vec<u8>, bool)>();
+        // SAFETY: a number.
+        let window = unsafe { windows::Win32::System::Threading::GetCurrentThreadId() };
         std::thread::spawn(move || {
             let since = Instant::now();
             // What needs no folder is made while that is read.
-            let ready = first::ready(&key, &conf);
+            let mut ready = first::ready(&key, &conf);
+            mark("frame there");
             let mut rows = read.recv_timeout(Duration::from_millis(25).saturating_sub(since.elapsed())).ok();
-            // Sorted where they lie: of thousands of files a copy takes as long as drawing several.
-            if whole && key.path != folder::HOME && let Some(Ok(all)) = &mut rows {
-                folder::sort(all, key.view.by, key.view.down, conf.folders_first);
+            if rows.is_none() {
+                // The window comes without them, and they follow as soon as they are read.
+                if let Some(all) = ready.take().and_then(|r| first::frame(r, &key, &conf, None)) {
+                    let _ = show.send((all, false));
+                    ready = first::ready(&key, &conf);
+                }
+                rows = read.recv().ok();
             }
-            let list = rows.as_ref().filter(|_| whole).and_then(|r| r.as_ref().ok());
-            let picture = ready.and_then(|r| first::frame(r, &key, &conf, list.map(Vec::as_slice))).map(|all| (all, list.is_some()));
-            // Read by now or later, the page gets them.
-            match rows {
-                Some(rows) => drop(send.send(rows)),
-                None => drop(std::thread::spawn(move || read.recv().map(|rows| send.send(rows)))),
+            let list = rows.as_ref().filter(|_| whole).and_then(|r| r.0.as_ref().ok());
+            if let Some(all) = ready.and_then(|r| first::frame(r, &key, &conf, list.map(Vec::as_slice))) {
+                let _ = show.send((all, list.is_some()));
+                // SAFETY: wakes that thread, which may be gone.
+                let _ = unsafe { PostThreadMessageW(window, WM_NULL, WPARAM(0), LPARAM(0)) };
             }
-            picture
-        })
+            if let Some(rows) = rows {
+                let _ = send.send(rows);
+            }
+        });
+        pictures
     });
     if quick.is_none() {
         std::thread::spawn(ui::paint::warm);
@@ -298,8 +325,8 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
         // Only where a picture is there to come: without one it opens with its first frame.
         let shown = quick.is_some() && key.kept(&conf) && crate::appear::open_unseen(hwnd);
         mark("unseen");
-        let picture = quick.and_then(|q| q.join().ok()).flatten();
-        let there = picture.as_ref().map(|p| p.1);
+        let picture = quick.as_ref().and_then(|q| q.recv().ok());
+        let mut there = picture.as_ref().map(|p| p.1);
         if let Some((all, _)) = picture {
             PICTURE.set(Some((all, (w, h))));
             mark("picture");
@@ -323,6 +350,13 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
+                if let Some((all, rows)) = quick.as_ref().and_then(|q| q.try_recv().ok()) {
+                    PICTURE.set(Some((all, (w, h))));
+                    there = Some(rows);
+                    let _ = InvalidateRect(Some(hwnd), None, false);
+                    let _ = UpdateWindow(hwnd);
+                    mark("names in it");
+                }
             }
         }
         let dev = dev.join().unwrap_or_else(|_| Device::new())?;
@@ -336,7 +370,7 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
         // What was seen stays as it is: nothing grows or fades in again.
         files.ui.still = there.is_some() || !style::motion();
         files.there = there == Some(true);
-        files.drives = drives.join().unwrap_or_default();
+        files.drives = those(&drives);
         files.maximized = IsZoomed(hwnd).as_bool();
         files.name_when_there(naming);
         if let Some((all, now)) = resumed {
@@ -371,7 +405,6 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
         live(&dev, &key, &path, &conf);
         OleUninitialize();
     }
-    crate::fileops::finish();
     Ok(())
 }
 
@@ -388,6 +421,7 @@ fn another() {
 /// What a window of files does once it is up: it asks for the next one to be made ready, and takes messages
 /// until it is closed.
 fn live(dev: &Device, key: &first::Key, path: &str, conf: &config::Config) {
+    let _seat = host::sit();
     another();
     // SAFETY: the message loop of this thread.
     unsafe {
@@ -417,7 +451,7 @@ fn wake(forced: Option<bool>, made: standby::Made, args: &[String], show: bool) 
     let conf = config::Config::load();
     style::refresh();
     let Asked { path, marked, naming, resumed } = asked(args, &conf);
-    let ahead = folder::ahead(&path);
+    let (ahead, drives) = (folder::ahead(&path), drives_soon());
     let (screen, scale) = crate::float::monitor();
     let (w, h) = ((1080.0 * scale) as i32, (690.0 * scale) as i32);
     let dark = forced.unwrap_or_else(style::dark);
@@ -433,7 +467,9 @@ fn wake(forced: Option<bool>, made: standby::Made, args: &[String], show: bool) 
         surface.resize(size.0, size.1)?;
         let mut files = Files::new(&dev, size, scale, dark, hwnd.0 as isize, &path, marked, ahead)?;
         files.ui.still = !style::motion();
-        files.drives = folder::drives();
+        // Rows that are there already come with the window: they would fade in twice.
+        files.there = files.filled();
+        files.drives = those(&drives);
         files.name_when_there(naming);
         if let Some((all, now)) = resumed {
             files.beside(all, now);
@@ -455,7 +491,6 @@ fn wake(forced: Option<bool>, made: standby::Made, args: &[String], show: bool) 
     live(&dev, &key, &path, &conf);
     // SAFETY: as it was begun.
     unsafe { OleUninitialize() };
-    crate::fileops::finish();
     Ok(())
 }
 
@@ -502,7 +537,7 @@ pub fn pick(forced: Option<bool>) -> Result<()> {
         return Ok(());
     }
     let dev = std::thread::spawn(Device::new);
-    let drives = std::thread::spawn(folder::drives);
+    let drives = drives_soon();
     std::thread::spawn(ui::paint::warm);
     // SAFETY: one window of this thread, its class, and its message loop.
     unsafe {
@@ -540,7 +575,8 @@ pub fn pick(forced: Option<bool>) -> Result<()> {
         let surface = Surface::on(&dev, hwnd, size.0, size.1, 2)?;
         let mut files = Files::new(&dev, size, scale, dark, hwnd.0 as isize, &path, None, ahead)?;
         files.ui.still = !style::motion();
-        files.drives = drives.join().unwrap_or_default();
+        files.there = files.filled();
+        files.drives = those(&drives);
         files.wishes(ask);
         // What the program says to what it got; when it is gone, this goes too.
         let post = files.post();
@@ -626,6 +662,7 @@ impl Window {
         crate::lean::drew(moving);
         crate::blink::next(self.hwnd, CARET);
         if !moving {
+            host::at(self.hwnd, self.files.wish.is_none().then(|| self.files.path()));
             // SAFETY: a timer of our own window; each frame puts it off.
             unsafe { SetTimer(Some(self.hwnd), QUIET, 1500, None) };
         }
@@ -669,26 +706,6 @@ impl Window {
             self.again();
         }
     }
-}
-
-// WM_CHAR splits supplementary characters into two UTF-16 units.
-fn character(high: &mut Option<u16>, unit: u16) -> Option<char> {
-    let first = high.take();
-    match unit {
-        0xd800..=0xdbff => { *high = Some(unit); None }
-        0xdc00..=0xdfff => char::decode_utf16([first?, unit]).next()?.ok(),
-        _ => char::from_u32(unit as u32),
-    }
-}
-
-#[test]
-fn a_pair_of_units_makes_one_letter() {
-    let mut high = None;
-    let letters: String = "é@字😀".encode_utf16().filter_map(|u| character(&mut high, u)).collect();
-    assert_eq!(letters, "é@字😀");
-    assert_eq!(character(&mut high, 0xd83d), None);
-    assert_eq!(character(&mut high, 65), Some('A'));
-    assert_eq!(character(&mut high, 0xde00), None);
 }
 
 fn held() -> Held {
@@ -875,6 +892,11 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             WM_TIMER if wparam.0 == MINUTE && IsIconic(hwnd).as_bool() => {}
             WM_TIMER if wparam.0 == QUIET => {
                 let _ = KillTimer(Some(hwnd), QUIET);
+                // What another window draws with right now stays.
+                if !crate::lean::still() {
+                    SetTimer(Some(hwnd), QUIET, 1500, None);
+                    return LRESULT(0);
+                }
                 with(|w| {
                     if w.last.is_none() {
                         w.files.ui.rest();
@@ -979,7 +1001,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             WM_CHAR => {
                 with(|w| {
                     w.files.held = held();
-                    if let Some(c) = character(&mut w.files.high_unit, wparam.0 as u16) {
+                    if let Some(c) = crate::field::character(&mut w.files.high_unit, wparam.0 as u16) {
                         w.files.typed(c);
                     }
                     w.again();
@@ -987,6 +1009,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             WM_DESTROY => {
                 crate::drop::refuse(hwnd);
+                host::at(hwnd, None);
                 if with(|w| w.files.wish.is_none()) == Some(true)
                     && let Some(((all, now), (split_on, ratio))) = with(|w| (w.files.tabs(), w.files.saved_split())) {
                     views::left(&all, now);

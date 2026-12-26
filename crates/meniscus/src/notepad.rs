@@ -42,6 +42,34 @@ const AT_ONCE: u64 = 2 << 20;
 /// Larger than this is left unopened so Notepad never stalls or runs out of memory.
 const TOO_LARGE: u64 = 1 << 30;
 
+/// Text that does something when it is opened, so that it is only edited where that is asked for.
+const SCRIPTS: [&str; 11] = ["bat", "cmd", "ps1", "psm1", "reg", "vbs", "inf", "sh", "html", "htm", "svg"];
+
+/// Whether files of this ending are text to edit.
+pub fn edits(ending: &str) -> bool {
+    KINDS.contains(&ending) || SCRIPTS.contains(&ending)
+}
+
+/// Whether "Edit" in Windows' menu means its Notepad for this file: then it is ours that opens it.
+pub fn instead(path: &str) -> bool {
+    let Some(ending) = std::path::Path::new(path).extension() else { return false };
+    let kind = HSTRING::from(format!(".{}", ending.to_string_lossy()));
+    let (mut exe, mut n) = ([0u16; 600], 600u32);
+    // SAFETY: the strings live through the call, the buffer has the length that is given.
+    let found = unsafe { AssocQueryStringW(ASSOCF_NONE, ASSOCSTR_EXECUTABLE, &kind, w!("edit"), Some(windows_core::PWSTR(exe.as_mut_ptr())), &mut n) };
+    let exe = String::from_utf16_lossy(&exe[..(n as usize).saturating_sub(1).min(600)]);
+    found.is_ok() && exe.rsplit('\\').next().is_some_and(|e| e.eq_ignore_ascii_case("notepad.exe"))
+}
+
+#[cfg(test)]
+#[test]
+fn edit_is_ours_where_it_is_notepad() {
+    // Asks this PC what Windows would start; a folder or a picture is never for Notepad.
+    assert!(instead(r"C:\x\start second monitor.bat") && instead(r"C:\x\A.CMD"));
+    assert!(!instead(r"C:\x\folder") && !instead(r"C:\x\a.png"));
+    assert!(edits("bat") && edits("txt") && !edits("exe"));
+}
+
 /// Opens a file in Notepad, or an empty page.
 pub fn open(path: &str) {
     if path.is_empty() {

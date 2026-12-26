@@ -71,13 +71,18 @@ mod tests {
                 }
                 n
             };
+            // With the screens off Windows makes only some four frames a second.
+            let _ = DwmFlush();
+            let t = Instant::now();
+            let _ = DwmFlush();
+            let frames = Duration::from_millis(150).max(t.elapsed() * 3);
             next(hwnd, 7);
             next(hwnd, 7);
-            assert_eq!(count(Duration::from_millis(150)), 1);
+            assert_eq!(count(frames), 1);
             next(hwnd, 7);
             cancel(hwnd, 7);
-            assert!(count(Duration::from_millis(150)) <= 1);
-            assert_eq!(count(Duration::from_millis(100)), 0);
+            assert!(count(frames) <= 1);
+            assert_eq!(count(frames), 0);
             DestroyWindow(hwnd).unwrap();
         }
     }

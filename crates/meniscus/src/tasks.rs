@@ -554,7 +554,7 @@ impl Window {
         let at = |v: isize| f32::from(v as i16) / scale;
         let to = Some(point(at(lparam.0), at(lparam.0 >> 16)));
         let felt = down.is_some() || self.last.is_some() || self.page.ui.stirs(to);
-        self.page.mods = (held(VK_CONTROL), held(VK_SHIFT));
+        self.page.mods = (crate::field::ctrl(), held(VK_SHIFT));
         let p = &mut self.page.ui.pointer;
         p.at = to;
         if let Some(down) = down {
@@ -997,17 +997,17 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             WM_KEYDOWN => {
                 let k = VIRTUAL_KEY(wparam.0 as u16);
                 let took = with(|w| {
-                    let took = w.page.key(k, held(VK_CONTROL), held(VK_SHIFT));
+                    let took = w.page.key(k, crate::field::ctrl(), held(VK_SHIFT));
                     w.again();
                     took
                 });
-                if took != Some(true) && (k == VK_ESCAPE || k.0 == u16::from(b'W') && held(VK_CONTROL)) {
+                if took != Some(true) && (k == VK_ESCAPE || k.0 == u16::from(b'W') && crate::field::ctrl()) {
                     let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
                 }
             }
             WM_CHAR => {
                 with(|w| {
-                    if let Some(c) = char::from_u32(wparam.0 as u32) {
+                    if let Some(c) = crate::field::letter(wparam.0) {
                         w.page.typed(c);
                     }
                     w.again();

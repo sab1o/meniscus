@@ -15,7 +15,33 @@ pub enum Start {
     Id(String),
 }
 
+/// Whether this lies on another computer. One that is switched off answers a question about a file only after many
+/// seconds, so none may be asked on the thread of a window. Tells without asking there.
+pub fn far(path: &str) -> bool {
+    use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+    const REMOTE: u32 = 4;
+    let path = path.strip_prefix(r"\\?\").map_or(path, |p| p.strip_prefix(r"UNC\").map_or(p, |_| r"\\"));
+    if path.starts_with(r"\\") {
+        return !path.starts_with(r"\\.\");
+    }
+    let drive = path.get(..2).filter(|d| d.ends_with(':') && d.as_bytes()[0].is_ascii_alphabetic());
+    // SAFETY: a string that outlives the call.
+    drive.is_some_and(|d| unsafe { GetDriveTypeW(&windows_core::HSTRING::from(format!("{d}\\"))) } == REMOTE)
+}
+
 pub fn start(what: &Start) {
+    match what {
+        Start::Path(p) if far(p) => {
+            let what = what.clone();
+            // SAFETY: a plain call, while the click that led here still counts.
+            let _ = unsafe { AllowSetForegroundWindow(ASFW_ANY) };
+            std::thread::spawn(move || go(&what));
+        }
+        _ => go(what),
+    }
+}
+
+fn go(what: &Start) {
     // It asks for an app, and is not started by itself.
     if matches!(what, Start::Path(p) if shelldata::icons::asks_for_admin(p)) {
         return;
@@ -231,7 +257,17 @@ pub fn admin(path: &str) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Start, is_of, is_task_manager};
+    use super::{Start, far, is_of, is_task_manager};
+
+    #[test]
+    fn what_lies_on_another_computer_is_known_by_its_path() {
+        for p in [r"\\server\share\a.txt", r"\\?\UNC\server\share\a.txt"] {
+            assert!(far(p), "{p}");
+        }
+        for p in [r"C:\Windows", r"\\?\C:\Windows", r"\\.\pipe\a", "meniscus:files", "ms-settings:about", "", "é", "ü:x"] {
+            assert!(!far(p), "{p}");
+        }
+    }
 
     /// The part of the one below that has few rights.
     #[test]

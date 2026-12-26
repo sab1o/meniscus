@@ -251,7 +251,7 @@ fn paused_and_ended_in_the_middle() {
 }
 
 /// Ours against Windows' own, without a window:
-/// `cargo test -- --ignored --nocapture copying`.
+/// `cargo test -- --ignored --nocapture copying`. For numbers to be shown: `dev/benchmark.ps1`.
 #[test]
 #[ignore = "a measurement"]
 fn copying() {
@@ -301,6 +301,8 @@ fn copying() {
                 shell(&from, &to);
             }
             took[who].push(start.elapsed());
+            let made = if name == "small" { (0..count.div_ceil(100)).map(|d| fs::read_dir(to.join(format!("small\\{d}"))).unwrap().count()).sum() } else { fs::read_dir(&to).unwrap().count() };
+            assert_eq!(made, if name == "small" { count } else { 1 });
             fs::remove_dir_all(&to).unwrap();
         }
         for (who, all) in ["ours", "Windows"].iter().zip(&mut took) {
@@ -335,34 +337,42 @@ fn neighbours_go_to_different_folders() {
 }
 
 /// 10,000 small files, 4 KB each, in 100 folders, next to `robocopy /MT:16`:
-/// `cargo test -- --ignored --nocapture small_ones`.
+/// `cargo test -- --ignored --nocapture small_ones`. For numbers to be shown: `dev/benchmark.ps1`.
 #[test]
 #[ignore = "a measurement"]
 fn small_ones() {
     let t = Temp::new("small");
+    let mut bytes = 0;
     for i in 0..10_000 {
         let at = t.at(&format!("from/small/{}", i / 100));
         fs::create_dir_all(&at).unwrap();
-        fs::write(at.join(format!("file {i}.txt")), format!("{i} ").repeat(4096 / (i.to_string().len() + 1))).unwrap();
+        let words = format!("{i} ").repeat(4096 / (i.to_string().len() + 1));
+        bytes += words.len() as u64;
+        fs::write(at.join(format!("file {i}.txt")), words).unwrap();
     }
     let mut took = [Vec::new(), Vec::new()];
-    for round in 0..3 {
+    for round in 0..5 {
         for who in [round % 2, 1 - round % 2] {
             let to = t.at(&format!("to/{round}-{who}"));
             fs::create_dir_all(&to).unwrap();
             let start = Instant::now();
+            let mut code = Some(0);
             if who == 1 {
-                let _ = std::process::Command::new("robocopy").args([&t.at("from/small"), &to]).args(["/E", "/MT:16", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]).output().unwrap();
+                code = std::process::Command::new("robocopy").args([&t.at("from/small"), &to.join("small")]).args(["/E", "/MT:16", "/R:0", "/W:0", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]).output().unwrap().status.code();
             } else {
                 fine(put(&[s(&t.at("from/small"))], &s(&to), false, Way::Both, false, None));
             }
             took[who].push(start.elapsed().as_secs_f32());
+            // Up to 7 it says what it did, from 8 on that something went wrong.
+            assert!(code.is_some_and(|c| (0..8).contains(&c)), "robocopy ended with {code:?}");
+            let all: Vec<_> = (0..100).flat_map(|d| fs::read_dir(to.join(format!("small\\{d}"))).unwrap()).map(|e| e.unwrap().metadata().unwrap().len()).collect();
+            assert_eq!((all.len(), all.iter().sum::<u64>()), (10_000, bytes));
             fs::remove_dir_all(&to).unwrap();
         }
     }
     for (name, mut all) in ["ours", "robocopy"].iter().zip(took) {
         all.sort_by(f32::total_cmp);
-        println!("{name}: median {:.2} s of {all:.2?}", all[1]);
+        println!("{name}: median {:.2} s of {all:.2?}", all[2]);
     }
 }
 
@@ -539,4 +549,74 @@ fn what_holds_a_needed_folder_is_kept_too() {
     }
     assert!(!holds_one(&[s(&t.at("from/other")), s(&t.at("from/top/mid/needed/a"))], &needed));
     fs::remove_dir(t.at("from/way")).unwrap();
+}
+
+/// 2,000 files in 50 chains of 20 folders, next to robocopy: `cargo test -- --ignored --nocapture many_folders`.
+#[test]
+#[ignore = "a measurement"]
+fn many_folders() {
+    let top = std::env::temp_dir().join(format!("meniscus-deep-{}", std::process::id()));
+    let from = top.join("from");
+    for a in 0..50 {
+        let mut at = from.join(format!("chain {a}"));
+        for b in 0..20 {
+            at.push(format!("d{b}"));
+            fs::create_dir_all(&at).unwrap();
+            (0..2).for_each(|i| fs::write(at.join(format!("file {i}.txt")), format!("{a} {b} {i} ").repeat(1000)).unwrap());
+        }
+    }
+    let mut took = [Vec::new(), Vec::new()];
+    for round in 0..21 {
+        for who in [round % 2, 1 - round % 2] {
+            let to = top.join(format!("to{round}{who}"));
+            fs::create_dir(&to).unwrap();
+            let t = std::time::Instant::now();
+            if who == 0 {
+                let done = put(&[from.to_string_lossy().into_owned()], &to.to_string_lossy(), false, Way::Skip, false, None);
+                assert!(done.wrong.is_empty(), "{:?}", done.wrong);
+            } else {
+                std::process::Command::new("robocopy").arg(&from).arg(to.join("from")).args(["/E", "/MT:16", "/NFL", "/NDL", "/NJH", "/NJS", "/NP"]).output().unwrap();
+            }
+            took[who].push(t.elapsed());
+            fs::remove_dir_all(to).unwrap();
+        }
+    }
+    for (mut all, who) in took.into_iter().zip(["ours", "robocopy"]) {
+        all.sort();
+        println!("{who}: median {:.0?}, {:.0?} to {:.0?}", all[10], all[0], all[20]);
+    }
+    fs::remove_dir_all(top).unwrap();
+}
+
+/// Folders enough to be made by several hands: all are there with their dates, and a move leaves none behind.
+#[test]
+fn many_folders_at_once() {
+    let t = Temp::new("folders");
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000_000);
+    let mut dirs = vec![t.at("from/all")];
+    for a in 0..12 {
+        for b in 0..4 {
+            dirs.push(t.at(&format!("from/all/{a}/{b}/last")));
+        }
+    }
+    for d in &dirs {
+        fs::create_dir_all(d).unwrap();
+        fs::write(d.join("one.txt"), "one").unwrap();
+    }
+    for d in dirs.iter().rev() {
+        File::options().access_mode(0x100).custom_flags(BACKUP_SEMANTICS).open(d).unwrap().set_modified(long_ago).unwrap();
+    }
+    let from = t.at("from/all").to_string_lossy().into_owned();
+    for (cut, into) in [(false, "to"), (true, "to/moved")] {
+        fs::create_dir_all(t.at(into)).unwrap();
+        // As if between two drives, so that a move is made of copies as well.
+        let done = put(&[from.clone()], &t.at(into).to_string_lossy(), cut, Way::Skip, true, None);
+        assert!(done.wrong.is_empty(), "{:?}", done.wrong);
+        for d in &dirs {
+            let there = t.at(into).join(d.strip_prefix(t.at("from")).unwrap());
+            assert_eq!(fs::read_to_string(there.join("one.txt")).unwrap(), "one");
+            assert_eq!(fs::metadata(&there).unwrap().modified().unwrap(), long_ago, "{}", there.display());
+        }
+        assert_eq!(exists(Path::new(&from)), !cut);
+    }
 }

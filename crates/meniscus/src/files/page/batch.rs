@@ -235,16 +235,16 @@ impl Files {
             .shown
             .iter()
             .map(|i| &self.rows[*i])
-            .filter(|r| self.chosen.contains(&r.path) && r.ext != "drive")
-            .map(|r| (r.path.clone(), r.name.clone(), r.dir))
+            .filter(|r| self.chosen.contains(r.path()) && r.ext() != "drive")
+            .map(|r| (r.path().to_string(), r.name().to_string(), r.dir))
             .collect();
         if items.len() <= 1 {
             return self.name();
         }
-        let existing: Vec<String> = self.rows.iter().map(|r| r.name.clone()).collect();
+        let existing: Vec<String> = self.rows.iter().map(|r| r.name().to_string()).collect();
         let mut from = Rect::default();
         for (idx, r_idx) in self.shown.iter().enumerate() {
-            if self.chosen.contains(&self.rows[*r_idx].path) {
+            if self.chosen.contains(self.rows[*r_idx].path()) {
                 let p = self.place(idx);
                 if p.bottom() < 0.0 || p.y > self.ui.board.bounds().h {
                     continue;

@@ -36,10 +36,13 @@ if (-not (Test-Path $source) -or (Get-Content $source -Raw) -notmatch '^\s*[\w-]
 if (-not (Test-Path $secret)) { throw "There is no key in $Keys. Make one once with -MakeKey." }
 $half = if (Test-Path $public) { (Get-Content $public -Raw) -replace '\s' }
 if ($half -notmatch '^[0-9a-f]{128}$') { throw "$public is no public key." }
-$blob = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secret), $null, 'CurrentUser')
-if ((ConvertTo-Hex $blob[8..71]) -ne $half) { throw "The key in $Keys is not the other half of $public." }
 $version = [regex]::Match((Get-Content "$root\Cargo.toml" -Raw), '(?m)^version = "(\d+\.\d+\.\d+)"').Groups[1].Value
 if (-not $version) { throw 'Cargo.toml has no version.' }
+
+# Validate the local cache before running any Cargo build scripts. The Windows
+# workflow also checks the public index. Keep this release step offline.
+pwsh.exe -NoProfile -NonInteractive -File "$PSScriptRoot\check-dependencies.ps1"
+if ($LASTEXITCODE) { throw 'Dependency verification failed. The release was not built.' }
 
 # The project's own release profile, whatever dev/env.sh or another shell has set. No path of this PC ends up in it.
 # What the shell had is there again after the build, or its next one would trust the key of a trial.
@@ -55,12 +58,16 @@ try {
     function Build($what) {
         # Cargo writes what it does to the error stream, which is no error.
         $ErrorActionPreference = 'Continue'
-        cargo build --manifest-path "$root\Cargo.toml" --target-dir $target --offline --release --target x86_64-pc-windows-gnu $what
+        cargo build --manifest-path "$root\Cargo.toml" --target-dir $target --locked --offline --release --target x86_64-pc-windows-gnu $what
         if ($LASTEXITCODE) { throw 'It did not build.' }
     }
     Build '-p', 'meniscus', '-p', 'dialog'
+    . "$PSScriptRoot\verify-build.ps1"
+    $payloadCheck = Test-MeniscusBuild $built
     $env:MENISCUS_PAYLOAD = $built
     Build '-p', 'setup'
+    $checked = Test-MeniscusBuild $built -IncludeSetup
+    foreach ($name in $payloadCheck.Keys) { Assert-MeniscusCopy (Join-Path $built $name) $payloadCheck[$name] }
 }
 finally {
     foreach ($n in 'MENISCUS_RELEASE', 'MENISCUS_PAYLOAD', 'CARGO_ENCODED_RUSTFLAGS') { Remove-Item "env:$n" -ErrorAction SilentlyContinue }
@@ -80,19 +87,33 @@ $null = New-Item -ItemType Directory -Force $out
 $setup = "$out\Meniscus-Setup.exe"; $news = "$out\latest.json"
 foreach ($f in $setup, $news, "$news.sig") { if (Test-Path $f) { Remove-Item $f } }
 Copy-Item "$built\Meniscus-Setup.exe" $setup
+Assert-MeniscusCopy $setup $checked['Meniscus-Setup.exe']
 $words = [ordered]@{ version = $version; file = 'Meniscus-Setup.exe'; size = (Get-Item $setup).Length; sha256 = (Get-FileHash $setup -Algorithm SHA256).Hash.ToLower(); notes = $Notes } | ConvertTo-Json -Compress
 [IO.File]::WriteAllText($news, $words)
-$key = [Security.Cryptography.CngKey]::Import($blob, [Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
-[Array]::Clear($blob, 0, $blob.Length)
-$signer = New-Object Security.Cryptography.ECDsaCng $key
-$signer.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
-[IO.File]::WriteAllText("$news.sig", (ConvertTo-Hex $signer.SignData([IO.File]::ReadAllBytes($news))))
+# Keep the update key encrypted throughout compilation and verification.
+$blob = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($secret), $null, 'CurrentUser')
+try {
+    if ((ConvertTo-Hex $blob[8..71]) -ne $half) { throw "The key in $Keys is not the other half of $public." }
+    $key = [Security.Cryptography.CngKey]::Import($blob, [Security.Cryptography.CngKeyBlobFormat]::EccPrivateBlob)
+}
+finally { [Array]::Clear($blob, 0, $blob.Length) }
+try {
+    $signer = New-Object Security.Cryptography.ECDsaCng $key
+    try {
+        $signer.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
+        [IO.File]::WriteAllText("$news.sig", (ConvertTo-Hex $signer.SignData([IO.File]::ReadAllBytes($news))))
+    }
+    finally { $signer.Dispose() }
+}
+finally { $key.Dispose() }
 
 # Its own look at it: by the public half alone, and by the very program that will ask for updates.
 $head = [byte[]](0x45, 0x43, 0x53, 0x31, 32, 0, 0, 0)
 $check = New-Object Security.Cryptography.ECDsaCng ([Security.Cryptography.CngKey]::Import([byte[]]($head + (ConvertFrom-Hex $half)), [Security.Cryptography.CngKeyBlobFormat]::EccPublicBlob))
 $check.HashAlgorithm = [Security.Cryptography.CngAlgorithm]::Sha256
 if (-not $check.VerifyData([IO.File]::ReadAllBytes($news), (ConvertFrom-Hex (Get-Content "$news.sig" -Raw)))) { throw 'The signature is not good.' }
+Assert-MeniscusCopy "$built\Meniscus.exe" $checked['Meniscus.exe']
+Assert-MeniscusCopy "$built\meniscus_dialog.dll" $checked['meniscus_dialog.dll']
 $run = Start-Process "$built\Meniscus.exe" -ArgumentList '--update-verify', "`"$out`"" -Wait -PassThru
 if ($run.ExitCode) { throw "Meniscus itself would not take this release ($($run.ExitCode))." }
 "Meniscus $version, signed and checked, in $out`:"

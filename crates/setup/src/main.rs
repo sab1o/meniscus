@@ -4,6 +4,8 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod dialogs;
+#[cfg(windows)]
 mod listed;
 #[cfg(windows)]
 mod running;
@@ -165,7 +167,7 @@ mod setup {
             }
         }
 
-        /// Whatever goes wrong, the one that was there is there again and runs: nobody is left without a dock.
+        /// Restart the previous copy only when rollback completed.
         fn install(&self, payload: &[(&str, &[u8])], own: &[u8], update: bool, away: bool) -> Result<(), String> {
             if payload.is_empty() {
                 return Err("There is nothing in this setup. Get it again from where you found it.".into());
@@ -213,7 +215,9 @@ mod setup {
                 if let Some(entry) = entry.filter(|_| first) {
                     let _ = std::fs::remove_file(entry);
                 }
-                self.again(first);
+                if back.is_ok() {
+                    self.again(first);
+                }
                 return Err(match back {
                     Ok(()) if first => why,
                     Ok(()) => format!("{why} The one you had is back."),
@@ -276,6 +280,8 @@ mod setup {
                     running::asks(&exe, &["--start-with-windows", "off"]);
                     running::asks(&exe, &["--give-back"]);
                 }
+                // The EXE may already have been removed, or --give-back may have failed.
+                super::dialogs::detach(&self.to.join(DLL))?;
                 for link in [listed::in_start_menu(), listed::at_startup()].into_iter().flatten() {
                     let _ = std::fs::remove_file(link);
                 }

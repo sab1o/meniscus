@@ -1,0 +1,7 @@
+near       1000 files: window 33 ms, names 115 ms (115, 108, 115), still 467 ms, 1 MB
+near      10000 files: window 46 ms, names 119 ms (125, 115, 119), still 482 ms, 1 MB
+near     100000 files: window 74 ms, names 303 ms (312, 303, 297), still 510 ms, 0 MB
+nobody     1000 files: window 30 ms, names 239 ms (239, 240, 234), still 239 ms, 5 MB
+nobody    10000 files: window 29 ms, names 240 ms (239, 246, 240), still 240 ms, 5 MB
+nobody   100000 files: window 31 ms, names 282 ms (282, 282, 282), still 282 ms, 5 MB
+alldone

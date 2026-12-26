@@ -96,7 +96,7 @@ pub fn list(path: &str) -> Result<Vec<Row>, String> {
                 let (Ok(name), Ok(path)) = (said(&i, SIGDN_NORMALDISPLAY), said(&i, SIGDN_DESKTOPABSOLUTEPARSING)) else { continue };
                 // Printers and routers are no places for files.
                 if path.starts_with(r"\\") && i.GetAttributes(SFGAO_FOLDER).is_ok_and(|a| a.contains(SFGAO_FOLDER)) {
-                    out.push(Row { name, path, dir: true, size: sizes::NONE, date: 0, ext: String::new() });
+                    out.push(Row::new(&name, &path, true, sizes::NONE, 0));
                 }
             }
             Ok(out)

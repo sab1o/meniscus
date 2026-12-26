@@ -96,6 +96,14 @@ const TRAY: usize = 10;
 const REREAD: usize = 11;
 /// The bin changed: the dock is read once it has settled.
 const REBIN: usize = 76;
+/// Something of Windows was set: whether that was the wallpaper is looked at once it has settled.
+const REHANG: usize = 77;
+/// Another wallpaper was read.
+const WM_WALL: u32 = WM_APP + 59;
+static WALL: Mutex<Option<Option<shelldata::Image>>> = Mutex::new(None);
+static WALL_MARK: Mutex<Option<shelldata::wallpaper::Mark>> = Mutex::new(None);
+/// Counts the wallpapers there were, for who keeps a picture of it.
+pub static WALLS: AtomicU64 = AtomicU64::new(0);
 const LOUD: usize = 12;
 const LIVE: usize = 13;
 const TUCK: usize = 14;
@@ -1380,6 +1388,7 @@ fn stand(forced: Option<bool>, dock_only: bool) -> Result<()> {
         std::thread::spawn(move || {
             let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             // First what the dock was last time, then what it is: that takes shortcuts and programs to be read.
+            *WALL_MARK.lock().unwrap_or_else(|e| e.into_inner()) = Some(shelldata::wallpaper::mark());
             let wallpaper = shelldata::wallpaper::now();
             crate::boot::mark("wallpaper");
             let mut docked = crate::boot::dock();
@@ -1712,9 +1721,9 @@ fn put_away() {
     each(|w| w.left());
 }
 
-/// The Windows key: the launcher of the screen the pointer is on.
+/// The Windows key: the launcher of the screen the pointer is on, or of the main one.
 fn home(switcher: HWND) {
-    panel(switcher, |s| {
+    panel(switcher, true, |s| {
         let open = s.opened() == Some(Open::Launcher);
         s.toggle((!open).then_some(Open::Launcher));
     });
@@ -1758,10 +1767,17 @@ fn take_keys() {
     }
 }
 
-/// Does something with the dock of the screen in use; panels of the others close.
-fn panel(switcher: HWND, what: impl Fn(&mut Scene)) {
+/// The screen whose dock answers to a key: the one in use, but the main one where only that has a dock, or where the
+/// launcher is to stand on that one only.
+fn answers(launcher: bool) -> RECT {
+    let main = with(HWND(PRIMARY.load(Ordering::Relaxed) as _), |w| !w.scene.config.everywhere || launcher && w.scene.config.launcher_main);
+    if main == Some(true) { float::main_monitor().0 } else { float::monitor().0 }
+}
+
+/// Does something with the dock that answers; panels of the others close.
+fn panel(switcher: HWND, launcher: bool, what: impl Fn(&mut Scene)) {
     switcher::cancel(switcher);
-    let at = float::monitor().0;
+    let at = answers(launcher);
     each(|w| {
         if w.desktop_only || w.dock_only && w.monitor != at {
             w.left();
@@ -1780,7 +1796,7 @@ fn loud(hwnd: HWND, key: Volume) {
             a.key(key);
         }
     });
-    let at = float::monitor().0;
+    let at = answers(false);
     each(|w| {
         if w.dock_only && !w.covered && w.monitor == at {
             if !w.scene.loud {
@@ -3641,7 +3657,8 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             WM_TIMER if wparam.0 == QUIET => {
                 let _ = KillTimer(Some(hwnd), QUIET);
-                // The wallpaper each desktop stands on: one that others have too is shown out of one picture.
+                // The wallpaper each desktop stands on: one that others have too is shown out of one picture, and
+                // one that needs no copy for it always.
                 let mut walls = Vec::new();
                 each(|w| walls.extend(w.scene.hung().filter(|_| w.desktop_only)));
                 with(hwnd, |w| {
@@ -3650,7 +3667,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                         if w.surface.narrowed().is_none() && let Some(top) = w.scene.low() && w.scene.ui.board.narrow(&w.surface, top).is_ok() {
                             SetTimer(Some(hwnd), SHED, 300, None);
                         }
-                        if let Some((wall, boxes)) = w.scene.plain().filter(|p| walls.iter().filter(|o| std::rc::Rc::ptr_eq(o, &p.0)).count() > 1) {
+                        if let Some((wall, boxes)) = w.scene.plain().filter(|p| p.0.0.to_show() || walls.iter().filter(|o| std::rc::Rc::ptr_eq(o, &p.0)).count() > 1) {
                             let _ = w.scene.ui.board.share(&w.surface, &wall.0, &boxes);
                         }
                         if w.desktop_only {
@@ -3796,14 +3813,14 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                         keys::CLIPS => clips::toggle(clips),
                         keys::EMOJI => emoji::toggle(emoji),
                         keys::HOME => home(switcher),
-                        keys::SEARCH => panel(switcher, |s| {
+                        keys::SEARCH => panel(switcher, true, |s| {
                             if s.opened() != Some(Open::Launcher) {
                                 s.toggle(Some(Open::Launcher));
                             }
                         }),
-                        keys::RUN => panel(switcher, Scene::run),
-                        keys::NOW => panel(switcher, |s| s.toggle(Some(Open::Now))),
-                        keys::TOOLS => panel(switcher, |s| s.toggle(Some(Open::Tools))),
+                        keys::RUN => panel(switcher, true, Scene::run),
+                        keys::NOW => panel(switcher, false, |s| s.toggle(Some(Open::Now))),
+                        keys::TOOLS => panel(switcher, false, |s| s.toggle(Some(Open::Tools))),
                         keys::LOUDER => loud(hwnd, Volume::Up),
                         keys::QUIETER => loud(hwnd, Volume::Down),
                         keys::MUTE => loud(hwnd, Volume::Mute),
@@ -3850,7 +3867,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                         n @ keys::APP.. => {
                             let another = n > keys::ANOTHER;
                             let i = n - if another { keys::ANOTHER } else { keys::APP } - 1;
-                            panel(switcher, |s| s.nth(i, another));
+                            panel(switcher, false, |s| s.nth(i, another));
                         }
                         keys::ALL => {
                             put_away();
@@ -3970,7 +3987,52 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     });
                 }
             }
-            WM_SETTINGCHANGE if wparam.0 != SPI_SETWORKAREA.0 as usize => drop(with(hwnd, Window::settings)),
+            WM_SETTINGCHANGE if wparam.0 != SPI_SETWORKAREA.0 as usize => {
+                if hwnd.0 as isize == PRIMARY.load(Ordering::Relaxed) {
+                    SetTimer(Some(hwnd), REHANG, 400, None);
+                }
+                with(hwnd, Window::settings);
+            }
+            // The colour behind the picture, or without one.
+            WM_SYSCOLORCHANGE if hwnd.0 as isize == PRIMARY.load(Ordering::Relaxed) => drop(SetTimer(Some(hwnd), REHANG, 400, None)),
+            WM_TIMER if wparam.0 == REHANG => {
+                let _ = KillTimer(Some(hwnd), REHANG);
+                let to = hwnd.0 as isize;
+                std::thread::spawn(move || {
+                    let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_ok();
+                    let new = shelldata::wallpaper::mark();
+                    let was = WALL_MARK.lock().unwrap_or_else(|e| e.into_inner()).replace(new.clone());
+                    if was != Some(new) {
+                        *WALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(shelldata::wallpaper::now());
+                        WALLS.fetch_add(1, Ordering::Relaxed);
+                        let _ = PostMessageW(Some(HWND(to as _)), WM_WALL, WPARAM(0), LPARAM(0));
+                    }
+                    if com {
+                        CoUninitialize();
+                    }
+                });
+            }
+            WM_WALL => {
+                if let Some(image) = WALL.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let mut walls: Vec<((u32, u32), std::rc::Rc<crate::scene::Wall>)> = Vec::new();
+                    each(|w| {
+                        let b = w.scene.ui.board.bounds();
+                        let size = (b.w as u32, b.h as u32);
+                        if !walls.iter().any(|k| k.0 == size)
+                            && let Ok(new) = w.scene.hang(image.as_ref())
+                        {
+                            walls.push((size, std::rc::Rc::new(new)));
+                        }
+                        if let Some((_, wall)) = walls.iter().find(|k| k.0 == size) {
+                            w.scene.rehang(wall.clone());
+                        }
+                        w.again();
+                    });
+                    // The glass of the dock stands on what the desktops show by then.
+                    REFITS.store(0, Ordering::Relaxed);
+                    SetTimer(Some(hwnd), REFITTED, 60, None);
+                }
+            }
             WM_FRONT if shelldata::apps::is_start(GetForegroundWindow()) => {
                 if hwnd.0 as isize == PRIMARY.load(Ordering::Relaxed)
                     && let Some(switcher) = with(hwnd, |w| w.switcher)
@@ -4108,7 +4170,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             WM_CHAR => {
                 with(hwnd, |w| {
-                    if let Some(c) = char::from_u32(wparam.0 as u32) {
+                    if let Some(c) = crate::field::letter(wparam.0) {
                         w.scene.typed(c);
                         w.again();
                     }

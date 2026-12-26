@@ -1,0 +1,14 @@
+running 1 test
+seeks: Some(false), at once: 8
+test copier::tests::copying has been running for over 60 seconds
+small ours: median 2.38s of [2.33s, 2.38s, 4.23s]
+small Windows: median 22.36s of [21.71s, 22.36s, 23.50s]
+large.bin ours: median 340.89ms of [234.35ms, 340.89ms, 541.43ms]
+large.bin Windows: median 474.33ms of [414.61ms, 474.33ms, 839.66ms]
+4 at once: 3.25s
+8 at once: 3.05s
+16 at once: 2.41s
+32 at once: 5.49s
+test copier::tests::copying ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 469 filtered out; finished in 110.18s

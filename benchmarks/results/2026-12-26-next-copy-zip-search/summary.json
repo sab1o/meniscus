@@ -1,0 +1,2465 @@
+{
+ "bad": 0,
+ "wrong": [],
+ "copy": [
+  {
+   "workload": "small-5000",
+   "place": "same-drive",
+   "files": 5000,
+   "folders": 50,
+   "bytes": 163840000,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 714.48,
+      "least": 685.68,
+      "most": 751.33
+     },
+     "cpu_ms": 1968.8,
+     "peak_commit": 10076160,
+     "out_bytes": null,
+     "all_ms": [
+      724.58,
+      715.27,
+      693.14,
+      730.4,
+      700.83,
+      685.68,
+      713.69,
+      708.66,
+      751.33,
+      717.56
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 7604.8,
+      "least": 7554.8,
+      "most": 7744
+     },
+     "cpu_ms": 6968.8,
+     "peak_commit": 10240000,
+     "out_bytes": null,
+     "all_ms": [
+      7584.9,
+      7580.5,
+      7744,
+      7594.3,
+      7607.7,
+      7601.8,
+      7554.8,
+      7609.1,
+      7619.9,
+      7649.2
+     ],
+     "times_ours": 10.644
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 1027.5,
+      "least": 998.96,
+      "most": 1086.3
+     },
+     "cpu_ms": 2859.4,
+     "peak_commit": 8130560,
+     "out_bytes": null,
+     "all_ms": [
+      1017.5,
+      1005.2,
+      1037.5,
+      1060.7,
+      1070,
+      998.96,
+      1012.1,
+      1001.9,
+      1064.6,
+      1086.3
+     ],
+     "times_ours": 1.4382
+    }
+   ]
+  },
+  {
+   "workload": "small-10000",
+   "place": "same-drive",
+   "files": 10000,
+   "folders": 100,
+   "bytes": 40960000,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 1384.9,
+      "least": 1359.3,
+      "most": 1430.5
+     },
+     "cpu_ms": 3828.1,
+     "peak_commit": 13764608,
+     "out_bytes": null,
+     "all_ms": [
+      1362.6,
+      1389.5,
+      1359.3,
+      1430.5,
+      1381.1,
+      1415.9,
+      1369.1,
+      1388.7,
+      1402.1,
+      1374.6
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 14979,
+      "least": 14893,
+      "most": 15084
+     },
+     "cpu_ms": 13773,
+     "peak_commit": 12400640,
+     "out_bytes": null,
+     "all_ms": [
+      14970,
+      15035,
+      14986,
+      14940,
+      14893,
+      15039,
+      14972,
+      14910,
+      15007,
+      15084
+     ],
+     "times_ours": 10.816
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 2047,
+      "least": 1954.2,
+      "most": 2187.5
+     },
+     "cpu_ms": 6023.4,
+     "peak_commit": 11132928,
+     "out_bytes": null,
+     "all_ms": [
+      2047.8,
+      1954.2,
+      2034.8,
+      2028.6,
+      2187.5,
+      2046.1,
+      2058.6,
+      2012.8,
+      2083.3,
+      2048
+     ],
+     "times_ours": 1.4781
+    }
+   ]
+  },
+  {
+   "workload": "mixed",
+   "place": "same-drive",
+   "files": 2000,
+   "folders": 50,
+   "bytes": 153638780,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 292.5,
+      "least": 282.75,
+      "most": 340.54
+     },
+     "cpu_ms": 828.13,
+     "peak_commit": 7000064,
+     "out_bytes": null,
+     "all_ms": [
+      286.95,
+      304.68,
+      282.75,
+      299.48,
+      288.69,
+      293.85,
+      285.81,
+      311.74,
+      291.16,
+      340.54
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 3190.3,
+      "least": 3156.7,
+      "most": 3226.3
+     },
+     "cpu_ms": 2890.6,
+     "peak_commit": 8771584,
+     "out_bytes": null,
+     "all_ms": [
+      3167.9,
+      3206.9,
+      3226.3,
+      3173.7,
+      3173.2,
+      3185.6,
+      3221.4,
+      3195,
+      3156.7,
+      3203.8
+     ],
+     "times_ours": 10.907
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 392.95,
+      "least": 376.16,
+      "most": 446.31
+     },
+     "cpu_ms": 1296.9,
+     "peak_commit": 6490112,
+     "out_bytes": null,
+     "all_ms": [
+      442.5,
+      388.1,
+      446.31,
+      376.16,
+      390.69,
+      392.58,
+      406.13,
+      393.32,
+      389.04,
+      398.72
+     ],
+     "times_ours": 1.3434
+    }
+   ]
+  },
+  {
+   "workload": "deep",
+   "place": "same-drive",
+   "files": 2000,
+   "folders": 1050,
+   "bytes": 16384000,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 521.35,
+      "least": 501.44,
+      "most": 542.37
+     },
+     "cpu_ms": 1085.9,
+     "peak_commit": 8587264,
+     "out_bytes": null,
+     "all_ms": [
+      519.12,
+      501.44,
+      531.76,
+      523.57,
+      525.05,
+      515.31,
+      510.79,
+      505.71,
+      542.37,
+      541.64
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 7701.8,
+      "least": 7632.2,
+      "most": 7770.4
+     },
+     "cpu_ms": 6859.4,
+     "peak_commit": 11126784,
+     "out_bytes": null,
+     "all_ms": [
+      7720.2,
+      7727.1,
+      7688.4,
+      7716.4,
+      7671.9,
+      7682.3,
+      7703.6,
+      7632.2,
+      7770.4,
+      7700
+     ],
+     "times_ours": 14.773
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 395.4,
+      "least": 371.45,
+      "most": 432.25
+     },
+     "cpu_ms": 1953.1,
+     "peak_commit": 6412288,
+     "out_bytes": null,
+     "all_ms": [
+      371.5,
+      371.45,
+      396,
+      374.91,
+      408.45,
+      432.25,
+      394.8,
+      389.28,
+      406.83,
+      400.62
+     ],
+     "times_ours": 0.75842
+    }
+   ]
+  },
+  {
+   "workload": "one-large",
+   "place": "same-drive",
+   "files": 1,
+   "folders": 0,
+   "bytes": 1073741824,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 228.25,
+      "least": 227.32,
+      "most": 229.85
+     },
+     "cpu_ms": 140.63,
+     "peak_commit": 5298176,
+     "out_bytes": null,
+     "all_ms": [
+      229.85,
+      228.34,
+      228.49,
+      227.61,
+      229.32,
+      229.79,
+      227.41,
+      228.12,
+      227.32,
+      228.16
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 286.55,
+      "least": 283.71,
+      "most": 290.32
+     },
+     "cpu_ms": 195.31,
+     "peak_commit": 6807552,
+     "out_bytes": null,
+     "all_ms": [
+      284.05,
+      286.47,
+      284.5,
+      286.08,
+      287.75,
+      286.63,
+      286.9,
+      283.71,
+      287.79,
+      290.32
+     ],
+     "times_ours": 1.2554
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 250.71,
+      "least": 249.14,
+      "most": 254.26
+     },
+     "cpu_ms": 140.63,
+     "peak_commit": 4243456,
+     "out_bytes": null,
+     "all_ms": [
+      251.86,
+      251.96,
+      250.52,
+      249.83,
+      253.19,
+      250.89,
+      249.14,
+      250.12,
+      250.28,
+      254.26
+     ],
+     "times_ours": 1.0984
+    }
+   ]
+  },
+  {
+   "workload": "several-large",
+   "place": "same-drive",
+   "files": 8,
+   "folders": 0,
+   "bytes": 2147483648,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 235.43,
+      "least": 186.73,
+      "most": 293.1
+     },
+     "cpu_ms": 531.25,
+     "peak_commit": 5763072,
+     "out_bytes": null,
+     "all_ms": [
+      293.1,
+      244.82,
+      186.73,
+      288.44,
+      195.09,
+      286.14,
+      200.45,
+      226.04,
+      189.04,
+      251.08
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 530.61,
+      "least": 526.69,
+      "most": 535.62
+     },
+     "cpu_ms": 304.69,
+     "peak_commit": 6868992,
+     "out_bytes": null,
+     "all_ms": [
+      528.63,
+      530.18,
+      526.69,
+      530.39,
+      530.22,
+      533.84,
+      530.83,
+      531.77,
+      531.87,
+      535.62
+     ],
+     "times_ours": 2.2538
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 10,
+      "median": 330.56,
+      "least": 260.51,
+      "most": 463.98
+     },
+     "cpu_ms": 539.06,
+     "peak_commit": 4626432,
+     "out_bytes": null,
+     "all_ms": [
+      463.98,
+      277.79,
+      335.45,
+      328.01,
+      323.36,
+      398.82,
+      328.28,
+      332.83,
+      343.61,
+      260.51
+     ],
+     "times_ours": 1.404
+    }
+   ]
+  }
+ ],
+ "pack": [
+  {
+   "workload": "small-5000",
+   "place": "same-drive",
+   "files": 5000,
+   "folders": 50,
+   "bytes": 163840000,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 145.7,
+      "least": 142.2,
+      "most": 171.43
+     },
+     "cpu_ms": 968.75,
+     "peak_commit": 19103744,
+     "out_bytes": 82465552,
+     "all_ms": [
+      142.2,
+      171.43,
+      145.7,
+      145.06,
+      150.69
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 4511.4,
+      "least": 4478.9,
+      "most": 4589.1
+     },
+     "cpu_ms": 4500,
+     "peak_commit": 5271552,
+     "out_bytes": 54479661,
+     "all_ms": [
+      4478.9,
+      4509.9,
+      4523,
+      4511.4,
+      4589.1
+     ],
+     "times_ours": 30.964
+    },
+    {
+     "way": "compress-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 7477.6,
+      "least": 7442.9,
+      "most": 7493.8
+     },
+     "cpu_ms": 7781.3,
+     "peak_commit": 378265600,
+     "out_bytes": 54111527,
+     "all_ms": [
+      7442.9,
+      7493.8,
+      7477.6,
+      7490.4,
+      7457
+     ],
+     "times_ours": 51.323
+    },
+    {
+     "way": "tar-level1",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1226,
+      "least": 1222.5,
+      "most": 1233.6
+     },
+     "cpu_ms": 1218.8,
+     "peak_commit": 5267456,
+     "out_bytes": 59176988,
+     "all_ms": [
+      1223.4,
+      1227.6,
+      1222.5,
+      1233.6,
+      1226
+     ],
+     "times_ours": 8.4149
+    },
+    {
+     "way": "compress-archive-fastest",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 4254.6,
+      "least": 4239.1,
+      "most": 4320.8
+     },
+     "cpu_ms": 4640.6,
+     "peak_commit": 375951360,
+     "out_bytes": 63058038,
+     "all_ms": [
+      4242.9,
+      4259.6,
+      4254.6,
+      4320.8,
+      4239.1
+     ],
+     "times_ours": 29.202
+    }
+   ]
+  },
+  {
+   "workload": "text",
+   "place": "same-drive",
+   "files": 200,
+   "folders": 10,
+   "bytes": 104857600,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 49.547,
+      "least": 48.896,
+      "most": 53.379
+     },
+     "cpu_ms": 375,
+     "peak_commit": 21778432,
+     "out_bytes": 56902957,
+     "all_ms": [
+      53.379,
+      48.896,
+      49.211,
+      49.547,
+      49.749
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 4499.9,
+      "least": 4480.1,
+      "most": 4513
+     },
+     "cpu_ms": 4484.4,
+     "peak_commit": 5087232,
+     "out_bytes": 34293878,
+     "all_ms": [
+      4502.1,
+      4496.9,
+      4499.9,
+      4480.1,
+      4513
+     ],
+     "times_ours": 90.82
+    },
+    {
+     "way": "compress-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 5062.6,
+      "least": 5041.5,
+      "most": 5068.3
+     },
+     "cpu_ms": 5390.6,
+     "peak_commit": 241590272,
+     "out_bytes": 34278166,
+     "all_ms": [
+      5063.6,
+      5068.3,
+      5041.5,
+      5056.7,
+      5062.6
+     ],
+     "times_ours": 102.18
+    },
+    {
+     "way": "tar-level1",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 686.57,
+      "least": 678.91,
+      "most": 691.13
+     },
+     "cpu_ms": 671.88,
+     "peak_commit": 5083136,
+     "out_bytes": 38593032,
+     "all_ms": [
+      686.57,
+      690.84,
+      681.7,
+      691.13,
+      678.91
+     ],
+     "times_ours": 13.857
+    },
+    {
+     "way": "compress-archive-fastest",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1371.7,
+      "least": 1357,
+      "most": 1378.3
+     },
+     "cpu_ms": 1671.9,
+     "peak_commit": 235995136,
+     "out_bytes": 42256723,
+     "all_ms": [
+      1378.3,
+      1371.7,
+      1373.5,
+      1370,
+      1357
+     ],
+     "times_ours": 27.686
+    }
+   ]
+  },
+  {
+   "workload": "documents",
+   "place": "same-drive",
+   "files": 1000,
+   "folders": 20,
+   "bytes": 188015200,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 92.682,
+      "least": 88.799,
+      "most": 94.374
+     },
+     "cpu_ms": 671.88,
+     "peak_commit": 25149440,
+     "out_bytes": 179404281,
+     "all_ms": [
+      92.682,
+      88.799,
+      93.97,
+      94.374,
+      89.598
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 3296.4,
+      "least": 3281.4,
+      "most": 3318.8
+     },
+     "cpu_ms": 3281.3,
+     "peak_commit": 5173248,
+     "out_bytes": 170111275,
+     "all_ms": [
+      3281.4,
+      3296.4,
+      3289.5,
+      3318.8,
+      3306.4
+     ],
+     "times_ours": 35.567
+    },
+    {
+     "way": "compress-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 4608.2,
+      "least": 4593.7,
+      "most": 4647
+     },
+     "cpu_ms": 4968.8,
+     "peak_commit": 401719296,
+     "out_bytes": 170036236,
+     "all_ms": [
+      4607,
+      4631.7,
+      4608.2,
+      4593.7,
+      4647
+     ],
+     "times_ours": 49.72
+    },
+    {
+     "way": "tar-level1",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2471.4,
+      "least": 2446.6,
+      "most": 2485.3
+     },
+     "cpu_ms": 2437.5,
+     "peak_commit": 5177344,
+     "out_bytes": 171055273,
+     "all_ms": [
+      2446.6,
+      2471.4,
+      2464.3,
+      2485.3,
+      2474.5
+     ],
+     "times_ours": 26.665
+    },
+    {
+     "way": "compress-archive-fastest",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 3800.9,
+      "least": 3786.1,
+      "most": 3848.7
+     },
+     "cpu_ms": 4109.4,
+     "peak_commit": 401465344,
+     "out_bytes": 171832286,
+     "all_ms": [
+      3786.1,
+      3819.2,
+      3848.7,
+      3794.4,
+      3800.9
+     ],
+     "times_ours": 41.011
+    }
+   ]
+  },
+  {
+   "workload": "source",
+   "place": "same-drive",
+   "files": 2248,
+   "folders": 416,
+   "bytes": 37618208,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 76.751,
+      "least": 74.605,
+      "most": 77.706
+     },
+     "cpu_ms": 437.5,
+     "peak_commit": 15335424,
+     "out_bytes": 17180220,
+     "all_ms": [
+      76.751,
+      74.605,
+      77.706,
+      77.347,
+      76.657
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 784.02,
+      "least": 776.45,
+      "most": 793.14
+     },
+     "cpu_ms": 781.25,
+     "peak_commit": 5189632,
+     "out_bytes": 12307472,
+     "all_ms": [
+      776.45,
+      778.48,
+      788.69,
+      793.14,
+      784.02
+     ],
+     "times_ours": 10.215
+    },
+    {
+     "way": "compress-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2156.3,
+      "least": 2143.4,
+      "most": 2170.8
+     },
+     "cpu_ms": 2500,
+     "peak_commit": 189108224,
+     "out_bytes": 12083438,
+     "all_ms": [
+      2148.2,
+      2170.8,
+      2161.3,
+      2156.3,
+      2143.4
+     ],
+     "times_ours": 28.094
+    },
+    {
+     "way": "tar-level1",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 468.43,
+      "least": 461.02,
+      "most": 472.25
+     },
+     "cpu_ms": 468.75,
+     "peak_commit": 5193728,
+     "out_bytes": 13790752,
+     "all_ms": [
+      472.25,
+      461.02,
+      464.11,
+      468.43,
+      471.47
+     ],
+     "times_ours": 6.1033
+    },
+    {
+     "way": "compress-archive-fastest",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1846.4,
+      "least": 1836.8,
+      "most": 1900.1
+     },
+     "cpu_ms": 2171.9,
+     "peak_commit": 190734336,
+     "out_bytes": 13881990,
+     "all_ms": [
+      1841.5,
+      1846.4,
+      1891.9,
+      1900.1,
+      1836.8
+     ],
+     "times_ours": 24.056
+    }
+   ]
+  },
+  {
+   "workload": "random",
+   "place": "same-drive",
+   "files": 32,
+   "folders": 0,
+   "bytes": 134217728,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 122.77,
+      "least": 121.82,
+      "most": 131.28
+     },
+     "cpu_ms": 937.5,
+     "peak_commit": 112173056,
+     "out_bytes": 141562734,
+     "all_ms": [
+      122.38,
+      122.84,
+      122.77,
+      131.28,
+      121.82
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1944,
+      "least": 1925.3,
+      "most": 1951.4
+     },
+     "cpu_ms": 1921.9,
+     "peak_commit": 5074944,
+     "out_bytes": 134264852,
+     "all_ms": [
+      1951.4,
+      1944,
+      1933,
+      1925.3,
+      1950.1
+     ],
+     "times_ours": 15.835
+    },
+    {
+     "way": "compress-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2654.7,
+      "least": 2628.7,
+      "most": 2658
+     },
+     "cpu_ms": 3031.3,
+     "peak_commit": 279699456,
+     "out_bytes": 134262402,
+     "all_ms": [
+      2654.7,
+      2656.7,
+      2658,
+      2646.1,
+      2628.7
+     ],
+     "times_ours": 21.624
+    },
+    {
+     "way": "tar-level1",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1857.8,
+      "least": 1842.7,
+      "most": 1864.7
+     },
+     "cpu_ms": 1843.8,
+     "peak_commit": 5083136,
+     "out_bytes": 134265012,
+     "all_ms": [
+      1861.2,
+      1857.8,
+      1856.7,
+      1864.7,
+      1842.7
+     ],
+     "times_ours": 15.133
+    },
+    {
+     "way": "compress-archive-fastest",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2595.3,
+      "least": 2586.2,
+      "most": 2604
+     },
+     "cpu_ms": 2890.6,
+     "peak_commit": 279998464,
+     "out_bytes": 134262402,
+     "all_ms": [
+      2602.9,
+      2604,
+      2595.3,
+      2586.5,
+      2586.2
+     ],
+     "times_ours": 21.14
+    }
+   ]
+  },
+  {
+   "workload": "packed",
+   "place": "same-drive",
+   "files": 48,
+   "folders": 0,
+   "bytes": 150994944,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 39.27,
+      "least": 38.092,
+      "most": 41.119
+     },
+     "cpu_ms": 78.125,
+     "peak_commit": 77127680,
+     "out_bytes": 151002360,
+     "all_ms": [
+      40.537,
+      39.27,
+      38.313,
+      38.092,
+      41.119
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2169.2,
+      "least": 2161.7,
+      "most": 2175.2
+     },
+     "cpu_ms": 2156.3,
+     "peak_commit": 5079040,
+     "out_bytes": 151049524,
+     "all_ms": [
+      2169.2,
+      2161.9,
+      2174.8,
+      2175.2,
+      2161.7
+     ],
+     "times_ours": 55.239
+    },
+    {
+     "way": "compress-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2955.7,
+      "least": 2952.2,
+      "most": 2967.5
+     },
+     "cpu_ms": 3312.5,
+     "peak_commit": 368623616,
+     "out_bytes": 151045922,
+     "all_ms": [
+      2952.2,
+      2954.3,
+      2955.7,
+      2961.9,
+      2967.5
+     ],
+     "times_ours": 75.266
+    },
+    {
+     "way": "tar-level1",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2080.5,
+      "least": 2074.8,
+      "most": 2087
+     },
+     "cpu_ms": 2062.5,
+     "peak_commit": 5074944,
+     "out_bytes": 151049764,
+     "all_ms": [
+      2080.5,
+      2080.1,
+      2087,
+      2084.8,
+      2074.8
+     ],
+     "times_ours": 52.981
+    },
+    {
+     "way": "compress-archive-fastest",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2900.8,
+      "least": 2874.6,
+      "most": 2907.9
+     },
+     "cpu_ms": 3187.5,
+     "peak_commit": 368066560,
+     "out_bytes": 151045922,
+     "all_ms": [
+      2874.6,
+      2900.8,
+      2907.9,
+      2894.2,
+      2907.9
+     ],
+     "times_ours": 73.869
+    }
+   ]
+  },
+  {
+   "workload": "few-large",
+   "place": "same-drive",
+   "files": 3,
+   "folders": 0,
+   "bytes": 805306368,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1932.6,
+      "least": 1921.6,
+      "most": 1938.5
+     },
+     "cpu_ms": 1953.1,
+     "peak_commit": 6922240,
+     "out_bytes": 392997822,
+     "all_ms": [
+      1938.4,
+      1932.6,
+      1931.8,
+      1921.6,
+      1938.5
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 25114,
+      "least": 25030,
+      "most": 25393
+     },
+     "cpu_ms": 24953,
+     "peak_commit": 5070848,
+     "out_bytes": 250073222,
+     "all_ms": [
+      25114,
+      25030,
+      25393,
+      25081,
+      25133
+     ],
+     "times_ours": 12.995
+    },
+    {
+     "way": "compress-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 27810,
+      "least": 27780,
+      "most": 27857
+     },
+     "cpu_ms": 27922,
+     "peak_commit": 1157017600,
+     "out_bytes": 250072854,
+     "all_ms": [
+      27857,
+      27831,
+      27803,
+      27810,
+      27780
+     ],
+     "times_ours": 14.39
+    },
+    {
+     "way": "tar-level1",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 4071.2,
+      "least": 4053,
+      "most": 4339.5
+     },
+     "cpu_ms": 4078.1,
+     "peak_commit": 5083136,
+     "out_bytes": 286293418,
+     "all_ms": [
+      4071.2,
+      4065,
+      4339.5,
+      4078.2,
+      4053
+     ],
+     "times_ours": 2.1066
+    },
+    {
+     "way": "compress-archive-fastest",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 6417.1,
+      "least": 6375.4,
+      "most": 6436.7
+     },
+     "cpu_ms": 6703.1,
+     "peak_commit": 1157197824,
+     "out_bytes": 300830832,
+     "all_ms": [
+      6417.1,
+      6388.7,
+      6436.7,
+      6375.4,
+      6422.2
+     ],
+     "times_ours": 3.3205
+    }
+   ]
+  }
+ ],
+ "unpack": [
+  {
+   "workload": "small-5000",
+   "place": "same-drive",
+   "files": 5000,
+   "folders": 50,
+   "bytes": 163840000,
+   "archive_bytes": 54479661,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2948.8,
+      "least": 2900.2,
+      "most": 3011
+     },
+     "cpu_ms": 1593.8,
+     "peak_commit": 10518528,
+     "out_bytes": null,
+     "all_ms": [
+      2900.2,
+      2919.9,
+      2988.4,
+      2948.8,
+      3011
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "meniscus-marked",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 3656.6,
+      "least": 3580.9,
+      "most": 3717.7
+     },
+     "cpu_ms": 3640.6,
+     "peak_commit": 11198464,
+     "out_bytes": null,
+     "all_ms": [
+      3717.7,
+      3693.4,
+      3580.9,
+      3656.6,
+      3643.9
+     ],
+     "times_ours": 1.2401
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1250.3,
+      "least": 1234.3,
+      "most": 1311.2
+     },
+     "cpu_ms": 1203.1,
+     "peak_commit": 5521408,
+     "out_bytes": null,
+     "all_ms": [
+      1311.2,
+      1234.3,
+      1234.8,
+      1250.3,
+      1295.6
+     ],
+     "times_ours": 0.42399
+    },
+    {
+     "way": "expand-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 5583,
+      "least": 5576.1,
+      "most": 5650.5
+     },
+     "cpu_ms": 5812.5,
+     "peak_commit": 158793728,
+     "out_bytes": null,
+     "all_ms": [
+      5583,
+      5650.5,
+      5576.1,
+      5582.9,
+      5588.7
+     ],
+     "times_ours": 1.8933
+    },
+    {
+     "way": "windows-zip-folder",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 15483,
+      "least": 15339,
+      "most": 15542
+     },
+     "cpu_ms": 14656,
+     "peak_commit": 13352960,
+     "out_bytes": null,
+     "all_ms": [
+      15339,
+      15542,
+      15504,
+      15445,
+      15483
+     ],
+     "times_ours": 5.2506
+    }
+   ]
+  },
+  {
+   "workload": "text",
+   "place": "same-drive",
+   "files": 200,
+   "folders": 10,
+   "bytes": 104857600,
+   "archive_bytes": 34293878,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 121.12,
+      "least": 120.52,
+      "most": 123.87
+     },
+     "cpu_ms": 187.5,
+     "peak_commit": 13885440,
+     "out_bytes": null,
+     "all_ms": [
+      120.64,
+      121.12,
+      121.7,
+      123.87,
+      120.52
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "meniscus-marked",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 150.54,
+      "least": 147.84,
+      "most": 161.67
+     },
+     "cpu_ms": 343.75,
+     "peak_commit": 14897152,
+     "out_bytes": null,
+     "all_ms": [
+      151.92,
+      150.37,
+      161.67,
+      150.54,
+      147.84
+     ],
+     "times_ours": 1.2429
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 194.31,
+      "least": 193.11,
+      "most": 201.54
+     },
+     "cpu_ms": 187.5,
+     "peak_commit": 4595712,
+     "out_bytes": null,
+     "all_ms": [
+      195.7,
+      193.11,
+      193.76,
+      201.54,
+      194.31
+     ],
+     "times_ours": 1.6043
+    },
+    {
+     "way": "expand-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 866.59,
+      "least": 861.23,
+      "most": 876.69
+     },
+     "cpu_ms": 1218.8,
+     "peak_commit": 157773824,
+     "out_bytes": null,
+     "all_ms": [
+      876.69,
+      866.09,
+      875.66,
+      866.59,
+      861.23
+     ],
+     "times_ours": 7.1547
+    },
+    {
+     "way": "windows-zip-folder",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1213.2,
+      "least": 1200.2,
+      "most": 1222.1
+     },
+     "cpu_ms": 1187.5,
+     "peak_commit": 7782400,
+     "out_bytes": null,
+     "all_ms": [
+      1207,
+      1216.6,
+      1222.1,
+      1213.2,
+      1200.2
+     ],
+     "times_ours": 10.017
+    }
+   ]
+  },
+  {
+   "workload": "documents",
+   "place": "same-drive",
+   "files": 1000,
+   "folders": 20,
+   "bytes": 188015200,
+   "archive_bytes": 170111275,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 511.14,
+      "least": 498.88,
+      "most": 541.39
+     },
+     "cpu_ms": 531.25,
+     "peak_commit": 37433344,
+     "out_bytes": null,
+     "all_ms": [
+      498.88,
+      541.39,
+      510.72,
+      511.14,
+      521.9
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "meniscus-marked",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 665.33,
+      "least": 661.15,
+      "most": 676.16
+     },
+     "cpu_ms": 1000,
+     "peak_commit": 39972864,
+     "out_bytes": null,
+     "all_ms": [
+      676.16,
+      665.33,
+      667.44,
+      661.15,
+      664.34
+     ],
+     "times_ours": 1.3017
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 359.72,
+      "least": 358.14,
+      "most": 402.06
+     },
+     "cpu_ms": 359.38,
+     "peak_commit": 4739072,
+     "out_bytes": null,
+     "all_ms": [
+      402.06,
+      359.72,
+      358.14,
+      358.68,
+      379.86
+     ],
+     "times_ours": 0.70376
+    },
+    {
+     "way": "expand-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1395.2,
+      "least": 1363.4,
+      "most": 1419.4
+     },
+     "cpu_ms": 1718.8,
+     "peak_commit": 157839360,
+     "out_bytes": null,
+     "all_ms": [
+      1387.4,
+      1419.4,
+      1399.1,
+      1363.4,
+      1395.2
+     ],
+     "times_ours": 2.7295
+    },
+    {
+     "way": "windows-zip-folder",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 3574.1,
+      "least": 3554,
+      "most": 3581.4
+     },
+     "cpu_ms": 3390.6,
+     "peak_commit": 9334784,
+     "out_bytes": null,
+     "all_ms": [
+      3574.1,
+      3573.8,
+      3554,
+      3581.4,
+      3575.5
+     ],
+     "times_ours": 6.9924
+    }
+   ]
+  },
+  {
+   "workload": "source",
+   "place": "same-drive",
+   "files": 2248,
+   "folders": 416,
+   "bytes": 37618208,
+   "archive_bytes": 12307472,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1283.6,
+      "least": 850.79,
+      "most": 1305.9
+     },
+     "cpu_ms": 796.88,
+     "peak_commit": 14004224,
+     "out_bytes": null,
+     "all_ms": [
+      850.79,
+      1285.9,
+      1305.9,
+      1283.6,
+      1272.8
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "meniscus-marked",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1555.5,
+      "least": 1526,
+      "most": 1579.8
+     },
+     "cpu_ms": 1390.6,
+     "peak_commit": 14290944,
+     "out_bytes": null,
+     "all_ms": [
+      1579.8,
+      1548,
+      1577.4,
+      1555.5,
+      1526
+     ],
+     "times_ours": 1.2118
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 606.55,
+      "least": 602.5,
+      "most": 655.42
+     },
+     "cpu_ms": 593.75,
+     "peak_commit": 5128192,
+     "out_bytes": null,
+     "all_ms": [
+      632.72,
+      655.42,
+      602.5,
+      606.55,
+      606.19
+     ],
+     "times_ours": 0.47253
+    },
+    {
+     "way": "expand-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2797.2,
+      "least": 2770.6,
+      "most": 2822.3
+     },
+     "cpu_ms": 3109.4,
+     "peak_commit": 158064640,
+     "out_bytes": null,
+     "all_ms": [
+      2770.6,
+      2822.3,
+      2800.4,
+      2787.3,
+      2797.2
+     ],
+     "times_ours": 2.1792
+    },
+    {
+     "way": "windows-zip-folder",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 6136.6,
+      "least": 6122.4,
+      "most": 6142.4
+     },
+     "cpu_ms": 5718.8,
+     "peak_commit": 11505664,
+     "out_bytes": null,
+     "all_ms": [
+      6128.3,
+      6142.4,
+      6136.6,
+      6122.4,
+      6141.7
+     ],
+     "times_ours": 4.7807
+    }
+   ]
+  },
+  {
+   "workload": "random",
+   "place": "same-drive",
+   "files": 32,
+   "folders": 0,
+   "bytes": 134217728,
+   "archive_bytes": 134264852,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 34.963,
+      "least": 34.009,
+      "most": 35.31
+     },
+     "cpu_ms": 156.25,
+     "peak_commit": 73510912,
+     "out_bytes": null,
+     "all_ms": [
+      35.31,
+      34.009,
+      35.014,
+      34.571,
+      34.963
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "meniscus-marked",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 38.527,
+      "least": 37.535,
+      "most": 46.094
+     },
+     "cpu_ms": 171.88,
+     "peak_commit": 74457088,
+     "out_bytes": null,
+     "all_ms": [
+      38.46,
+      38.527,
+      46.094,
+      37.535,
+      40.674
+     ],
+     "times_ours": 1.1019
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 84.904,
+      "least": 84.071,
+      "most": 87.125
+     },
+     "cpu_ms": 78.125,
+     "peak_commit": 4591616,
+     "out_bytes": null,
+     "all_ms": [
+      87.125,
+      84.236,
+      84.904,
+      84.985,
+      84.071
+     ],
+     "times_ours": 2.4284
+    },
+    {
+     "way": "expand-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 271.6,
+      "least": 269.72,
+      "most": 278.85
+     },
+     "cpu_ms": 578.13,
+     "peak_commit": 128352256,
+     "out_bytes": null,
+     "all_ms": [
+      278.85,
+      271.6,
+      272.97,
+      269.72,
+      270.51
+     ],
+     "times_ours": 7.7683
+    },
+    {
+     "way": "windows-zip-folder",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 754.3,
+      "least": 743.73,
+      "most": 756.56
+     },
+     "cpu_ms": 765.63,
+     "peak_commit": 7180288,
+     "out_bytes": null,
+     "all_ms": [
+      755.98,
+      756.56,
+      743.73,
+      754.3,
+      753.53
+     ],
+     "times_ours": 21.574
+    }
+   ]
+  },
+  {
+   "workload": "packed",
+   "place": "same-drive",
+   "files": 48,
+   "folders": 0,
+   "bytes": 150994944,
+   "archive_bytes": 151049524,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 43.141,
+      "least": 41.344,
+      "most": 46.342
+     },
+     "cpu_ms": 140.63,
+     "peak_commit": 56664064,
+     "out_bytes": null,
+     "all_ms": [
+      43.211,
+      43.141,
+      42.966,
+      46.342,
+      41.344
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "meniscus-marked",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 50.709,
+      "least": 48.226,
+      "most": 54.204
+     },
+     "cpu_ms": 140.63,
+     "peak_commit": 57618432,
+     "out_bytes": null,
+     "all_ms": [
+      49.842,
+      50.964,
+      54.204,
+      48.226,
+      50.709
+     ],
+     "times_ours": 1.1754
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 95.712,
+      "least": 94.849,
+      "most": 97.451
+     },
+     "cpu_ms": 93.75,
+     "peak_commit": 4571136,
+     "out_bytes": null,
+     "all_ms": [
+      94.849,
+      96.995,
+      95.586,
+      97.451,
+      95.712
+     ],
+     "times_ours": 2.2186
+    },
+    {
+     "way": "expand-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 297.13,
+      "least": 296.64,
+      "most": 298.99
+     },
+     "cpu_ms": 640.63,
+     "peak_commit": 138063872,
+     "out_bytes": null,
+     "all_ms": [
+      298.99,
+      296.96,
+      297.17,
+      297.13,
+      296.64
+     ],
+     "times_ours": 6.8874
+    },
+    {
+     "way": "windows-zip-folder",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 909.78,
+      "least": 901.77,
+      "most": 926.96
+     },
+     "cpu_ms": 921.88,
+     "peak_commit": 7200768,
+     "out_bytes": null,
+     "all_ms": [
+      901.77,
+      926.96,
+      914.66,
+      909.46,
+      909.78
+     ],
+     "times_ours": 21.088
+    }
+   ]
+  },
+  {
+   "workload": "few-large",
+   "place": "same-drive",
+   "files": 3,
+   "folders": 0,
+   "bytes": 805306368,
+   "archive_bytes": 250073222,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 274.36,
+      "least": 273.76,
+      "most": 308.19
+     },
+     "cpu_ms": 1140.6,
+     "peak_commit": 13754368,
+     "out_bytes": null,
+     "all_ms": [
+      274.2,
+      308.19,
+      282.08,
+      274.36,
+      273.76
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "meniscus-marked",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 274.21,
+      "least": 272.41,
+      "most": 309
+     },
+     "cpu_ms": 1171.9,
+     "peak_commit": 13942784,
+     "out_bytes": null,
+     "all_ms": [
+      309,
+      272.41,
+      272.8,
+      275.71,
+      274.21
+     ],
+     "times_ours": 0.99947
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 962.99,
+      "least": 946.66,
+      "most": 1020.2
+     },
+     "cpu_ms": 937.5,
+     "peak_commit": 4575232,
+     "out_bytes": null,
+     "all_ms": [
+      1020.2,
+      946.66,
+      964.74,
+      962.99,
+      961.95
+     ],
+     "times_ours": 3.51
+    },
+    {
+     "way": "expand-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 3353.4,
+      "least": 3348.3,
+      "most": 3392
+     },
+     "cpu_ms": 3578.1,
+     "peak_commit": 111566848,
+     "out_bytes": null,
+     "all_ms": [
+      3390.5,
+      3353.4,
+      3392,
+      3348.3,
+      3349.7
+     ],
+     "times_ours": 12.223
+    },
+    {
+     "way": "windows-zip-folder",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 3802,
+      "least": 3794.9,
+      "most": 3843.9
+     },
+     "cpu_ms": 3812.5,
+     "peak_commit": 7602176,
+     "out_bytes": null,
+     "all_ms": [
+      3817,
+      3795.5,
+      3794.9,
+      3843.9,
+      3802
+     ],
+     "times_ours": 13.858
+    }
+   ]
+  }
+ ],
+ "search": [
+  {
+   "drive": "made",
+   "index": {
+    "kind": "index",
+    "drive": "made",
+    "names": 2400000,
+    "folders": 300000,
+    "files": 2100000,
+    "bytes": 91321708,
+    "seed": 7,
+    "questions": 30
+   },
+   "checked": true,
+   "build_ms": null,
+   "open_first_ms": {
+    "runs": 1,
+    "median": 3.07,
+    "least": 3.07,
+    "most": 3.07
+   },
+   "open_again_ms": {
+    "runs": 10,
+    "median": 2.1706,
+    "least": 2.1679,
+    "most": 2.2124
+   },
+   "first_ms": {
+    "runs": 30,
+    "median": 2.1709,
+    "least": 1.3086,
+    "most": 6.1675,
+    "p95": 5.371
+   },
+   "ms": {
+    "runs": 600,
+    "median": 2.0307,
+    "least": 1.1966,
+    "most": 5.5563,
+    "p95": 5.1954,
+    "p99": 5.4486
+   },
+   "only_told": false,
+   "refresh_ms": {
+    "runs": 600,
+    "median": 0,
+    "least": 0,
+    "most": 0.0002,
+    "p95": 0.0001,
+    "p99": 0.0001
+   },
+   "kinds": [
+    {
+     "sort": "nothing",
+     "ms": {
+      "runs": 60,
+      "median": 2.0461,
+      "least": 1.7611,
+      "most": 5.4339,
+      "p95": 5.3795
+     }
+    },
+    {
+     "sort": "mistake",
+     "ms": {
+      "runs": 60,
+      "median": 2.0996,
+      "least": 1.8136,
+      "most": 5.5563,
+      "p95": 5.4856
+     }
+    },
+    {
+     "sort": "several words",
+     "ms": {
+      "runs": 100,
+      "median": 4.0511,
+      "least": 3.3439,
+      "most": 4.5727,
+      "p95": 4.4112,
+      "p99": 4.5512
+     }
+    },
+    {
+     "sort": "three letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.6278,
+      "least": 1.3714,
+      "most": 1.8267,
+      "p95": 1.7951
+     }
+    },
+    {
+     "sort": "two letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.7317,
+      "least": 1.4494,
+      "most": 1.9832,
+      "p95": 1.9355
+     }
+    },
+    {
+     "sort": "rare word",
+     "ms": {
+      "runs": 40,
+      "median": 1.9783,
+      "least": 1.743,
+      "most": 2.3286,
+      "p95": 2.1961
+     }
+    },
+    {
+     "sort": "less common word",
+     "ms": {
+      "runs": 60,
+      "median": 1.4477,
+      "least": 1.1966,
+      "most": 1.8523,
+      "p95": 1.7246
+     }
+    },
+    {
+     "sort": "common word",
+     "ms": {
+      "runs": 80,
+      "median": 1.5825,
+      "least": 1.2812,
+      "most": 1.8973,
+      "p95": 1.8054
+     }
+    },
+    {
+     "sort": "one letter",
+     "ms": {
+      "runs": 40,
+      "median": 4.6754,
+      "least": 4.4106,
+      "most": 5.2112,
+      "p95": 5.0895
+     }
+    },
+    {
+     "sort": "ending",
+     "ms": {
+      "runs": 60,
+      "median": 3.493,
+      "least": 2.7956,
+      "most": 4.5636,
+      "p95": 4.2134
+     }
+    },
+    {
+     "sort": "whole name",
+     "ms": {
+      "runs": 20,
+      "median": 2.1433,
+      "least": 1.9095,
+      "most": 2.3198,
+      "p95": 2.2744
+     }
+    }
+   ]
+  },
+  {
+   "drive": "real",
+   "index": {
+    "kind": "index",
+    "drive": "real",
+    "names": 2460839,
+    "folders": 270244,
+    "files": 2190595,
+    "bytes": 116162780,
+    "drives": 1,
+    "questions": 30
+   },
+   "checked": null,
+   "build_ms": {
+    "runs": 5,
+    "median": 2742.5,
+    "least": 2504.2,
+    "most": 7904.2
+   },
+   "open_first_ms": {
+    "runs": 1,
+    "median": 10.624,
+    "least": 10.624,
+    "most": 10.624
+   },
+   "open_again_ms": null,
+   "first_ms": {
+    "runs": 30,
+    "median": 3.0465,
+    "least": 1.0117,
+    "most": 8.9603,
+    "p95": 5.6787
+   },
+   "ms": {
+    "runs": 600,
+    "median": 2.9901,
+    "least": 0.8926,
+    "most": 5.4741,
+    "p95": 5.1747,
+    "p99": 5.3485
+   },
+   "only_told": false,
+   "refresh_ms": {
+    "runs": 600,
+    "median": 0.04615,
+    "least": 0.0092,
+    "most": 0.1425,
+    "p95": 0.0801,
+    "p99": 0.0957
+   },
+   "kinds": [
+    {
+     "sort": "nothing",
+     "ms": {
+      "runs": 60,
+      "median": 2.9864,
+      "least": 2.6984,
+      "most": 4.7067,
+      "p95": 4.4088
+     }
+    },
+    {
+     "sort": "mistake",
+     "ms": {
+      "runs": 60,
+      "median": 3.5989,
+      "least": 2.9618,
+      "most": 5.4741,
+      "p95": 5.3001
+     }
+    },
+    {
+     "sort": "several words",
+     "ms": {
+      "runs": 100,
+      "median": 4.2656,
+      "least": 2.8379,
+      "most": 5.4299,
+      "p95": 4.6978,
+      "p99": 4.9643
+     }
+    },
+    {
+     "sort": "three letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.6658,
+      "least": 1.2816,
+      "most": 2.0701,
+      "p95": 2.0464
+     }
+    },
+    {
+     "sort": "two letters",
+     "ms": {
+      "runs": 40,
+      "median": 2.3925,
+      "least": 1.9796,
+      "most": 2.7907,
+      "p95": 2.7653
+     }
+    },
+    {
+     "sort": "rare word",
+     "ms": {
+      "runs": 40,
+      "median": 3.1163,
+      "least": 2.8614,
+      "most": 3.4451,
+      "p95": 3.258
+     }
+    },
+    {
+     "sort": "less common word",
+     "ms": {
+      "runs": 60,
+      "median": 1.154,
+      "least": 0.8926,
+      "most": 1.5654,
+      "p95": 1.4928
+     }
+    },
+    {
+     "sort": "common word",
+     "ms": {
+      "runs": 80,
+      "median": 1.4264,
+      "least": 1.1483,
+      "most": 1.8745,
+      "p95": 1.7957
+     }
+    },
+    {
+     "sort": "one letter",
+     "ms": {
+      "runs": 40,
+      "median": 4.6288,
+      "least": 3.8049,
+      "most": 5.4025,
+      "p95": 5.3485
+     }
+    },
+    {
+     "sort": "ending",
+     "ms": {
+      "runs": 60,
+      "median": 3.0526,
+      "least": 2.1812,
+      "most": 3.6653,
+      "p95": 3.5453
+     }
+    },
+    {
+     "sort": "whole name",
+     "ms": {
+      "runs": 20,
+      "median": 2.967,
+      "least": 2.8529,
+      "most": 3.1634,
+      "p95": 3.0824
+     }
+    }
+   ]
+  }
+ ]
+}

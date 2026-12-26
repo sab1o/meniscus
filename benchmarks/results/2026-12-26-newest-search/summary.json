@@ -1,0 +1,334 @@
+{
+ "bad": 0,
+ "wrong": [],
+ "search": [
+  {
+   "drive": "made",
+   "index": {
+    "kind": "index",
+    "drive": "made",
+    "names": 2400000,
+    "folders": 300000,
+    "files": 2100000,
+    "bytes": 91321708,
+    "seed": 7,
+    "questions": 30
+   },
+   "checked": true,
+   "build_ms": null,
+   "open_first_ms": {
+    "runs": 1,
+    "median": 3.2163,
+    "least": 3.2163,
+    "most": 3.2163
+   },
+   "open_again_ms": {
+    "runs": 10,
+    "median": 2.2379,
+    "least": 2.1773,
+    "most": 2.5181
+   },
+   "first_ms": {
+    "runs": 30,
+    "median": 2.1985,
+    "least": 1.4819,
+    "most": 6.2627,
+    "p95": 6.2209
+   },
+   "ms": {
+    "runs": 600,
+    "median": 2.2463,
+    "least": 1.221,
+    "most": 7.0772,
+    "p95": 5.5838,
+    "p99": 6.4043
+   },
+   "only_told": false,
+   "refresh_ms": {
+    "runs": 600,
+    "median": 0,
+    "least": 0,
+    "most": 0.0078,
+    "p95": 0.0001,
+    "p99": 0.0001
+   },
+   "kinds": [
+    {
+     "sort": "nothing",
+     "ms": {
+      "runs": 60,
+      "median": 2.2674,
+      "least": 1.8821,
+      "most": 6.2663,
+      "p95": 5.6082
+     }
+    },
+    {
+     "sort": "mistake",
+     "ms": {
+      "runs": 60,
+      "median": 2.4114,
+      "least": 2.0065,
+      "most": 7.0772,
+      "p95": 6.6933
+     }
+    },
+    {
+     "sort": "several words",
+     "ms": {
+      "runs": 100,
+      "median": 4.278,
+      "least": 3.4905,
+      "most": 6.004,
+      "p95": 5.5109,
+      "p99": 5.8106
+     }
+    },
+    {
+     "sort": "three letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.8469,
+      "least": 1.455,
+      "most": 2.819,
+      "p95": 2.3384
+     }
+    },
+    {
+     "sort": "two letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.9743,
+      "least": 1.4643,
+      "most": 2.5021,
+      "p95": 2.267
+     }
+    },
+    {
+     "sort": "rare word",
+     "ms": {
+      "runs": 40,
+      "median": 2.2445,
+      "least": 1.8434,
+      "most": 3.37,
+      "p95": 2.7608
+     }
+    },
+    {
+     "sort": "less common word",
+     "ms": {
+      "runs": 60,
+      "median": 1.585,
+      "least": 1.221,
+      "most": 2.2499,
+      "p95": 2.1095
+     }
+    },
+    {
+     "sort": "common word",
+     "ms": {
+      "runs": 80,
+      "median": 1.8017,
+      "least": 1.4335,
+      "most": 2.3073,
+      "p95": 2.2214
+     }
+    },
+    {
+     "sort": "one letter",
+     "ms": {
+      "runs": 40,
+      "median": 4.8129,
+      "least": 4.4205,
+      "most": 6.4043,
+      "p95": 5.7688
+     }
+    },
+    {
+     "sort": "ending",
+     "ms": {
+      "runs": 60,
+      "median": 2.4259,
+      "least": 1.6227,
+      "most": 3.5039,
+      "p95": 3.2026
+     }
+    },
+    {
+     "sort": "whole name",
+     "ms": {
+      "runs": 20,
+      "median": 2.3146,
+      "least": 2.1642,
+      "most": 2.798,
+      "p95": 2.6109
+     }
+    }
+   ]
+  },
+  {
+   "drive": "real",
+   "index": {
+    "kind": "index",
+    "drive": "real",
+    "names": 2470873,
+    "folders": 271257,
+    "files": 2199616,
+    "bytes": 116561136,
+    "drives": 1,
+    "questions": 30
+   },
+   "checked": null,
+   "build_ms": {
+    "runs": 5,
+    "median": 2831.3,
+    "least": 2546.4,
+    "most": 3246.1
+   },
+   "open_first_ms": {
+    "runs": 1,
+    "median": 10.972,
+    "least": 10.972,
+    "most": 10.972
+   },
+   "open_again_ms": null,
+   "first_ms": {
+    "runs": 30,
+    "median": 2.782,
+    "least": 0.9508,
+    "most": 8.5285,
+    "p95": 4.6464
+   },
+   "ms": {
+    "runs": 600,
+    "median": 2.6231,
+    "least": 0.8237,
+    "most": 4.6248,
+    "p95": 3.9909,
+    "p99": 4.5209
+   },
+   "only_told": false,
+   "refresh_ms": {
+    "runs": 600,
+    "median": 0.04245,
+    "least": 0.0109,
+    "most": 0.322,
+    "p95": 0.0767,
+    "p99": 0.0868
+   },
+   "kinds": [
+    {
+     "sort": "nothing",
+     "ms": {
+      "runs": 60,
+      "median": 2.7218,
+      "least": 2.447,
+      "most": 3.8807,
+      "p95": 3.7723
+     }
+    },
+    {
+     "sort": "mistake",
+     "ms": {
+      "runs": 60,
+      "median": 3.3761,
+      "least": 2.7086,
+      "most": 4.6248,
+      "p95": 4.5511
+     }
+    },
+    {
+     "sort": "several words",
+     "ms": {
+      "runs": 100,
+      "median": 3.412,
+      "least": 2.5227,
+      "most": 4.5424,
+      "p95": 3.9909,
+      "p99": 4.4545
+     }
+    },
+    {
+     "sort": "three letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.578,
+      "least": 1.2488,
+      "most": 2.2561,
+      "p95": 1.8294
+     }
+    },
+    {
+     "sort": "two letters",
+     "ms": {
+      "runs": 40,
+      "median": 2.0581,
+      "least": 1.5918,
+      "most": 2.7222,
+      "p95": 2.3795
+     }
+    },
+    {
+     "sort": "rare word",
+     "ms": {
+      "runs": 40,
+      "median": 2.8604,
+      "least": 2.5401,
+      "most": 3.4049,
+      "p95": 3.1714
+     }
+    },
+    {
+     "sort": "less common word",
+     "ms": {
+      "runs": 60,
+      "median": 1.1187,
+      "least": 0.8237,
+      "most": 1.6048,
+      "p95": 1.444
+     }
+    },
+    {
+     "sort": "common word",
+     "ms": {
+      "runs": 80,
+      "median": 1.39,
+      "least": 1.0583,
+      "most": 2.0436,
+      "p95": 1.8401
+     }
+    },
+    {
+     "sort": "one letter",
+     "ms": {
+      "runs": 40,
+      "median": 3.3869,
+      "least": 2.7423,
+      "most": 4.5266,
+      "p95": 4.1091
+     }
+    },
+    {
+     "sort": "ending",
+     "ms": {
+      "runs": 60,
+      "median": 1.8796,
+      "least": 0.915,
+      "most": 2.9538,
+      "p95": 2.744
+     }
+    },
+    {
+     "sort": "whole name",
+     "ms": {
+      "runs": 20,
+      "median": 2.7232,
+      "least": 2.5544,
+      "most": 3.2914,
+      "p95": 3.0354
+     }
+    }
+   ]
+  }
+ ]
+}

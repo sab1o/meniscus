@@ -6,7 +6,7 @@ use ui::Point;
 
 impl Files {
     pub fn middles(&self) -> Vec<(String, Point)> {
-        (0..self.rows.len()).map(|i| (self.rows[i].name.clone(), self.place(i).center())).collect()
+        (0..self.rows.len()).map(|i| (self.rows[i].name().to_string(), self.place(i).center())).collect()
     }
 
     pub fn grow(&mut self) {

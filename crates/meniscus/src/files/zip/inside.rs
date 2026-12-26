@@ -350,7 +350,7 @@ pub fn list(archive: &str, dir: &str) -> std::result::Result<Vec<Row>, String> {
         }
         had.insert(name.to_lowercase(), rows.len());
         let path = format!("{archive}\\{}{}{name}", dir, if dir.is_empty() { "" } else { "\\" });
-        rows.push(Row { name: name.into(), path, dir: is_dir, size: if is_dir { crate::files::sizes::NONE } else { i.size }, date: if deep { 0 } else { i.date }, ext: if is_dir { String::new() } else { crate::files::folder::ending(name) } });
+        rows.push(Row::new(name, &path, is_dir, if is_dir { crate::files::sizes::NONE } else { i.size }, if deep { 0 } else { i.date }));
     }
     if there { Ok(rows) } else { Err("This folder is not in the archive anymore.".into()) }
 }
@@ -359,9 +359,9 @@ pub fn list(archive: &str, dir: &str) -> std::result::Result<Vec<Row>, String> {
 pub fn search(archive: &str, dir: &str, words: &str) -> Vec<Row> {
     let Ok(items) = all(archive) else { return Vec::new() };
     let of = |i: &Item| {
-        let name = i.name.rsplit('\\').next().unwrap_or_default().to_string();
+        let name = i.name.rsplit('\\').next().unwrap_or_default();
         let fits = after(&i.name, dir).is_some_and(|r| !r.is_empty()) && name.to_lowercase().contains(words);
-        fits.then(|| Row { path: format!("{archive}\\{}", i.name), dir: i.dir, size: if i.dir { crate::files::sizes::NONE } else { i.size }, date: i.date, ext: if i.dir { String::new() } else { crate::files::folder::ending(&name) }, name })
+        fits.then(|| Row::new(name, &format!("{archive}\\{}", i.name), i.dir, if i.dir { crate::files::sizes::NONE } else { i.size }, i.date))
     };
     items.iter().filter_map(of).collect()
 }
@@ -511,7 +511,7 @@ pub fn like(row: &Row) -> Option<String> {
     if row.dir {
         return std::fs::create_dir_all(&dir).ok().map(|()| dir.to_string_lossy().into_owned());
     }
-    let file = dir.join(if row.ext.is_empty() { "file".into() } else { format!("file.{}", row.ext) });
+    let file = dir.join(if row.ext().is_empty() { "file".into() } else { format!("file.{}", row.ext()) });
     if !file.exists() {
         std::fs::create_dir_all(&dir).and_then(|()| File::create(&file)).ok()?;
     }
@@ -644,7 +644,7 @@ mod tests {
     }
 
     fn names(rows: &[Row]) -> Vec<String> {
-        let mut v: Vec<String> = rows.iter().map(|r| r.name.clone()).collect();
+        let mut v: Vec<String> = rows.iter().map(|r| r.name().to_string()).collect();
         v.sort();
         v
     }

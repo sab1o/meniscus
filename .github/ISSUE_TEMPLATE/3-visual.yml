@@ -1,0 +1,42 @@
+name: Something looks wrong
+description: The glass, a text, a picture or a place
+labels: [visual]
+body:
+  - type: markdown
+    attributes:
+      value: "**Everybody can see this.** Look at a picture before you add it: a desktop shows names, files and messages."
+  - type: textarea
+    id: what
+    attributes:
+      label: "What looks wrong, and where"
+    validations:
+      required: true
+  - type: textarea
+    id: picture
+    attributes:
+      label: "A picture or a short film"
+      description: "On an empty desktop with a plain wallpaper it is easiest to see, and shows nothing of yours."
+  - type: input
+    id: version
+    attributes:
+      label: "Version of Meniscus"
+      description: "Settings, About"
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: "Windows"
+      description: "Press Win+R, type winver"
+      placeholder: "Windows 11 25H2, build 26200.1234"
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: "Graphics card, its driver, and your screens"
+      description: "With the scaling, light or dark"
+      placeholder: "RTX 5070, driver 32.0.16.3020; 1920x1080 at 165 Hz, 100 %, dark"
+    validations:
+      required: true

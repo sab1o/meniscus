@@ -1,0 +1,10 @@
+running 1 test
+ours: median 3.04s of [2.79s, 2.88s, 3.04s, 3.09s, 3.44s]
+ours, marked: median 4.01s of [3.90s, 4.00s, 4.01s, 4.10s, 4.11s]
+tar -xf: median 2.65s of [1.34s, 1.47s, 2.65s, 2.91s, 2.97s]
+test files::zip::tests::against_windows has been running for over 60 seconds
+Expand-Archive: median 6.09s of [6.03s, 6.06s, 6.09s, 6.45s, 6.55s]
+Windows' zip folder: median 21.83s of [21.55s, 21.72s, 21.83s, 22.76s, 24.25s]
+test files::zip::tests::against_windows ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 469 filtered out; finished in 206.29s

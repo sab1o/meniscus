@@ -1,10 +1,12 @@
-//! Instant replay: the last seconds of the main screen and of what the PC plays, kept in memory by a process of its
-//! own while that is turned on, and saved as a film when a key asks for them. Nothing is written until then.
+//! Instant replay: the last seconds of the main screen and of what the PC plays, kept in memory while that is turned
+//! on, and saved as a film when a key asks for them. Nothing is written until then. The dock films, with the graphics
+//! device it draws with: one of its own is 13 MB more on the card. After a crash a process of its own does.
 
 mod film;
 mod heard;
 mod rice;
 mod save;
+mod twin;
 mod folder;
 
 use crate::config::Config;
@@ -25,7 +27,7 @@ use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::SystemInformation::GetLocalTime;
-use windows::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentThread, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, SetThreadPriority, THREAD_PRIORITY_LOWEST, WaitForSingleObject};
+use windows::Win32::System::Threading::{ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentThread, GetPriorityClass, NORMAL_PRIORITY_CLASS, THREAD_PRIORITY_HIGHEST, INFINITE, OpenProcess, PROCESS_SYNCHRONIZE, SetThreadPriority, THREAD_PRIORITY_LOWEST, WaitForSingleObject};
 use windows::Win32::UI::Shell::FOLDERID_Videos;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{PCWSTR, Result, w};
@@ -162,6 +164,16 @@ fn calmly() {
     let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_LOWEST) };
 }
 
+/// This thread before those of other programs, also in a process that does not go before them.
+fn promptly() {
+    // SAFETY: about this process and this thread.
+    unsafe {
+        if GetPriorityClass(GetCurrentProcess()) == NORMAL_PRIORITY_CLASS.0 {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
+        }
+    }
+}
+
 /// Fetches what one device plays or hears until `stop` says so.
 fn listens(mic: Option<&str>, to: &Sounds, stop: &Receiver<()>) {
     // SAFETY: this thread's own; undone with it.
@@ -203,9 +215,10 @@ fn listens(mic: Option<&str>, to: &Sounds, stop: &Receiver<()>) {
 }
 
 /// Films until it is told to stop. An error: the screen is not what it was, or cannot be filmed.
-pub fn film(wish: Wish, to: &Sender<Msg>, from: &Receiver<Msg>) -> Result<()> {
+/// `shared`: the device the windows of this process draw with.
+pub fn film(wish: Wish, shared: Option<render::Device>, to: &Sender<Msg>, from: &Receiver<Msg>) -> Result<()> {
     KEEPS.store(wish.ticks(), Relaxed);
-    let mut film = Film::begin(wish.how, to)?;
+    let mut film = Film::begin(wish.how, to, shared)?;
     let mut reel = Reel::default();
     let mut ears: Vec<(Sounds, Sender<()>)> = Vec::new();
     for ear in [wish.sound.then_some(None), wish.mic.map(Some)].into_iter().flatten() {
@@ -228,7 +241,10 @@ pub fn film(wish: Wish, to: &Sender<Msg>, from: &Receiver<Msg>) -> Result<()> {
             None => from.recv().map_err(|_| RecvTimeoutError::Disconnected),
         };
         match msg {
-            Ok(Msg::Trim) => reel.trim(now() - KEEPS.load(Relaxed)),
+            Ok(Msg::Trim) => {
+                reel.trim(now() - KEEPS.load(Relaxed));
+                film.tidy();
+            }
             Ok(Msg::Frame) => film.frame()?,
             Ok(Msg::Wants) => film.wants()?,
             Ok(Msg::Has) => film.has(&mut reel, now() - KEEPS.load(Relaxed))?,
@@ -285,6 +301,38 @@ const TRIES: u32 = 5;
 static ON: AtomicBool = AtomicBool::new(false);
 static KEPT: AtomicBool = AtomicBool::new(false);
 static SAVING: AtomicBool = AtomicBool::new(false);
+/// The dock was started again after a crash: whatever that was, it is not to happen to the dock twice.
+static APART: AtomicBool = AtomicBool::new(false);
+/// This process films beside its windows.
+static JOINED: AtomicBool = AtomicBool::new(false);
+
+/// The argument that tells the dock so.
+pub const ALONE: &str = "--apart";
+
+pub fn apart() {
+    APART.store(true, Relaxed);
+}
+
+pub fn joined() -> bool {
+    JOINED.load(Relaxed)
+}
+
+/// Films in this process until it is not wanted any more, or cannot.
+fn here() -> Result<()> {
+    struct Joined;
+    impl Drop for Joined {
+        fn drop(&mut self) {
+            JOINED.store(false, Relaxed);
+            crate::boot::hurry(false);
+        }
+    }
+    JOINED.store(true, Relaxed);
+    let _joined = Joined;
+    // What the card's driver does for a film it does on threads of its own, which only the whole process can put
+    // before those of a game. At the pace of all others half of the pictures were lost behind one.
+    crate::boot::hurry(true);
+    run(None)
+}
 
 pub fn on() -> bool {
     ON.load(Relaxed)
@@ -412,6 +460,18 @@ pub fn settings(c: &Config) {
         let mut short = 0;
         while on() {
             let begun = Instant::now();
+            // Once in here; where that does not work, as it always did.
+            if short == 0 && !APART.load(Relaxed) {
+                let _ = here();
+                if !on() {
+                    break;
+                }
+                if begun.elapsed() < WORKS {
+                    short = 1;
+                }
+                std::thread::sleep(Duration::from_secs(1));
+                continue;
+            }
             let Some(exe) = std::env::current_exe().ok() else { break };
             // Before a game that has the processor to itself: behind it not one picture was filmed. It takes next to
             // nothing of it; what does take some, saving, goes at the pace of all others (`calmly`).
@@ -465,15 +525,22 @@ pub fn save() {
 
 fn ask(front: isize) -> Option<(PathBuf, usize)> {
     let path = place(front)?;
+    let tenths = tell(&path);
+    (tenths > 0).then_some((path, tenths))
+}
+
+/// Has the film written there, and says how long it is, in tenths of a second. 0: there is none.
+fn tell(path: &std::path::Path) -> usize {
     let told: Vec<u16> = path.to_string_lossy().encode_utf16().collect();
     let data = COPYDATASTRUCT { dwData: ASKED, cbData: (told.len() * 2) as u32, lpData: told.as_ptr().cast_mut().cast() };
     let mut tenths = 0;
     // SAFETY: a lookup, and a message whose data lives until it is answered.
     unsafe {
-        let to = FindWindowW(CLASS, None).ok()?;
-        SendMessageTimeoutW(to, WM_COPYDATA, WPARAM(0), LPARAM(&raw const data as isize), SMTO_ABORTIFHUNG, 20_000, Some(&mut tenths));
+        if let Ok(to) = FindWindowW(CLASS, None) {
+            SendMessageTimeoutW(to, WM_COPYDATA, WPARAM(0), LPARAM(&raw const data as isize), SMTO_ABORTIFHUNG, 20_000, Some(&mut tenths));
+        }
     }
-    (tenths > 0).then_some((path, tenths))
+    tenths
 }
 
 /// The process that films: to its thread, what is wanted now, and how to reach it.
@@ -505,6 +572,7 @@ fn anew() {
 
 /// Films until it is not wanted any more, or cannot.
 fn films() {
+    promptly();
     let mut short = 0;
     if let Ok(_ready) = Ready::new() {
         while short < TRIES {
@@ -514,7 +582,8 @@ fn films() {
             let begun = Instant::now();
             timer(TRIM, 4000);
             // The end of a screen, or of its size, is no failure: it begins again with the one there is.
-            if film(wish, &to, &from).is_err() {
+            let shared = (joined() && short == 0).then(render::Device::new).and_then(Result::ok);
+            if film(wish, shared, &to, &from).is_err() {
                 short = if begun.elapsed() < WORKS { short + 1 } else { 0 };
                 std::thread::sleep(Duration::from_millis(700));
             }
@@ -578,7 +647,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPA
     }
 }
 
-/// The process that films, for as long as the dock `with` lives and it is wanted.
+/// Films, for as long as the dock `with` lives and it is wanted.
 pub fn run(with: Option<u32>) -> Result<()> {
     *lock(&HOST.wish) = Wish::of(&Config::load());
     // SAFETY: a window of our own that is never shown, and its messages; the dock's handle ends with the process.
@@ -751,7 +820,7 @@ mod tests {
         let tell = to.clone();
         let films = std::thread::spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
-            film(wish, &tell, &from)
+            film(wish, None, &tell, &from)
         });
         let used = || {
             let (mut a, mut b, mut k, mut u) = Default::default();
@@ -799,5 +868,57 @@ mod tests {
         assert!(long.as_secs_f32() > 6.0 && long.as_secs_f32() < 9.0);
         let film = seen.iter().find(|s| [MFVideoFormat_H264, MFVideoFormat_HEVC].contains(&s.0)).expect("a film");
         assert!(film.2 > 1);
+    }
+
+    /// The dock's own way: in this process, with the device of its windows, saved by a message, and ended by the switch.
+    #[test]
+    #[ignore = "films the screen for some seconds and keeps nothing of it"]
+    fn films_beside_the_windows() {
+        use windows::Win32::Media::MediaFoundation::*;
+        let dev = render::Device::new().unwrap();
+        let before = dev.holds().0;
+        // SAFETY: about this thread.
+        let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
+        Config::change(|c| (c.replay, c.replay_seconds, c.replay_sound, c.replay_mic, c.replay_rate) = (true, 20, false, false, 1));
+        film::tests::moves();
+        let films = std::thread::spawn(|| here().is_ok());
+        let begun = Instant::now();
+        // It is trimmed as at the end of each animation meanwhile, which must cost no picture.
+        while begun.elapsed() < Duration::from_secs(6) {
+            std::thread::sleep(Duration::from_millis(300));
+            dev.trim();
+            crate::lean::shed();
+        }
+        assert!(joined());
+        println!("the film takes {:.1} MB of the card beside the windows", (dev.holds().0 - before) as f64 / 1048576.0);
+        let path = std::env::temp_dir().join("meniscus-joined.mp4");
+        let tenths = tell(&path);
+        let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+        // SAFETY: reads our own file.
+        let pictures = unsafe {
+            MFStartup(MF_VERSION, MFSTARTUP_LITE).unwrap();
+            let r = MFCreateSourceReaderFromURL(&windows_core::HSTRING::from(path.as_path()), None).unwrap();
+            let (mut n, mut longest, mut was) = (0, 0, None);
+            loop {
+                let (mut flags, mut at, mut sample) = (0, 0, None);
+                r.ReadSample(MF_SOURCE_READER_FIRST_VIDEO_STREAM.0 as u32, 0, None, Some(&mut flags), Some(&mut at), Some(&mut sample)).unwrap();
+                if flags & MF_SOURCE_READERF_ENDOFSTREAM.0 as u32 != 0 {
+                    break;
+                }
+                (n, longest, was) = (n + 1, longest.max(was.map_or(0, |w| at - w)), Some(at));
+            }
+            println!("{n} pictures, longest gap {} ms", longest / 10_000);
+            n
+        };
+        let _ = std::fs::remove_file(&path);
+        println!("{} ms after it began: {tenths} tenths of a second, {size} bytes", begun.elapsed().as_millis());
+        Config::change(|c| c.replay = false);
+        // SAFETY: to the window of our own film.
+        unsafe { PostMessageW(FindWindowW(CLASS, None).ok(), crate::config::changed(), WPARAM(0), LPARAM(0)) }.unwrap();
+        assert!(films.join().unwrap() && !joined());
+        // The windows draw on with the same device.
+        dev.with_dxgi(|| Ok(())).unwrap();
+        println!("given back but for {:.1} MB", (dev.holds().0 as f64 - before as f64) / 1048576.0);
+        assert!(pictures > 300 && tenths > 40);
     }
 }

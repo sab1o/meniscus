@@ -87,6 +87,39 @@ const REACH: f32 = 64.0;
 /// The wallpaper at the size of one screen: what the glass bends, and what is shown.
 pub struct Wall(pub Canvas, pub ID2D1Bitmap1);
 
+/// Where which part of a picture of `size` pixels goes on a screen.
+fn lays(fit: shelldata::wallpaper::Fit, (w, h): (f32, f32), room: Rect, scale: f32) -> Vec<(Rect, Rect)> {
+    use shelldata::wallpaper::Fit;
+    let all = Rect::new(0.0, 0.0, w, h);
+    let middle = point(w / 2.0, h / 2.0);
+    // As large as the picture is itself.
+    let own = |x: f32, y: f32| Rect::new(x, y, w / scale, h / scale);
+    match fit {
+        Fit::Fill => {
+            // It covers the screen; what does not fit is cut off on both sides.
+            let k = (room.w / w).max(room.h / h);
+            vec![(room, Rect::around(middle, room.w / k, room.h / k))]
+        }
+        Fit::Stretch => vec![(room, all)],
+        Fit::Whole => {
+            let k = (room.w / w).min(room.h / h);
+            vec![(Rect::around(room.center(), w * k, h * k), all)]
+        }
+        Fit::Centre => {
+            let edge = |v: f32| (v * scale).round() / scale;
+            vec![(own(edge(room.center().x - w / scale / 2.0), edge(room.center().y - h / scale / 2.0)), all)]
+        }
+        Fit::Tile => {
+            // One of a few pixels would be drawn a million times.
+            if w < 8.0 || h < 8.0 {
+                return vec![(room, all)];
+            }
+            let (across, down) = ((room.w * scale / w).ceil() as u32, (room.h * scale / h).ceil() as u32);
+            (0..down).flat_map(|y| (0..across).map(move |x| (x as f32, y as f32))).map(|(x, y)| (own(room.x + x * w / scale, room.y + y * h / scale), all)).collect()
+        }
+    }
+}
+
 /// What every window of ours shows of this PC, on the graphics card once.
 #[derive(Clone)]
 pub struct Stock {
@@ -413,7 +446,7 @@ impl Scene {
 
     /// Puts what was read on the graphics card; the pixels in memory go.
     pub fn stock(&self, art: Art) -> Result<Stock> {
-        Ok(Stock { docked: self.entries(art.docked), all: Rc::new(self.entries(art.all)), wall: Rc::new(self.hang(art.wallpaper)?) })
+        Ok(Stock { docked: self.entries(art.docked), all: Rc::new(self.entries(art.all)), wall: Rc::new(self.hang(art.wallpaper.as_ref())?) })
     }
 
     pub fn furnish(&mut self, stock: Stock) {
@@ -598,7 +631,7 @@ impl Scene {
     /// A key while the desktop has them. Whether it was one for it.
     pub fn desk_key(&mut self, k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::*;
-        let (ctrl, shift) = (crate::field::held(VK_CONTROL), crate::field::held(VK_SHIFT));
+        let (ctrl, shift) = (crate::field::ctrl(), crate::field::held(VK_SHIFT));
         if self.icons.names() {
             match k {
                 VK_RETURN | VK_TAB => self.end_name(true),
@@ -721,16 +754,19 @@ impl Scene {
     }
 
     /// The wallpaper at the size of this screen.
-    fn hang(&self, image: Option<shelldata::Image>) -> Result<Wall> {
+    pub fn hang(&self, image: Option<&shelldata::Image>) -> Result<Wall> {
         let bounds = self.ui.board.bounds();
         let paint = &self.ui.paint;
-        let image = image.unwrap_or_else(|| shelldata::Image { width: 1, height: 1, bgra: vec![70, 52, 40, 255] });
-        let file = self.ui.board.upload(image.width, image.height, &image.bgra)?;
-        // It covers the screen; what does not fit is cut off on both sides.
-        let (w, h) = (image.width as f32, image.height as f32);
-        let k = (bounds.w / w).max(bounds.h / h);
-        let from = Rect::around(point(w / 2.0, h / 2.0), bounds.w / k, bounds.h / k);
-        let canvas = self.ui.board.canvas(bounds.w, bounds.h, || paint.part(bounds, &file, from))?;
+        // The tests look the same on every PC.
+        let (fit, [b, g, r]) = if cfg!(test) { (shelldata::wallpaper::Fit::Fill, [70, 52, 40]) } else { shelldata::wallpaper::laid() };
+        let ground = self.ui.board.upload(1, 1, &[b, g, r, 255])?;
+        let file = image.map(|i| Ok::<_, windows_core::Error>((self.ui.board.upload(i.width, i.height, &i.bgra)?, (i.width as f32, i.height as f32)))).transpose()?;
+        let canvas = self.ui.board.canvas_to_show(|| {
+            paint.part(bounds, &ground, Rect::new(0.0, 0.0, 1.0, 1.0));
+            if let Some((file, size)) = &file {
+                lays(fit, *size, bounds, self.ui.board.scale).into_iter().for_each(|(to, from)| paint.part(to, file, from));
+            }
+        })?;
         // The desktop shows the very pixels the glass bends.
         let sharp = canvas.flat(&self.ui.board.ctx)?;
         Ok(Wall(canvas, sharp))
@@ -942,7 +978,8 @@ impl Scene {
     pub fn rest(&mut self) {
         let dev = self.ui.board.device();
         if let Some(b) = &mut self.backdrop {
-            let top = b.size().1.saturating_sub((WHOLE * self.ui.board.scale) as u32);
+            // In steps of 64: the smaller sizes of the foot are then the ones all of it has.
+            let top = b.size().1.saturating_sub((WHOLE * self.ui.board.scale) as u32) / 64 * 64;
             if self.dock_only && self.panels.is_empty() && !self.extra.shown() && !self.peek.shown() && top > 0 && let Ok(low) = b.low(dev, top) {
                 self.sharp = Sharp::of((0, top), (b.size().0, b.size().1 - top));
                 (self.low_down, self.backdrop) = (Some(low), None);
@@ -980,6 +1017,11 @@ impl Scene {
     /// What is on the screen behind the glass now, inside one box of it, in pixels. False where it could not be
     /// taken over: what was known stays.
     pub fn behind(&mut self, (x, y): (u32, u32), (w, h): (u32, u32), bgra: &[u8]) -> bool {
+        if let Some(low) = self.low_down.as_ref().filter(|l| l.foot().holds((x, y), (w, h))) {
+            let taken = low.foot().patch(self.ui.board.device(), (x, y), (w, h), bgra).is_ok();
+            self.shot += 1;
+            return taken;
+        }
         self.unfold();
         let dev = self.ui.board.device();
         let whole = self.wall.as_ref().map(|w| w.0.size());
@@ -1003,6 +1045,10 @@ impl Scene {
 
     /// What is behind it now in one place, off the graphics card.
     pub fn lay(&mut self, piece: &render::glass::Piece) {
+        if let Some(low) = self.low_down.as_ref().filter(|l| l.foot().holds(piece.at, piece.size)) {
+            let _ = low.foot().lay(self.ui.board.device(), piece);
+            return;
+        }
         self.unfold();
         if let Some(b) = &self.backdrop {
             if b.lay(self.ui.board.device(), piece).is_ok() {
@@ -1026,6 +1072,11 @@ impl Scene {
         }
         let (l, r) = ((l - 40.0).max(0.0), (r + 40.0).min(b.w));
         Rect::new(l, top.max(0.0), r - l, b.h - top.max(0.0))
+    }
+
+    /// Another wallpaper came.
+    pub fn rehang(&mut self, wall: Rc<Wall>) {
+        self.wall = Some(wall);
     }
 
     pub fn hung(&self) -> Option<Rc<Wall>> {
@@ -1669,15 +1720,15 @@ impl Scene {
     /// A key that is no letter: whether a text box took it.
     pub fn key(&mut self, k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
         use crate::field::held;
-        use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_SHIFT};
+        use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
         if self.opened() == Some(Open::Run) {
-            let took = self.runbox.key(k, held(VK_CONTROL), held(VK_SHIFT));
+            let took = self.runbox.key(k, crate::field::ctrl(), held(VK_SHIFT));
             if took {
                 self.run_fits();
             }
             return took;
         }
-        if self.opened() == Some(Open::Now) && self.now.more.key(k, held(VK_CONTROL), held(VK_SHIFT)) {
+        if self.opened() == Some(Open::Now) && self.now.more.key(k, crate::field::ctrl(), held(VK_SHIFT)) {
             return true;
         }
         if self.opened() != Some(Open::Launcher) || !self.launcher.key(k) {
@@ -1691,8 +1742,8 @@ impl Scene {
     pub fn enter(&mut self) {
         if self.opened() == Some(Open::Run) {
             use crate::field::held;
-            use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_SHIFT};
-            if let Some(go) = self.runbox.enter(held(VK_CONTROL) && held(VK_SHIFT)) {
+            use windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT;
+            if let Some(go) = self.runbox.enter(crate::field::ctrl() && held(VK_SHIFT)) {
                 self.run_go(go);
             }
             return;
@@ -1956,6 +2007,7 @@ impl Scene {
                 let what = if own == "cut" { File::Cut } else { File::Copy };
                 self.asked.push(Asked::File(what, self.group(&k)));
             }
+            (Some(k), "edit") if crate::notepad::instead(&k) => self.group(&k).iter().filter(|k| crate::notepad::instead(k)).for_each(|k| crate::notepad::open(k)),
             // Folders open in our Files.
             (Some(k), "explore" | "opencontaining" | "openfilelocation") if self.home_of(&k).is_some() => open::reveal(&self.home_of(&k).unwrap_or(k)),
             (Some(k), "open" | "opennewwindow" | "opennewtab" | "opennewprocess") if std::path::Path::new(&k).is_dir() => open::start(&Start::Path(k)),
@@ -2039,6 +2091,7 @@ impl Scene {
                         self.asked.push(Asked::Actions(start, 0));
                     }
                     Some(icons::Pick::Folder) => open::reveal(&k),
+                    Some(icons::Pick::Path) => self.asked.push(Asked::File(File::Names, self.group(&k))),
                     Some(icons::Pick::With) => self.asked.push(Asked::With(k.clone())),
                     Some(icons::Pick::Rename) => self.asked.push(Asked::Rename(k.clone())),
                     Some(icons::Pick::Cut) => self.asked.push(Asked::File(File::Cut, self.group(&k))),
@@ -2192,7 +2245,6 @@ impl Scene {
 
     /// One frame, `dt` seconds after the last one. True when another one is needed.
     pub fn frame(&mut self, dt: f32) -> Result<bool> {
-        self.unfold();
         if let Some(i) = self.gone.take_if(|i| *i < self.docked.len()) {
             self.docked.remove(i);
         }
@@ -2283,6 +2335,10 @@ impl Scene {
         self.keep_contents();
         lap("faces");
         lap("beside");
+        // While the dock stands alone its strip is all that is drawn, and all of the picture behind it that is needed.
+        if self.low().is_none() || tug.is_some() || self.low_down.is_none() {
+            self.unfold();
+        }
         let grid = self.grid();
         let show_items = !self.dock_only && (!self.desktop_only || self.desktop_icons);
         let items = if show_items { icons::items(&self.files, &self.all, &self.config, &grid) } else { Vec::new() };
@@ -2291,13 +2347,15 @@ impl Scene {
         }
         let there = self.panels.last().is_some_and(|p| p.is_open() && p.what == Open::Launcher);
         self.launcher.step(&mut self.ui, there);
+        self.ui.board.only(if self.dock_only { self.high() } else { 0 });
         self.ui.begin();
         let Some(hung) = self.wall.clone() else {
             self.ui.end()?;
             return Ok(false);
         };
         let (wall, sharp) = (&hung.0, &hung.1);
-        let under = if self.dock_only { self.backdrop.as_ref().unwrap_or(wall) } else { wall };
+        let photo = self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot));
+        let under = if self.dock_only { photo.unwrap_or(wall) } else { wall };
         if !self.dock_only {
             self.ui.paint.image(self.ui.board.bounds(), sharp, 1.0);
         }
@@ -2389,7 +2447,7 @@ impl Scene {
             && self.ui.pointer.at.is_some_and(|p| !top.is_some_and(|r| inside(p, r)) && !(self.dock_only && dock.button(self.docked.len(), &away, p)));
 
         for i in 0..self.panels.len() {
-            if let Some(under) = self.dock_only.then(|| self.backdrop.as_ref()).flatten().or_else(|| self.wall.as_ref().map(|w| &w.0)) {
+            if let Some(under) = self.dock_only.then(|| self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot))).flatten().or_else(|| self.wall.as_ref().map(|w| &w.0)) {
                 let p = &self.panels[i];
                 // A menu comes out of a bare icon on the dock's own glass, the others out of a drop.
                 let bare = matches!(p.what, Open::Tray | Open::Menu(_) | Open::Desk(..) | Open::Item(_)) || p.what == Open::Now && !dock.cornered();
@@ -2414,7 +2472,7 @@ impl Scene {
         lap("panels");
         let beside_picked;
         {
-            let behind = self.dock_only.then(|| self.backdrop.clone().unwrap_or_else(|| wall.clone()));
+            let behind = self.dock_only.then(|| self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot)).unwrap_or(wall).clone());
             let menu = self.panels.last().filter(|p| p.is_open()).and_then(|p| if let Open::Desk(_, _, n) = p.what { Some((n, p.place())) } else { None });
             let at = self.ui.pointer.at;
             self.ui.covered.set(self.extra.is_open().then(|| self.ui.board.bounds()));
@@ -2488,12 +2546,12 @@ impl Scene {
         }
         if !self.desktop_only {
             let quiet = self.opened().is_some() || self.peek.shown();
-            let under = if self.dock_only { self.backdrop.as_ref().unwrap_or(&hung.0) } else { &hung.0 };
+            let under = if self.dock_only { self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot)).unwrap_or(&hung.0) } else { &hung.0 };
             crate::hud::draw(&self.ui, under, dock.apps.y, self.loud && !quiet, self.state.sound);
             let desk_on = self.desk_pill.is_some() && !self.loud && !quiet;
             crate::hud::draw_desk(&self.ui, under, dock.apps.y, desk_on, self.desk_pill.as_deref().unwrap_or(""));
         }
-        let hint_under = self.dock_only.then(|| self.backdrop.as_ref().or_else(|| self.wall.as_ref().map(|w| &w.0))).flatten();
+        let hint_under = self.dock_only.then(|| self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot)).or_else(|| self.wall.as_ref().map(|w| &w.0))).flatten();
         self.ui.show_hint_over(hint_under);
         match did {
             Some(Did::Open(what)) => self.toggle(Some(what)),
@@ -2706,6 +2764,29 @@ pub fn tidy(app: &Entry, room: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wallpaper_lies_as_windows_lays_it() {
+        use shelldata::wallpaper::Fit;
+        let room = Rect::new(0.0, 0.0, 960.0, 540.0);
+        // A square picture on a wide screen of twice the points.
+        let one = |fit| lays(fit, (400.0, 400.0), room, 2.0);
+        let all = Rect::new(0.0, 0.0, 400.0, 400.0);
+        let same = |a: Rect, b: Rect| [(a.x, b.x), (a.y, b.y), (a.w, b.w), (a.h, b.h)].iter().all(|(a, b)| (a - b).abs() < 0.01);
+        let is = |fit, to, from| {
+            let l = one(fit);
+            assert!(l.len() == 1 && same(l[0].0, to) && same(l[0].1, from), "{fit:?}: {}", l.len());
+        };
+        is(Fit::Fill, room, Rect::new(0.0, 87.5, 400.0, 225.0));
+        is(Fit::Stretch, room, all);
+        is(Fit::Whole, Rect::new(210.0, 0.0, 540.0, 540.0), all);
+        is(Fit::Centre, Rect::new(380.0, 170.0, 200.0, 200.0), all);
+        let tiles = one(Fit::Tile);
+        assert_eq!(tiles.len(), 5 * 3);
+        assert!(same(tiles[6].0, Rect::new(200.0, 200.0, 200.0, 200.0)));
+        assert_eq!(lays(Fit::Tile, (1.0, 1.0), room, 2.0).len(), 1);
+        assert_eq!(lays(Fit::Tile, (8.0, 8.0), room, 2.0).len(), 240 * 135);
+    }
     use taskbar::tray::{NIF_TIP, NIM_ADD, Notify, Tray};
 
     /// After a rest only the foot is as fine as the screen. A photo of one place says nothing about another, and
@@ -2736,6 +2817,56 @@ mod tests {
             assert!(!s.fine(a, size), "kept small again");
             s.no_behind();
             assert!(!s.fine(a, size) && !s.behind(a, size, &px) && !s.has_behind());
+        }
+    }
+
+    /// The dock alone is drawn into its strip, over the foot of what is behind it. It looks as it does when all of the
+    /// screen is there: at rest, under the pointer, and with a new piece of the screen behind it.
+    #[test]
+    fn the_strip_looks_as_the_whole_does() {
+        let Ok(dev) = Device::new() else { return };
+        for scale in [1.0f32, 1.25, 1.5] {
+            let (w, h) = ((1280.0 * scale) as u32, (800.0 * scale) as u32);
+            // Soft and hard edges, so that both the bend and the blur have something to show.
+            let screen = |shift: u32| -> Vec<u8> {
+                (0..w * h).flat_map(|i| { let (x, y) = (i % w + shift, i / w); [(x / 6) as u8, (y / 3) as u8, if (x / 37 + y / 29) % 2 == 0 { 210 } else { 40 }, 255] }).collect()
+            };
+            let run = |whole: bool| -> Vec<Vec<u8>> {
+                let mut s = Scene::new(&dev, (w, h), scale, true).unwrap();
+                (s.dock_only, s.ui.still) = (true, true);
+                let app = |n: usize| crate::art::App { name: format!("App {n}"), start: crate::open::Start::Id(String::new()), path: format!(r"C:\Apps\{n}.exe"), icon: shelldata::Image { width: 48, height: 48, bgra: vec![200; 48 * 48 * 4] }, light: ui::ink::WHITE, running: n < 3, active: n == 0, kept: true, far: None };
+                let stock = s.stock(crate::art::Art { wallpaper: None, docked: (0..6).map(app).collect(), all: Vec::new() }).unwrap();
+                s.furnish(stock);
+                s.clock = std::array::from_fn(|_| "12:34".into());
+                assert!(s.behind((0, 0), (w, h), &screen(0)));
+                let mut out = Vec::new();
+                for step in 0..4 {
+                    for _ in 0..4 { s.frame(0.02).unwrap(); }
+                    s.rest();
+                    if whole {
+                        s.unfold();
+                        s.ui.board.only(0);
+                        s.ui.board.begin();
+                        s.ui.board.end().unwrap();
+                    }
+                    if step == 2 {
+                        let top = h - (170.0 * scale) as u32;
+                        assert!(s.behind((0, top), (w, h - top), &screen(19)[(top * w * 4) as usize..]));
+                    }
+                    s.ui.pointer.at = (step > 0).then(|| s.dock().cell(step - 1).center());
+                    for _ in 0..4 { s.frame(0.02).unwrap(); }
+                    assert_eq!(s.low_down.is_none(), whole);
+                    out.push(s.ui.board.read().unwrap());
+                }
+                out
+            };
+            for (n, (a, b)) in run(true).iter().zip(&run(false)).enumerate() {
+                assert!(a.iter().any(|v| *v > 0), "nothing drawn");
+                let off = a.iter().zip(b).map(|(a, b)| a.abs_diff(*b));
+                let (most, many) = (off.clone().max().unwrap(), off.filter(|o| *o > 1).count());
+                println!("scale {scale}, step {n}: off by {most} at most, {many} by more than 1");
+                assert!(most <= 3 && many < 200, "scale {scale}, step {n}: off by {most}, {many} by more than 1");
+            }
         }
     }
 

@@ -3,6 +3,7 @@
 
 use crate::Device;
 use crate::device::SwapChain;
+use crate::direct::Direct;
 use crate::glass::Canvas;
 use crate::glass::geometry::Rect;
 use std::cell::RefCell;
@@ -13,7 +14,7 @@ use windows::Win32::Graphics::DirectComposition::{IDCompositionDevice, IDComposi
 use windows::Win32::Graphics::DirectComposition::IDCompositionSurface;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
 use windows::Win32::Graphics::Dxgi::IDXGISurface;
-use windows_core::{Interface, Result};
+use windows_core::{IUnknown, Interface, Result};
 
 /// The rows from `top` on, in a chain of their own.
 struct Strip {
@@ -39,7 +40,9 @@ struct Chains {
 /// One picture that lies under what several desktops show: the wallpaper, on the card once.
 struct Base {
     picture: Canvas,
-    surface: IDCompositionSurface,
+    content: IUnknown,
+    /// The picture itself is what is shown. Otherwise it is a copy.
+    direct: Option<Direct>,
 }
 
 /// What the desktops of one device have together. It goes with the last of them.
@@ -66,11 +69,16 @@ impl Group {
     }
 
     fn base(&self, picture: &Canvas) -> Result<Rc<Base>> {
-        if let Some(b) = self.base.borrow().upgrade().filter(|b| b.picture.same(picture)) {
+        if let Some(b) = self.base.borrow().upgrade().filter(|b| b.picture.same(picture) && !b.direct.as_ref().is_some_and(Direct::is_lost)) {
             return Ok(b);
         }
         let (texture, size) = (picture.texture()?, picture.size());
-        let b = Rc::new(Base { picture: picture.clone(), surface: self.part(&texture, (0, 0), size)? });
+        let direct = picture.to_show().then(|| Direct::of(&self.dev, &self.composition, &texture, size).ok()).flatten();
+        let content = match &direct {
+            Some(d) => d.content.clone(),
+            None => self.part(&texture, (0, 0), size)?.cast()?,
+        };
+        let b = Rc::new(Base { picture: picture.clone(), content, direct });
         *self.base.borrow_mut() = Rc::downgrade(&b);
         Ok(b)
     }
@@ -101,6 +109,14 @@ fn paint(dev: &Device, surface: &IDCompositionSurface, from: &ID3D11Texture2D, a
         surface.EndDraw()?;
         drawn
     }
+}
+
+/// A finished picture of the surface, but for the rows above `first`, which are clear.
+pub(crate) struct Rows<'a> {
+    pub picture: &'a ID3D11Texture2D,
+    /// Of the whole surface.
+    pub size: (u32, u32),
+    pub first: u32,
 }
 
 /// Belongs to the thread of its window. All sizes are in pixels.
@@ -220,24 +236,26 @@ impl Surface {
         })
     }
 
-    /// Copies the rows from `top` on of a picture of that size into the chain, and shows them.
-    fn fill(&self, chain: &SwapChain, room: (u32, u32), picture: &ID3D11Texture2D, size: (u32, u32), top: u32) -> Result<()> {
+    /// Copies the rows from `top` on into the chain, and shows them.
+    fn fill(&self, chain: &SwapChain, room: (u32, u32), rows: &Rows, top: u32) -> Result<()> {
+        let Rows { picture, size, first } = *rows;
         // Only what both have.
-        let (w, h) = (size.0.min(room.0), size.1.saturating_sub(top).min(room.1));
+        let from = top.max(first);
+        let (w, h) = (size.0.min(room.0), size.1.min(top + room.1).saturating_sub(from));
         if (w, h) != room {
             self.clear(chain)?;
         }
         if h > 0 {
             self.dev.with_dxgi(|| {
                 let buffer = chain.buffer()?;
-                let part = D3D11_BOX { left: 0, top, front: 0, right: w, bottom: top + h, back: 1 };
+                let part = D3D11_BOX { left: 0, top: from - first, front: 0, right: w, bottom: from - first + h, back: 1 };
                 // SAFETY: under the lock; the box lies inside the picture and inside the buffer.
                 unsafe {
                     let ctx = self.dev.d3d().GetImmediateContext()?;
-                    if size == room && top == 0 {
+                    if size == room && from == 0 {
                         ctx.CopyResource(&buffer, picture);
                     } else {
-                        ctx.CopySubresourceRegion(&buffer, 0, 0, 0, 0, picture, 0, Some(&part));
+                        ctx.CopySubresourceRegion(&buffer, 0, 0, from - top, 0, picture, 0, Some(&part));
                     }
                 }
                 Ok(())
@@ -247,22 +265,22 @@ impl Surface {
     }
 
     /// Shows a finished picture.
-    pub(crate) fn lay(&self, picture: &ID3D11Texture2D, size: (u32, u32)) -> Result<()> {
+    pub(crate) fn lay(&self, rows: &Rows) -> Result<()> {
         let mut c = self.chains.borrow_mut();
         if !c.narrowed && c.full.is_none() {
-            if size == c.size && self.paint_desktop(&mut c, picture).is_ok() {
+            if rows.size == c.size && rows.first == 0 && self.paint_desktop(&mut c, rows.picture).is_ok() {
                 return Ok(());
             }
             // Fall back to ordinary presentation if the driver refuses a composition surface.
             let full = self.dev.create_swap_chain(c.size.0, c.size.1, self.buffers)?;
-            self.fill(&full, c.size, picture, size, 0)?;
+            self.fill(&full, c.size, rows, 0)?;
             self.put_up(&full, 0)?;
             (c.full, c.from) = (Some(full), 0);
             c.desktop = None;
             return Ok(());
         }
         drop(c);
-        self.shown(|chain, room, top| self.fill(chain, room, picture, size, top))
+        self.shown(|chain, room, top| self.fill(chain, room, rows, top))
     }
 
     fn paint_desktop(&self, c: &mut Chains, picture: &ID3D11Texture2D) -> Result<()> {
@@ -308,7 +326,7 @@ impl Surface {
         }
         // SAFETY: our own visuals, changed in one step.
         unsafe {
-            self.visual.SetContent(&base.surface)?;
+            self.visual.SetContent(&base.content)?;
             for v in &over {
                 self.visual.AddVisual(v, true, None::<&IDCompositionVisual>)?;
             }
@@ -326,7 +344,7 @@ impl Surface {
 
     /// From now on only the rows from `top` on are shown, out of a chain no larger than they are. All above them
     /// must be clear. The full chain stays until [`Self::let_go`].
-    pub(crate) fn narrow(&self, picture: &ID3D11Texture2D, size: (u32, u32), top: u32) -> Result<()> {
+    pub(crate) fn narrow(&self, rows: &Rows, top: u32) -> Result<()> {
         let c = &mut *self.chains.borrow_mut();
         let top = top.min(c.size.1 - 1);
         let room = (c.size.0, c.size.1 - top);
@@ -336,7 +354,7 @@ impl Surface {
         };
         let Some(strip) = new.as_ref().or(c.strip.as_ref()) else { return Ok(()) };
         // Filled before it is seen: no frame is empty or in the wrong place.
-        self.fill(&strip.chain, room, picture, size, top)?;
+        self.fill(&strip.chain, room, rows, top)?;
         if let Err(e) = self.put_up(&strip.chain, top) {
             self.put_back(c);
             return Err(e);
@@ -354,9 +372,9 @@ impl Surface {
     }
 
     /// Shows the rows from `top` on, or more, beginning with this picture. All above them must be clear.
-    pub(crate) fn widen(&self, picture: &ID3D11Texture2D, size: (u32, u32), top: u32) -> Result<()> {
+    pub(crate) fn widen(&self, rows: &Rows, top: u32) -> Result<()> {
         if self.narrowed().is_none() && self.chains.borrow().from <= top {
-            return self.lay(picture, size);
+            return self.lay(rows);
         }
         let c = &mut *self.chains.borrow_mut();
         let top = top.min(c.size.1 - 1);
@@ -366,7 +384,7 @@ impl Surface {
             _ => (Some(self.dev.create_swap_chain(c.size.0, c.size.1 - top, self.buffers)?), top),
         };
         let Some(full) = new.as_ref().or(c.full.as_ref()) else { return Ok(()) };
-        self.fill(full, (c.size.0, c.size.1 - top), picture, size, top)?;
+        self.fill(full, (c.size.0, c.size.1 - top), rows, top)?;
         if let Err(e) = self.put_up(full, top) {
             self.put_back(c);
             return Err(e);
@@ -409,6 +427,10 @@ mod tests {
     use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC};
     use windows::Win32::UI::WindowsAndMessaging::*;
     use windows_core::w;
+
+    fn all_of(picture: &ID3D11Texture2D, size: (u32, u32)) -> Rows<'_> {
+        Rows { picture, size, first: 0 }
+    }
 
     struct Window(HWND);
 
@@ -463,9 +485,9 @@ mod tests {
         for (w, h) in [(200, 100), (400, 300), (200, 100)] {
             s.resize(w, h).unwrap();
             let frame = picture(&dev, w, h);
-            s.lay(&frame, (w, h)).unwrap();
+            s.lay(&all_of(&frame, (w, h))).unwrap();
             let first = s.chains.borrow().desktop.clone().unwrap();
-            s.lay(&frame, (w, h)).unwrap();
+            s.lay(&all_of(&frame, (w, h))).unwrap();
             assert_eq!(s.chains.borrow().desktop.as_ref(), Some(&first));
             assert!(s.chains.borrow().full.is_none());
         }
@@ -482,23 +504,41 @@ mod tests {
         assert!(!a.share(&frame, &one, &[]).unwrap(), "nothing is shown yet");
         for _ in 0..2 {
             for s in [&a, &b] {
-                s.lay(&frame, (200, 100)).unwrap();
+                s.lay(&all_of(&frame, (200, 100))).unwrap();
                 assert!(base(s).is_none() && s.share(&frame, &one, &[Rect::new(-5.0, 10.0, 40.5, 500.0), Rect::new(300.0, 0.0, 9.0, 9.0)]).unwrap());
                 assert!(s.chains.borrow().desktop.is_none());
             }
             assert!(Rc::ptr_eq(&base(&a).unwrap(), &base(&b).unwrap()));
         }
         // Another wallpaper on one of them.
-        b.lay(&frame, (200, 100)).unwrap();
+        b.lay(&all_of(&frame, (200, 100))).unwrap();
         assert!(b.share(&frame, &other, &[]).unwrap() && !Rc::ptr_eq(&base(&a).unwrap(), &base(&b).unwrap()));
         // One of another size keeps what it has.
         b.resize(300, 100).unwrap();
-        b.lay(&picture(&dev, 300, 100), (300, 100)).unwrap();
+        b.lay(&all_of(&picture(&dev, 300, 100), (300, 100))).unwrap();
         assert!(!b.share(&frame, &one, &[]).unwrap() && base(&b).is_none());
         // With the last one the picture goes.
         let left = Rc::downgrade(&base(&a).unwrap());
-        a.lay(&frame, (200, 100)).unwrap();
+        a.lay(&all_of(&frame, (200, 100))).unwrap();
         assert!(left.upgrade().is_none());
+    }
+
+    #[test]
+    fn a_wallpaper_made_for_it_is_shown_without_a_copy() {
+        let (dev, window) = (Device::new().unwrap(), Window::new(Default::default()));
+        let s = Surface::desktop(&dev, window.0, 200, 100).unwrap();
+        let board = crate::glass::board::Board::new(&dev, (200, 100), 1.0).unwrap();
+        let frame = picture(&dev, 200, 100);
+        for _ in 0..2 {
+            let paper = board.canvas_to_show(|| ()).unwrap();
+            s.lay(&all_of(&frame, (200, 100))).unwrap();
+            assert!(paper.to_show() && s.share(&frame, &paper, &[Rect::new(0.0, 0.0, 9.0, 9.0)]).unwrap());
+            let base = s.chains.borrow().shared.clone().unwrap();
+            // Only Windows 11 has it; what is there has to work.
+            assert!(base.direct.as_ref().is_none_or(|d| !d.is_lost()));
+            println!("shown directly: {}", base.direct.is_some());
+        }
+        assert!(!Canvas::of_pixels(&dev, 9, 9, &[0; 9 * 9 * 4]).unwrap().to_show());
     }
 
     #[test]
@@ -516,7 +556,7 @@ mod tests {
         s.resize(210, 90).unwrap();
         assert_eq!(room(&s), (210, 90));
         for (w, h) in [(210, 90), (400, 300), (20, 10), (20, 300)] {
-            s.lay(&picture(&dev, w, h), (w, h)).unwrap();
+            s.lay(&all_of(&picture(&dev, w, h), (w, h))).unwrap();
         }
     }
 
@@ -525,11 +565,11 @@ mod tests {
         let (dev, window) = (Device::new().unwrap(), Window::new(Default::default()));
         let s = Surface::on(&dev, window.0, 200, 100, 2).unwrap();
         let whole = picture(&dev, 200, 100);
-        let lay = || s.lay(&whole, (200, 100)).unwrap();
+        let lay = || s.lay(&all_of(&whole, (200, 100))).unwrap();
         s.let_go();
         lay();
         for _ in 0..3 {
-            s.narrow(&whole, (200, 100), 80).unwrap();
+            s.narrow(&all_of(&whole, (200, 100)), 80).unwrap();
             assert_eq!((s.narrowed(), room(&s)), (Some(80), (200, 20)));
             lay();
             s.let_go();
@@ -537,29 +577,29 @@ mod tests {
             lay();
             // As much as is needed, and more once more is.
             for (top, has) in [(50, 50), (60, 50), (50, 50), (10, 10), (0, 0), (50, 0)] {
-                s.widen(&whole, (200, 100), top).unwrap();
+                s.widen(&all_of(&whole, (200, 100)), top).unwrap();
                 assert_eq!((s.narrowed(), s.from(), room(&s)), (None, has, (200, 100 - has)));
                 lay();
             }
-            s.narrow(&whole, (200, 100), 80).unwrap();
+            s.narrow(&all_of(&whole, (200, 100)), 80).unwrap();
             s.let_go();
-            s.widen(&whole, (200, 100), 30).unwrap();
+            s.widen(&all_of(&whole, (200, 100)), 30).unwrap();
             assert_eq!((s.from(), room(&s)), (30, (200, 70)));
             // Asked for before the larger one was given back.
-            s.narrow(&whole, (200, 100), 80).unwrap();
-            s.widen(&whole, (200, 100), 20).unwrap();
+            s.narrow(&all_of(&whole, (200, 100)), 80).unwrap();
+            s.widen(&all_of(&whole, (200, 100)), 20).unwrap();
             assert_eq!((s.from(), room(&s)), (20, (200, 80)));
         }
         s.resize(200, 90).unwrap();
         assert_eq!((s.from(), room(&s)), (0, (200, 90)));
         s.resize(200, 100).unwrap();
         lay();
-        s.narrow(&whole, (200, 100), 80).unwrap();
+        s.narrow(&all_of(&whole, (200, 100)), 80).unwrap();
         s.resize(300, 120).unwrap();
         assert_eq!((s.narrowed(), room(&s)), (None, (300, 120)));
         let larger = picture(&dev, 300, 120);
-        s.lay(&larger, (300, 120)).unwrap();
-        s.narrow(&larger, (300, 120), 80).unwrap();
+        s.lay(&all_of(&larger, (300, 120))).unwrap();
+        s.narrow(&all_of(&larger, (300, 120)), 80).unwrap();
         assert_eq!((s.narrowed(), room(&s)), (Some(80), (300, 40)));
     }
 

@@ -469,6 +469,7 @@ pub enum Pick {
     Pin,
     Remove,
     Folder,
+    Path,
     Cut,
     Copy,
     Rename,
@@ -483,11 +484,11 @@ pub enum Pick {
 /// `archives`: whether all that the menu is about can be taken apart.
 pub fn rows<'a>(item: &Item, pinned: bool, archives: bool, actions: &'a [menu::model::Entry]) -> List<'a, Pick> {
     // What Windows and other programs add, but for what is here already.
-    let ours = ["open", "rename", "delete", "cut", "copy", "link", "paste", "pastelink", "empty", "opencontaining", "explore", "opennewwindow", "opennewtab", "opennewprocess"];
+    let ours = ["open", "copyaspath", "rename", "delete", "cut", "copy", "link", "paste", "pastelink", "empty", "opencontaining", "explore", "opennewwindow", "opennewtab", "opennewprocess"];
     let theirs = actions
         .iter()
         .filter(|e| e.kind == menu::model::Kind::Command && !e.label.is_empty() && e.id != 0 && !e.label.eq_ignore_ascii_case("Open"))
-        .filter(|e| !ours.contains(&e.verb.to_ascii_lowercase().as_str()))
+        .filter(|e| !ours.contains(&e.verb.to_ascii_lowercase().as_str()) && !e.label.to_lowercase().starts_with("copy as path"))
         // Packing and extracting have rows of their own.
         .filter(|e| item.app || !["extract", "compress"].iter().any(|s| e.label.to_lowercase().starts_with(s)))
         .map(|e| Act { icon: crate::commands::glyph(e).filter(|g| !matches!(g, Icon::Pen | Icon::Clipboard | Icon::Folder | Icon::Open | Icon::Grid | Icon::Trash | Icon::Dots)), red: false, ..act(Icon::Dots, &e.label, Pick::Shell(e.id)) }.on(e.enabled))
@@ -506,7 +507,7 @@ pub fn rows<'a>(item: &Item, pinned: bool, archives: bool, actions: &'a [menu::m
             .and([Some(open), with.then(|| act(Icon::Grid, "Open with", Pick::With).more()), Some(act(Icon::Folder, "Show in folder", Pick::Folder))].into_iter().flatten())
             .and({
                 let (icon, name) = zip::row(archives);
-                [act(icon, name, Pick::Zips(archives)).more()]
+                [act(Icon::Link, "Copy as path", Pick::Path), act(icon, name, Pick::Zips(archives)).more()]
             })
             .and(theirs)
             .and(more)

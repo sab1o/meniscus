@@ -110,7 +110,7 @@ fn whole() {
 fn speed() {
     let t = Instant::now();
     let mut index = Index::open().unwrap();
-    println!("open {:?}, {} folders read again, {} names", t.elapsed(), index.0[0].new.len(), index.0[0].base.times().len());
+    println!("open {:?}, {} folders read again, {} names", t.elapsed(), index.0.iter().map(|d| d.new.len()).sum::<usize>(), index.0.iter().map(|d| d.base.times().len()).sum::<usize>());
     let mut all = Vec::new();
     for round in 0..4 {
         for q in ["readme", "report", "notepad", "invoice", "e", "dll", "settings.json", "zqxjv", "photo", "config", "index", "main.rs", "setup", "log", "wallpaper"] {
@@ -163,6 +163,19 @@ fn more_than_letters_is_found() {
     assert!(index.find(&Ask { live: Some((&now, 1)), ..ask("today", 6) }).is_empty());
     drop(index);
     std::fs::remove_file(file).unwrap();
+}
+
+/// A name with several pieces of a mistyped word in it takes one place, not that of others too.
+#[test]
+fn many_names_close_to_a_mistake_are_all_told() {
+    let file = std::env::temp_dir().join(format!("seek-close-{}.names", std::process::id()));
+    let all = (0..6000).map(|n| (format!("screenshot {n}.png"), false, 1_767_225_600 + n));
+    let index = made_up(all, std::env::temp_dir().to_string_lossy().chars().next().unwrap(), "", &file).unwrap();
+    let hits = index.find(&ask("screenshoot", 400));
+    drop(index);
+    std::fs::remove_file(file).unwrap();
+    // The newest, each once.
+    assert_eq!(hits.iter().map(|h| h.time - 1_767_225_600).collect::<Vec<_>>(), (5600..6000).rev().collect::<Vec<_>>());
 }
 
 #[test]

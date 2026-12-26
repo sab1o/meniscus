@@ -4,6 +4,7 @@
 # It runs on top of the shell that is there and changes no Winlogon setting.
 param([switch]$Remove, [switch]$Times)  # -Times: writes how long each frame takes to target\dev\times.txt
 $ErrorActionPreference = 'Stop'
+$resumePrevious = $false
 $root = Split-Path $PSScriptRoot
 $to = Join-Path $env:USERPROFILE 'Meniscus'
 $exe = Join-Path $to 'Meniscus.exe'
@@ -27,8 +28,10 @@ function Remove-Library {
 if (-not $Remove) {
     $env:CARGO_PROFILE_RELEASE_LTO = 'off'; $env:CARGO_PROFILE_RELEASE_CODEGEN_UNITS = '16'
     $env:CARGO_PROFILE_RELEASE_INCREMENTAL = 'true'; $env:CARGO_PROFILE_RELEASE_OPT_LEVEL = '2'
-    cargo build --manifest-path "$root\Cargo.toml" --target-dir "$root\target\quick" --release --target x86_64-pc-windows-gnu -p dialog
+    cargo build --manifest-path "$root\Cargo.toml" --target-dir "$root\target\quick" --locked --release --target x86_64-pc-windows-gnu -p dialog
     if ($LASTEXITCODE) { throw 'The library for Open and Save windows did not build.' }
+    . "$PSScriptRoot\verify-build.ps1"
+    $checked = Test-MeniscusBuild $built
 }
 
 Add-Type @'
@@ -40,20 +43,26 @@ public static class MeniscusWindows{
  public static void Close(){foreach(var c in new[]{"meniscus.Note","meniscus.View","meniscus.Play","meniscus.Tasks","meniscus.Files","meniscus.Settings","meniscus.Pick","meniscus.Dock"})EnumWindows((h,l)=>{var s=new StringBuilder(64);GetClassName(h,s,64);if(s.ToString()==c)PostMessage(h,0x10,IntPtr.Zero,IntPtr.Zero);return true;},IntPtr.Zero);}
 }
 '@
-# Whatever goes wrong from here on, the one that was there runs again: nobody is left without a dock.
+# Only resume an existing installation if closing it failed before any replacement.
+# In particular a failed preflight or a partially copied update must never start it.
 trap {
-    if (-not $Remove -and (Test-Path $exe) -and -not (Get-CimInstance Win32_Process -Filter "Name='Meniscus.exe'" | Where-Object CommandLine -like '*--stay*')) { Start-Process $exe -ArgumentList '--stay' -WorkingDirectory $to }
+    if ($resumePrevious -and (Test-Path $exe) -and -not (Get-CimInstance Win32_Process -Filter "Name='Meniscus.exe'" | Where-Object CommandLine -like '*--stay*')) { Start-Process $exe -ArgumentList '--stay' -WorkingDirectory $to }
     break
 }
 # Closed by message, it gives the taskbar and the work area back.
 $ours = @(Get-Process Meniscus -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe -or $_.Path -like "$built\*" })
 if ($ours) {
+    $resumePrevious = -not $Remove -and ($exe -in $ours.Path)
     [MeniscusWindows]::Close()
     $ours | Wait-Process -Timeout 20
+    $resumePrevious = $false
 }
 if ($Remove) {
     # Folders, archives and text go back to the programs they had, Open and Save windows to Windows.
     if (Test-Path $exe) { Start-Process $exe -ArgumentList '--start-with-windows', 'off' -Wait; Start-Process $exe -ArgumentList "--give-back" -Wait }
+    # A quarantine can leave the DLL registered even when there is no app to ask.
+    . "$PSScriptRoot\detach-dialogs.ps1"
+    Remove-MeniscusDialogRegistration $dll
     foreach ($f in $link, $start, $exe) { if (Test-Path $f) { Remove-Item $f } }
     Remove-Library
     # What it can make again by itself.
@@ -69,6 +78,8 @@ for ($try = 1; ; $try++) {
 }
 Remove-Library
 Copy-Item "$built\meniscus_dialog.dll" $dll
+Assert-MeniscusCopy $exe $checked['Meniscus.exe']
+Assert-MeniscusCopy $dll $checked['meniscus_dialog.dll']
 if (Test-Path "$root\licenses") {
 $null = New-Item -ItemType Directory -Force "$to\licenses"
 Copy-Item "$root\licenses\*" "$to\licenses" -Force

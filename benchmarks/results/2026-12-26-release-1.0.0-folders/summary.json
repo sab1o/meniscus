@@ -1,0 +1,546 @@
+{
+ "bad": 0,
+ "wrong": [],
+ "folders": [
+  {
+   "workload": "1000 files",
+   "way": "waiting",
+   "went_wrong": 0,
+   "look_ms": 13.49,
+   "steps": {
+    "started": {
+     "runs": 10,
+     "median": 2.33,
+     "least": 1.63,
+     "most": 2.86
+    },
+    "taken": {
+     "runs": 10,
+     "median": 30.625,
+     "least": 30.55,
+     "most": 30.95
+    },
+    "window": {
+     "runs": 10,
+     "median": 30.705,
+     "least": 30.56,
+     "most": 31.15
+    },
+    "visible": {
+     "runs": 10,
+     "median": 30.71,
+     "least": 30.56,
+     "most": 31.16
+    },
+    "answers": {
+     "runs": 10,
+     "median": 35.44,
+     "least": 33.95,
+     "most": 38.33
+    },
+    "first": {
+     "runs": 10,
+     "median": 251.31,
+     "least": 241.22,
+     "most": 266.61
+    },
+    "names": {
+     "runs": 10,
+     "median": 251.31,
+     "least": 241.22,
+     "most": 266.61
+    },
+    "opaque": {
+     "runs": 10,
+     "median": 232.25,
+     "least": 216.57,
+     "most": 247.68
+    },
+    "still": {
+     "runs": 10,
+     "median": 356.01,
+     "least": 329.69,
+     "most": 372.55
+    }
+   }
+  },
+  {
+   "workload": "1000 files",
+   "way": "from scratch",
+   "went_wrong": 0,
+   "look_ms": 13.515,
+   "steps": {
+    "started": {
+     "runs": 10,
+     "median": 2.095,
+     "least": 1.89,
+     "most": 2.36
+    },
+    "window": {
+     "runs": 10,
+     "median": 30.945,
+     "least": 30.78,
+     "most": 32.44
+    },
+    "visible": {
+     "runs": 10,
+     "median": 30.945,
+     "least": 30.78,
+     "most": 46.41
+    },
+    "answers": {
+     "runs": 10,
+     "median": 44.17,
+     "least": 43.08,
+     "most": 46.94
+    },
+    "first": {
+     "runs": 10,
+     "median": 244.47,
+     "least": 231.2,
+     "most": 258.48
+    },
+    "names": {
+     "runs": 10,
+     "median": 244.47,
+     "least": 231.2,
+     "most": 258.48
+    },
+    "opaque": {
+     "runs": 10,
+     "median": 232.51,
+     "least": 216.92,
+     "most": 233.32
+    },
+    "still": {
+     "runs": 10,
+     "median": 344.06,
+     "least": 323.78,
+     "most": 351.02
+    }
+   }
+  },
+  {
+   "workload": "1000 files",
+   "way": "waiting, pointer near",
+   "went_wrong": 0,
+   "look_ms": 13.51,
+   "steps": {
+    "started": {
+     "runs": 10,
+     "median": 2.27,
+     "least": 2.06,
+     "most": 2.85
+    },
+    "taken": {
+     "runs": 10,
+     "median": 30.765,
+     "least": 30.71,
+     "most": 30.82
+    },
+    "window": {
+     "runs": 10,
+     "median": 30.825,
+     "least": 30.73,
+     "most": 30.87
+    },
+    "visible": {
+     "runs": 10,
+     "median": 46.315,
+     "least": 46.22,
+     "most": 46.44
+    },
+    "answers": {
+     "runs": 10,
+     "median": 65.37,
+     "least": 47.03,
+     "most": 72.95
+    },
+    "first": {
+     "runs": 10,
+     "median": 115.54,
+     "least": 108.42,
+     "most": 130.56
+    },
+    "names": {
+     "runs": 10,
+     "median": 228.59,
+     "least": 219.67,
+     "most": 237.4
+    },
+    "opaque": {
+     "runs": 10,
+     "median": 247.63,
+     "least": 231.87,
+     "most": 248.04
+    },
+    "still": {
+     "runs": 10,
+     "median": 468.73,
+     "least": 459.56,
+     "most": 478.9
+    }
+   }
+  },
+  {
+   "workload": "10000 files",
+   "way": "waiting",
+   "went_wrong": 0,
+   "look_ms": 13.505,
+   "steps": {
+    "started": {
+     "runs": 10,
+     "median": 2.28,
+     "least": 2.09,
+     "most": 2.82
+    },
+    "taken": {
+     "runs": 10,
+     "median": 30.615,
+     "least": 30.39,
+     "most": 30.68
+    },
+    "window": {
+     "runs": 10,
+     "median": 30.645,
+     "least": 30.47,
+     "most": 32.43
+    },
+    "visible": {
+     "runs": 10,
+     "median": 30.645,
+     "least": 30.47,
+     "most": 46.16
+    },
+    "answers": {
+     "runs": 10,
+     "median": 49.375,
+     "least": 47.69,
+     "most": 51.19
+    },
+    "first": {
+     "runs": 10,
+     "median": 249.37,
+     "least": 240.31,
+     "most": 264.11
+    },
+    "names": {
+     "runs": 10,
+     "median": 249.37,
+     "least": 240.31,
+     "most": 264.11
+    },
+    "opaque": {
+     "runs": 10,
+     "median": 232.2,
+     "least": 216.3,
+     "most": 247.72
+    },
+    "still": {
+     "runs": 10,
+     "median": 342.57,
+     "least": 327.56,
+     "most": 375.99
+    }
+   }
+  },
+  {
+   "workload": "10000 files",
+   "way": "from scratch",
+   "went_wrong": 0,
+   "look_ms": 13.545,
+   "steps": {
+    "started": {
+     "runs": 10,
+     "median": 2.245,
+     "least": 1.91,
+     "most": 2.71
+    },
+    "window": {
+     "runs": 10,
+     "median": 30.895,
+     "least": 30.78,
+     "most": 34.7
+    },
+    "visible": {
+     "runs": 10,
+     "median": 30.895,
+     "least": 30.78,
+     "most": 46.43
+    },
+    "answers": {
+     "runs": 10,
+     "median": 52.14,
+     "least": 50.9,
+     "most": 53.92
+    },
+    "first": {
+     "runs": 10,
+     "median": 247.26,
+     "least": 243.4,
+     "most": 263.94
+    },
+    "names": {
+     "runs": 10,
+     "median": 247.26,
+     "least": 243.4,
+     "most": 263.94
+    },
+    "opaque": {
+     "runs": 10,
+     "median": 232.86,
+     "least": 216.69,
+     "most": 248.46
+    },
+    "still": {
+     "runs": 10,
+     "median": 348.11,
+     "least": 325.17,
+     "most": 380.22
+    }
+   }
+  },
+  {
+   "workload": "10000 files",
+   "way": "waiting, pointer near",
+   "went_wrong": 0,
+   "look_ms": 13.48,
+   "steps": {
+    "started": {
+     "runs": 10,
+     "median": 2.19,
+     "least": 2,
+     "most": 2.84
+    },
+    "taken": {
+     "runs": 10,
+     "median": 30.765,
+     "least": 30.72,
+     "most": 30.86
+    },
+    "window": {
+     "runs": 10,
+     "median": 30.79,
+     "least": 30.73,
+     "most": 30.87
+    },
+    "visible": {
+     "runs": 10,
+     "median": 46.42,
+     "least": 46.08,
+     "most": 46.92
+    },
+    "answers": {
+     "runs": 10,
+     "median": 52.965,
+     "least": 51.24,
+     "most": 55.09
+    },
+    "first": {
+     "runs": 10,
+     "median": 124.57,
+     "least": 118.58,
+     "most": 143.76
+    },
+    "names": {
+     "runs": 10,
+     "median": 244.15,
+     "least": 231.58,
+     "most": 250.86
+    },
+    "opaque": {
+     "runs": 10,
+     "median": 263.03,
+     "least": 247.91,
+     "most": 263.8
+    },
+    "still": {
+     "runs": 10,
+     "median": 488.87,
+     "least": 483.73,
+     "most": 493.64
+    }
+   }
+  },
+  {
+   "workload": "100000 files",
+   "way": "waiting",
+   "went_wrong": 0,
+   "look_ms": 13.5,
+   "steps": {
+    "started": {
+     "runs": 10,
+     "median": 2.18,
+     "least": 1.94,
+     "most": 2.53
+    },
+    "taken": {
+     "runs": 10,
+     "median": 30.535,
+     "least": 30.39,
+     "most": 30.74
+    },
+    "window": {
+     "runs": 10,
+     "median": 30.555,
+     "least": 30.41,
+     "most": 31
+    },
+    "visible": {
+     "runs": 10,
+     "median": 30.555,
+     "least": 30.41,
+     "most": 31
+    },
+    "answers": {
+     "runs": 10,
+     "median": 70.11,
+     "least": 68.79,
+     "most": 80.4
+    },
+    "first": {
+     "runs": 10,
+     "median": 296.84,
+     "least": 278.18,
+     "most": 304.99
+    },
+    "names": {
+     "runs": 10,
+     "median": 296.84,
+     "least": 278.18,
+     "most": 304.99
+    },
+    "opaque": {
+     "runs": 10,
+     "median": 240.25,
+     "least": 232.06,
+     "most": 248.41
+    },
+    "still": {
+     "runs": 10,
+     "median": 383.85,
+     "least": 375,
+     "most": 412.37
+    }
+   }
+  },
+  {
+   "workload": "100000 files",
+   "way": "from scratch",
+   "went_wrong": 0,
+   "look_ms": 13.505,
+   "steps": {
+    "started": {
+     "runs": 10,
+     "median": 2.095,
+     "least": 1.83,
+     "most": 2.47
+    },
+    "window": {
+     "runs": 10,
+     "median": 30.87,
+     "least": 30.75,
+     "most": 34.66
+    },
+    "visible": {
+     "runs": 10,
+     "median": 30.87,
+     "least": 30.76,
+     "most": 46.4
+    },
+    "answers": {
+     "runs": 10,
+     "median": 56.11,
+     "least": 55.54,
+     "most": 82.02
+    },
+    "first": {
+     "runs": 10,
+     "median": 291.75,
+     "least": 276.15,
+     "most": 300.78
+    },
+    "names": {
+     "runs": 10,
+     "median": 291.75,
+     "least": 276.15,
+     "most": 300.78
+    },
+    "opaque": {
+     "runs": 10,
+     "median": 232.55,
+     "least": 232.17,
+     "most": 248.85
+    },
+    "still": {
+     "runs": 10,
+     "median": 383.09,
+     "least": 374.73,
+     "most": 412.56
+    }
+   }
+  },
+  {
+   "workload": "100000 files",
+   "way": "waiting, pointer near",
+   "went_wrong": 0,
+   "look_ms": 13.51,
+   "steps": {
+    "started": {
+     "runs": 10,
+     "median": 2.155,
+     "least": 2,
+     "most": 2.57
+    },
+    "taken": {
+     "runs": 10,
+     "median": 30.78,
+     "least": 30.71,
+     "most": 31.29
+    },
+    "window": {
+     "runs": 10,
+     "median": 30.795,
+     "least": 30.72,
+     "most": 31.3
+    },
+    "visible": {
+     "runs": 10,
+     "median": 77.335,
+     "least": 77.25,
+     "most": 77.85
+    },
+    "answers": {
+     "runs": 10,
+     "median": 78.32,
+     "least": 77.69,
+     "most": 79.11
+    },
+    "first": {
+     "runs": 10,
+     "median": 297,
+     "least": 270.84,
+     "most": 304.05
+    },
+    "names": {
+     "runs": 10,
+     "median": 297,
+     "least": 270.84,
+     "most": 304.05
+    },
+    "opaque": {
+     "runs": 10,
+     "median": 278.98,
+     "least": 263.29,
+     "most": 294.5
+    },
+    "still": {
+     "runs": 10,
+     "median": 513.85,
+     "least": 508.06,
+     "most": 519.25
+    }
+   }
+  }
+ ]
+}

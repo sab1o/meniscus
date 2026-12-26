@@ -135,11 +135,16 @@ impl Mate {
         self.archive = inside::split(&self.path);
         let watch_path = self.archive.as_ref().and_then(|a| parent(&a.0)).unwrap_or_else(|| self.path.clone());
         self.watch = Watch::new(&watch_path, self.post.to);
-        folder::read(self.path.clone(), flag("Hidden"), turn, self.post.clone());
+        folder::read(self.path.clone(), flag("Hidden"), self.sort, turn, self.turn.clone(), self.post.clone());
     }
 
     pub fn arrange(&mut self, conf: &Config) {
-        if self.path != HOME {
+        self.arrange_from(None, conf);
+    }
+
+    /// `lie`: how the rows are sorted already, where that is known.
+    fn arrange_from(&mut self, lie: Option<folder::Order>, conf: &Config) {
+        if self.path != HOME && lie != Some((self.sort.0, self.sort.1, conf.folders_first)) {
             folder::sort(&mut self.rows, self.sort.0, self.sort.1, conf.folders_first);
         }
         let words = seek::Query::new(&self.query, seek::Clock::now());
@@ -152,7 +157,7 @@ impl Mate {
         let turn = self.turn.load(Relaxed);
         while let Ok(got) = self.get.try_recv() {
             match got {
-                Got::Rows(t, rows) if t == turn => {
+                Got::Rows(t, (rows, order)) if t == turn => {
                     if rows.is_err() {
                         let up = existing_ancestor(&self.path);
                         if !up.eq_ignore_ascii_case(&self.path) {
@@ -163,9 +168,11 @@ impl Mate {
                     }
                     self.trouble = rows.as_ref().err().cloned();
                     self.rows = rows.unwrap_or_default();
-                    let there: HashSet<&String> = self.rows.iter().map(|r| &r.path).collect();
-                    self.chosen.retain(|c| there.contains(c));
-                    self.arrange(conf);
+                    if !self.chosen.is_empty() {
+                        let there: HashSet<&str> = self.rows.iter().map(|r| r.path()).collect();
+                        self.chosen.retain(|c| there.contains(c.as_str()));
+                    }
+                    self.arrange_from(Some(order), conf);
                 }
                 Got::Found(t, rows) if t == turn => {
                     if folder::join(&mut self.rows, rows) {
@@ -173,7 +180,7 @@ impl Mate {
                     }
                 }
                 Got::Weight(t, path, n) if t == turn => {
-                    if let Some(r) = self.rows.iter_mut().find(|r| r.path == path) {
+                    if let Some(r) = self.rows.iter_mut().find(|r| r.path() == path) {
                         r.size = n;
                     }
                     if self.sort.0 == 3 {
@@ -344,8 +351,8 @@ impl Files {
             inside(p, at)
         }).and_then(|i| m.rows.get(m.shown[i]));
         let into = row
-            .filter(|row| (row.dir || m.archive.is_none() && row.ext == "zip") && !files.contains(&row.path))
-            .map_or_else(|| m.path.clone(), |row| row.path.clone());
+            .filter(|row| (row.dir || m.archive.is_none() && row.ext() == "zip") && !files.iter().any(|f| f == row.path()))
+            .map_or_else(|| m.path.clone(), |row| row.path().to_string());
         let there = |f: &String| std::path::Path::new(f).parent().is_some_and(|p| p.to_string_lossy().trim_end_matches('\\').eq_ignore_ascii_case(into.trim_end_matches('\\')));
         let within = |f: &String| into.to_lowercase().starts_with(&(f.to_lowercase() + "\\")) || into.eq_ignore_ascii_case(f);
         (!files.is_empty() && !files.iter().any(within) && !files.iter().all(there)).then_some(into)
@@ -479,13 +486,13 @@ impl Files {
                 let offset_y = head - m.scroll;
                 for (i, row, zipped, pic) in &mate_rows {
                     let pr = layout.place(*i).shifted(offset_x, offset_y);
-                    let on = m.chosen.contains(&row.path);
+                    let on = m.chosen.contains(row.path());
                     let plate = if m.grid { pr.grown(-3.0) } else { Rect::new(pr.x, pr.y + 1.0, pr.w, pr.h - 2.0) };
                     let round = if m.grid { 20.0 } else { plate.h / 2.0 };
                     if on {
                         ui.paint.plate(plate, round, faded(ui.ink.accent, 0.16 * fade));
                     }
-                    let aimed = self.over.is_some() && self.aimed.as_ref() == Some(&row.path);
+                    let aimed = self.over.is_some() && self.aimed.as_deref() == Some(row.path());
                     if aimed {
                         ui.paint.plate(plate, round, faded(ui.ink.accent, 0.3 * fade));
                         ui.paint.ring(plate, round, 1.5, faded(ui.ink.accent, fade));
@@ -496,7 +503,7 @@ impl Files {
                         let s = unsafe { pic.GetPixelSize() };
                         let fit = (icon.w / s.width.max(1) as f32).min(icon.h / s.height.max(1) as f32).min(if m.grid { 1.0 } else { 9.0 } / 1.0_f32.min(ui.board.scale));
                         let box_ = Rect::around(icon.center(), s.width as f32 * fit, s.height as f32 * fit);
-                        let photo = !row.dir && !matches!(row.ext.as_str(), "exe" | "lnk" | "url" | "ico" | "msi") && !zipped && folder::face(row) == row.path;
+                        let photo = !row.dir && !matches!(row.ext(), "exe" | "lnk" | "url" | "ico" | "msi") && !zipped && folder::face(row) == row.path();
                         if photo {
                             ui.paint.rounded(box_, 7.0_f32.min(box_.shorter() / 5.0), fade, || ui.paint.image(box_, pic, 1.0));
                         } else {
@@ -519,7 +526,7 @@ impl Files {
             });
 
             // Highlight inactive pane when files are dragged onto its empty area.
-            let drop_here = self.over.is_some() && self.aimed.as_ref() == Some(&m.path) && ui.pointer.at.is_some_and(|p| inside(mate_r, p));
+            let drop_here = self.over.is_some() && self.aimed.as_deref() == Some(&m.path) && ui.pointer.at.is_some_and(|p| inside(mate_r, p));
             if drop_here {
                 ui.paint.ring(Rect::new(mate_r.x + 6.0, TOP + 2.0, (mate_r.w - 12.0).max(0.0), (mate_r.h - TOP - GAP).max(0.0)), 14.0, 2.0, faded(ui.ink.accent, 0.75 * k));
             }
@@ -595,7 +602,7 @@ mod tests {
         let a_s = dir_a.to_string_lossy().into_owned();
         let b_s = dir_b.to_string_lossy().into_owned();
         let mut f = crate::files::film_of(&dev, (1080, 690), true, &a_s).unwrap();
-        f.rows = vec![Row { name: "from_a.txt".into(), path: file_a.to_string_lossy().into_owned(), dir: false, size: 1, date: 0, ext: "txt".into() }];
+        f.rows = vec![Row::new("from_a.txt", &file_a.to_string_lossy(), false, 1, 0)];
         f.arrange();
         f.chosen.insert(file_a.to_string_lossy().into_owned());
         f.query = "from".into();
@@ -604,8 +611,8 @@ mod tests {
         f.split_film(&b_s, 0.5);
         if let Some(s) = f.split.as_deref_mut() {
             s.mate.rows = vec![
-                Row { name: "sub".into(), path: sub_b.to_string_lossy().into_owned(), dir: true, size: 0, date: 0, ext: String::new() },
-                Row { name: "from_b.txt".into(), path: file_b.to_string_lossy().into_owned(), dir: false, size: 1, date: 0, ext: "txt".into() },
+                Row::new("sub", &sub_b.to_string_lossy(), true, 0, 0),
+                Row::new("from_b.txt", &file_b.to_string_lossy(), false, 1, 0),
             ];
             s.mate.arrange(&f.conf);
         }

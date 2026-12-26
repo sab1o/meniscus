@@ -269,12 +269,15 @@ fn main() -> windows_core::Result<()> {
     let dock_only = args.iter().any(|a| a == "--dock");
     if dock_only {
         stay::log_panics();
+        if args.iter().any(|a| a == replay::ALONE) {
+            replay::apart();
+        }
         if let Some(watchdog) = with {
             stay::guard(watchdog);
         }
     }
     // One it does not know must not start a second shell over the first.
-    let known = |n: usize, a: &str| ["--dock", "--shots", "--theme", "--preview", stay::WITH].contains(&a) || n > 0 && ["--shots", "--theme", stay::WITH].contains(&args[n - 1].as_str());
+    let known = |n: usize, a: &str| ["--dock", "--shots", "--theme", "--preview", replay::ALONE, stay::WITH].contains(&a) || n > 0 && ["--shots", "--theme", stay::WITH].contains(&args[n - 1].as_str());
     if let Some((_, odd)) = args.iter().enumerate().find(|(n, a)| !known(*n, a)) {
         eprintln!("{odd}?");
         std::process::exit(2);
@@ -314,6 +317,9 @@ fn other(dark: Option<bool>, args: &[String]) -> windows_core::Result<()> {
         None => Ok(()),
     }
 }
+
+#[cfg(all(test, windows))]
+mod measure;
 
 /// Counts what each thread asks of the heap, for measurements.
 #[cfg(test)]

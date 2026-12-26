@@ -66,7 +66,8 @@ pub struct Switcher {
     /// Virtual desktops shown at the top of Win+Tab.
     desks: Vec<DeskInfo>,
     desk_wall: Option<ID2D1Bitmap1>,
-    desk_wall_loaded: bool,
+    /// Which of the wallpapers there were, see [`crate::window::WALLS`].
+    desk_wall_loaded: Option<u64>,
     desk_send: Sender<(DeskCmd, Vec<(String, String)>)>,
     desk_get: Receiver<Vec<DeskInfo>>,
     desk_drag: Option<Drag>,
@@ -163,7 +164,7 @@ impl Switcher {
             shots: HashMap::new(),
             desks: Vec::new(),
             desk_wall: None,
-            desk_wall_loaded: false,
+            desk_wall_loaded: None,
             desk_send,
             desk_get,
             desk_drag: None,
@@ -208,7 +209,7 @@ impl Switcher {
     /// Forwards a key to the inline desktop rename field when active.
     pub fn key(&mut self, k: VIRTUAL_KEY, c: &mut Config) -> bool {
         let Some((idx, field)) = self.renaming.as_mut() else { return false };
-        let (ctrl, shift) = (crate::field::held(windows::Win32::UI::Input::KeyboardAndMouse::VK_CONTROL), crate::field::held(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT));
+        let (ctrl, shift) = (crate::field::ctrl(), crate::field::held(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT));
         if k == VK_RETURN {
             let name = field.words().trim().to_string();
             let idx = *idx;
@@ -248,10 +249,11 @@ impl Switcher {
     }
 
     fn ensure_wall(&mut self, ui: &Ui) {
-        if self.desk_wall_loaded {
+        let now = crate::window::WALLS.load(std::sync::atomic::Ordering::Relaxed);
+        if self.desk_wall_loaded == Some(now) {
             return;
         }
-        self.desk_wall_loaded = true;
+        self.desk_wall_loaded = Some(now);
         if let Some(img) = shelldata::wallpaper::now().map(card) {
             self.desk_wall = ui.paint.picture(img.width, img.height, &img.to_premultiplied_bgra()).ok();
         }
@@ -570,7 +572,7 @@ impl Switcher {
         self.desks = desks;
         self.wins = wins;
         self.desk_wall = wall;
-        self.desk_wall_loaded = true;
+        self.desk_wall_loaded = Some(crate::window::WALLS.load(std::sync::atomic::Ordering::Relaxed));
         self.chosen = 0;
         self.cards(room, c).1
     }
@@ -649,7 +651,10 @@ fn going() -> Sender<isize> {
 pub fn key(float: HWND, what: usize) {
     use crate::keys::*;
     float::with(float, |f| {
-        let (m, scale) = float::monitor();
+        if matches!(what, NEXT | PREV | ALL) && matches!(&f.view, View::Switcher(s) if !s.live) {
+            f.config = Config::load();
+        }
+        let (m, scale) = f.stands_on();
         let room = ((m.right - m.left) as f32 / scale * 0.88, (m.bottom - m.top) as f32 / scale * 0.82);
         let (open, config) = (f.is_open(), f.config.clone());
         let View::Switcher(s) = &mut f.view else { return };

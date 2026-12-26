@@ -1,0 +1,5 @@
+578 ms     438 ms of processor  private    36 MB  in all   144 MB
+   467 ms     375 ms of processor  private    34 MB  in all   141 MB
+   903 ms     422 ms of processor  private    34 MB  in all   144 MB
+size of the index of C: 115168436 bytes
+alldone

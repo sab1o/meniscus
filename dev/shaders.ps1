@@ -1,5 +1,5 @@
-# Compiles crates/render/src/glass/glass.hlsl to the bytecode kept beside it, with the compiler that is part of
-# Windows. Run it after changing the shader. Cross-building from Linux then needs no shader compiler.
+# Compiles the shaders (the glass, and the pointer of instant replay) to the bytecode kept beside them, with the
+# compiler that is part of Windows. Run it after changing one. Cross-building from Linux then needs no shader compiler.
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System;using System.Runtime.InteropServices;
@@ -10,15 +10,17 @@ public static class Hlsl{
  static IntPtr Call(IntPtr b,int slot){return ((Get)Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(b),slot*IntPtr.Size),typeof(Get)))(b);}
  static byte[] Bytes(IntPtr b){var a=new byte[(int)Call(b,4)];Marshal.Copy(Call(b,3),a,0,a.Length);return a;}
  public static byte[] Make(byte[] src,string entry,string target){IntPtr c,e,s;
-  if(D3DCompile(src,(IntPtr)src.Length,"glass.hlsl",IntPtr.Zero,IntPtr.Zero,entry,target,0x8000,0,out c,out e)<0)throw new Exception(entry+": "+System.Text.Encoding.UTF8.GetString(Bytes(e)));
+  if(D3DCompile(src,(IntPtr)src.Length,"shader",IntPtr.Zero,IntPtr.Zero,entry,target,0x8000,0,out c,out e)<0)throw new Exception(entry+": "+System.Text.Encoding.UTF8.GetString(Bytes(e)));
   // Without what is only for finding mistakes and for asking what is in it.
   if(D3DStripShader(Call(c,3),Call(c,4),3,out s)<0)throw new Exception(entry+": could not be stripped");return Bytes(s);}
 }
 '@
-$glass = (Resolve-Path (Join-Path $PSScriptRoot '..\crates\render\src\glass')).Path
-$from = [IO.File]::ReadAllBytes("$glass\glass.hlsl")
-foreach ($stage in @(('vertex', 'vs_5_0', 'glass.vs.cso'), ('pixel', 'ps_5_0', 'glass.ps.cso'))) {
-    $made = [Hlsl]::Make($from, $stage[0], $stage[1])
-    [IO.File]::WriteAllBytes("$glass\$($stage[2])", $made)
-    "$($stage[2]): $($made.Length) bytes"
+foreach ($shader in 'render\src\glass\glass', 'meniscus\src\replay\pointer') {
+    $path = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\crates')).Path $shader
+    $from = [IO.File]::ReadAllBytes("$path.hlsl")
+    foreach ($stage in @(('vertex', 'vs_5_0', 'vs'), ('pixel', 'ps_5_0', 'ps'))) {
+        $made = [Hlsl]::Make($from, $stage[0], $stage[1])
+        [IO.File]::WriteAllBytes("$path.$($stage[2]).cso", $made)
+        "$(Split-Path $path -Leaf).$($stage[2]).cso: $($made.Length) bytes"
+    }
 }

@@ -155,6 +155,11 @@ impl Drop for Work {
     }
 }
 
+/// Whether something is being done to files.
+pub fn busy() -> bool {
+    WORK.load(Ordering::Acquire) > 0
+}
+
 /// Waits until all of it is done: a copy goes on after the window it was started in is closed.
 pub fn finish() {
     while WORK.load(Ordering::Acquire) > 0 {
@@ -457,7 +462,7 @@ fn within(what: &File, paths: &[String]) -> Option<std::io::Result<()>> {
         File::Folder(to) => {
             let (archive, dir) = inside::split(to)?;
             let had = inside::list(&archive, &dir).unwrap_or_default();
-            let name = (1..).map(|n| if n == 1 { "New folder".into() } else { format!("New folder ({n})") }).find(|n: &String| !had.iter().any(|r| r.name.eq_ignore_ascii_case(n)))?;
+            let name = (1..).map(|n| if n == 1 { "New folder".into() } else { format!("New folder ({n})") }).find(|n: &String| !had.iter().any(|r| r.name().eq_ignore_ascii_case(n)))?;
             Some(inside::change(&archive, &dir, &[], Some(&name), &whole).map(|old| done(Back::Changed(archive, old))))
         }
         File::Delete | File::Rename(_) => {

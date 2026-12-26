@@ -48,7 +48,12 @@ fn shield(size: i32) -> Option<Image> {
 
 /// The picture of what is in a file. None where there is only an icon.
 pub fn thumb_for_path(path: &str, size: i32) -> Option<Image> {
-    Some(finished(drawn(&item(path)?, size, SIIGBF_THUMBNAILONLY)?, size))
+    Some(finished(multiplied(drawn(&item(path)?, size, SIIGBF_THUMBNAILONLY)?), size))
+}
+
+/// The same, where Windows has it from before.
+pub fn known_thumb(path: &str, size: i32) -> Option<Image> {
+    Some(finished(multiplied(drawn(&item(path)?, size, SIIGBF_THUMBNAILONLY | SIIGBF_INCACHEONLY)?), size))
 }
 
 pub fn icon_for_item(item: &IShellItem, size: i32) -> Option<Image> {
@@ -79,6 +84,16 @@ fn drawn(item: &IShellItem, size: i32, what: SIIGBF) -> Option<Image> {
     // SAFETY: the bitmap is ours to delete.
     let bitmap = unsafe { Owned::new(factory.GetImage(SIZE { cx: size, cy: size }, what | SIIGBF_BIGGERSIZEOK).ok()?) };
     pixels(*bitmap)
+}
+
+/// Pictures of files come from Windows with colours not multiplied by alpha, from some makers they do. A colour
+/// that is more than its alpha tells the two apart.
+fn multiplied(mut image: Image) -> Image {
+    let plain = image.bgra.as_chunks::<4>().0.iter().any(|px| px[..3].iter().any(|c| *c > px[3]));
+    if plain {
+        image.bgra = image.to_premultiplied_bgra();
+    }
+    image
 }
 
 fn finished(image: Image, size: i32) -> Image {
@@ -170,7 +185,7 @@ pub(crate) fn from_the_top(width: i32, height: i32) -> BITMAPINFO {
 }
 
 /// Takes alpha out of the colours again.
-fn straighten(bgra: &mut [u8]) {
+pub(crate) fn straighten(bgra: &mut [u8]) {
     for px in bgra.as_chunks_mut::<4>().0 {
         let a = u32::from(px[3]);
         if a != 0 && a != 255 {
@@ -386,6 +401,14 @@ mod tests {
         for n in 0..group.len() {
             assert_eq!(large_one(&group[..n]), None);
         }
+    }
+
+    #[test]
+    fn a_colour_is_multiplied_once() {
+        let of = |px: [u8; 4]| multiplied(Image { width: 1, height: 1, bgra: px.to_vec() }).bgra;
+        assert_eq!(of([200, 50, 100, 128]), [100, 25, 50, 128]);
+        assert_eq!(of([100, 25, 50, 128]), [100, 25, 50, 128]);
+        assert_eq!(of([9, 200, 255, 255]), [9, 200, 255, 255]);
     }
 
     #[test]

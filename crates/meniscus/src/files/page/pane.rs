@@ -129,7 +129,7 @@ impl Files {
         self.chosen.clear();
         run(self, 60)?;
         keep(self, "0")?;
-        self.rows = (1..8).map(|n| Row { name: format!("Letter {n}.txt"), path: format!("C:\\nowhere\\{n}.txt"), dir: false, size: 900 * n, date: 0, ext: "txt".into() }).collect();
+        self.rows = (1..8).map(|n| Row::new(&format!("Letter {n}.txt"), &format!("C:\\nowhere\\{n}.txt"), false, 900 * n, 0)).collect();
         self.arrange();
         run(self, 60)?;
         keep(self, "1")?;
@@ -188,7 +188,7 @@ impl Files {
     /// The one it is about: the only one chosen.
     fn paned_row(&self) -> Option<Row> {
         let path = self.chosen.iter().next().filter(|_| self.chosen.len() == 1)?;
-        self.rows.iter().find(|r| r.path == *path).cloned()
+        self.rows.iter().find(|r| r.path() == *path).cloned()
     }
 
     pub(super) fn draw_pane(&mut self) {
@@ -205,11 +205,11 @@ impl Files {
         }
         if self.paned && !self.chosen.is_empty() {
             self.pane.row = self.paned_row();
-            let all = self.rows.iter().filter(|r| self.chosen.contains(&r.path));
+            let all = self.rows.iter().filter(|r| self.chosen.contains(r.path()));
             self.pane.said = (format!("{} items", self.chosen.len()), folder::bytes(all.map(Row::bytes).sum()));
         }
         let (row, said) = (self.pane.row.clone(), self.pane.said.clone());
-        let of = row.as_ref().map(|r| format!("{}|{}", r.path, r.date)).unwrap_or_default();
+        let of = row.as_ref().map(|r| format!("{}|{}", r.path(), r.date)).unwrap_or_default();
         if of != self.pane.of {
             let now = self.pane.turn.clone();
             let turn = now.fetch_add(1, Relaxed) + 1;
@@ -253,7 +253,7 @@ impl Files {
                 // SAFETY: a plain query of our own bitmap.
                 let size = unsafe { pic.GetPixelSize() };
                 let (pw, ph) = (size.width.max(1) as f32, size.height.max(1) as f32);
-                let photo = !row.dir && !look::plain(&row.ext) && folder::face(&row) == row.path;
+                let photo = !row.dir && !look::plain(row.ext()) && folder::face(&row) == row.path();
                 let most = if photo { (frame.w - 12.0, frame.h - 12.0) } else { (112.0_f32.min(high - 16.0), 112.0_f32.min(high - 16.0)) };
                 let fit = (most.0 / pw).min(most.1 / ph).min(if photo { 4.0 / ui.board.scale } else { 9.0 });
                 let at = Rect::around(frame.center(), pw * fit, ph * fit);
@@ -269,9 +269,9 @@ impl Files {
             open = t.clicked;
 
             let mut y = frame.bottom() + 14.0;
-            let tall = ui.paint.tall(inner, &row.name, 16.0, Weight::Bold).min(64.0);
+            let tall = ui.paint.tall(inner, row.name(), 16.0, Weight::Bold).min(64.0);
             ui.paint.clipped(Rect::new(left, y, inner, tall), || {
-                ui.paint.lines(Rect::new(left, y, inner, tall), &row.name, 16.0, Weight::Bold, text);
+                ui.paint.lines(Rect::new(left, y, inner, tall), row.name(), 16.0, Weight::Bold, text);
             });
             y += tall + 12.0;
             ui.paint.hairline(left, left + inner, y, faded(ui.ink.line, seen));
@@ -281,7 +281,7 @@ impl Files {
                 let more = if all { "" } else { "More than " };
                 [("Size", format!("{more}{}", folder::bytes(bytes))), ("Contains", format!("{files} file{}, {folders} folder{}", s(files), s(folders)))]
             });
-            let own = if row.dir || row.ext == "drive" { None } else { Some(("Size", folder::bytes(row.size))) };
+            let own = if row.dir || row.ext() == "drive" { None } else { Some(("Size", folder::bytes(row.size))) };
             let changed = (row.date != 0).then(|| ("Modified", folder::stamp(row.date)));
             for (name, value) in own.into_iter().chain(holds.into_iter().flatten()).chain(changed).chain(p.facts.iter().cloned()) {
                 if y + 24.0 > r.bottom() - 60.0 {
@@ -302,7 +302,7 @@ impl Files {
                 y += 24.0;
             }
             // Its fingerprint, to compare it with what a download should be.
-            if !row.dir && row.ext != "drive" && self.archive.is_none() {
+            if !row.dir && row.ext() != "drive" && self.archive.is_none() {
                 let c = Rect::new(r.x + 12.0, r.bottom() - 50.0, r.w - 24.0, 38.0);
                 let t = ui.touch(key.with("sum"), c);
                 ui.paint.plate(c, 19.0, faded(ui.ink.fill, seen));
@@ -325,7 +325,7 @@ impl Files {
                     match &p.sum {
                         None => {
                             p.sum = Some(None);
-                            look::sum(row.path.clone(), p.turn.load(Relaxed), p.turn.clone(), self.post.clone());
+                            look::sum(row.path().to_string(), p.turn.load(Relaxed), p.turn.clone(), self.post.clone());
                         }
                         Some(Some(sum)) => copy = Some(sum.clone()),
                         Some(None) => {}

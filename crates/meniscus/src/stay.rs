@@ -40,8 +40,8 @@ struct Mate {
 
 impl Mate {
     /// Starts it as `what`, and tells it which process it belongs to.
-    fn start(exe: &Path, what: &str) -> Option<Self> {
-        let child = std::process::Command::new(exe).args([what, WITH, &std::process::id().to_string()]).spawn().ok()?;
+    fn start(exe: &Path, what: &[&str]) -> Option<Self> {
+        let child = std::process::Command::new(exe).args(what).args([WITH, &std::process::id().to_string()]).spawn().ok()?;
         Some(Self { pid: child.id(), life: child.into() })
     }
 
@@ -131,7 +131,7 @@ pub fn guard(pid: u32) {
             if !on {
                 return;
             }
-            dog = Mate::start(&exe, "--stay");
+            dog = Mate::start(&exe, &["--stay"]);
         }
     });
 }
@@ -156,9 +156,11 @@ pub fn run(with: Option<u32>) -> Result<()> {
     });
     let (mut looks, mut theirs) = (0, crate::windows_own::Shrinks::default());
     let mut ends = Vec::new();
+    // After a crash the dock does no more in its own process than it must.
+    let mut what: &[&str] = &["--dock"];
     let mut found = with.and_then(Mate::of).filter(|dock| answers(dock.pid));
     loop {
-        let Some(dock) = found.take().or_else(|| Mate::start(&exe, "--dock")) else { break };
+        let Some(dock) = found.take().or_else(|| Mate::start(&exe, what)) else { break };
         let mut silent = 0;
         while !dock.ends(LOOK) {
             silent = if answers(dock.pid) { 0 } else { silent + 1 };
@@ -175,6 +177,7 @@ pub fn run(with: Option<u32>) -> Result<()> {
         if code == 0 {
             break;
         }
+        what = &["--dock", crate::replay::ALONE];
         let on = again(&mut ends, Instant::now());
         note(&format!("the desktop ended by itself ({code:#x}), {}", if on { "started again" } else { "Windows' taskbar is back" }));
         if !on {

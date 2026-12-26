@@ -8,7 +8,8 @@ use super::ages::{self, Ages};
 use crate::{config, names};
 use std::cmp::Ordering;
 use std::collections::HashSet;
-use std::os::windows::fs::MetadataExt;
+use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
+use std::os::windows::io::AsRawHandle;
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::Sender;
@@ -32,17 +33,64 @@ const MOST: usize = 3000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
-    pub name: String,
-    pub path: String,
+    /// Its path, whose end mostly is its name, whose end is its ending. What is not so stands behind it: of many
+    /// thousands each piece of memory counts, and so does the time to ask for it.
+    text: Box<str>,
+    /// Where in it the path ends, the name begins and ends, and the ending begins, which goes to the end.
+    at: [u32; 4],
     pub dir: bool,
     pub size: u64,
     /// As the disk has it.
     pub date: u64,
-    /// The ending of its name, small.
-    pub ext: String,
 }
 
 impl Row {
+    pub fn new(name: &str, path: &str, dir: bool, size: u64, date: u64) -> Self {
+        Self::made(name, path, None, dir, size, date)
+    }
+
+    /// The same with an ending that is not that of its name.
+    pub fn of_kind(self, ext: &str) -> Self {
+        Self::made(self.name(), self.path(), Some(ext), self.dir, self.size, self.date)
+    }
+
+    /// The same by another name, in another place.
+    pub fn moved(&self, name: &str, path: &str) -> Self {
+        Self::new(name, path, self.dir, self.size, self.date)
+    }
+
+    fn made(name: &str, path: &str, ext: Option<&str>, dir: bool, size: u64, date: u64) -> Self {
+        let last = if dir { "" } else { Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("") };
+        // Mostly it is small already, and then it is a part of the name.
+        let other = match ext {
+            Some(e) => (e != last).then(|| e.to_string()),
+            None => last.chars().any(char::is_uppercase).then(|| last.to_lowercase()),
+        };
+        let own = !path.ends_with(name);
+        let mut text = String::with_capacity(path.len() + if own { name.len() } else { 0 } + other.as_ref().map_or(0, String::len));
+        text += path;
+        if own {
+            text += name;
+        }
+        let end = text.len();
+        text += other.as_deref().unwrap_or("");
+        let ext = if other.is_some() { end } else { end - last.len() };
+        Self { at: [path.len(), end - name.len(), end, ext].map(|n| n as u32), text: text.into(), dir, size, date }
+    }
+
+    pub fn path(&self) -> &str {
+        &self.text[..self.at[0] as usize]
+    }
+
+    pub fn name(&self) -> &str {
+        &self.text[self.at[1] as usize..self.at[2] as usize]
+    }
+
+    /// The ending of its name, small.
+    pub fn ext(&self) -> &str {
+        &self.text[self.at[3] as usize..]
+    }
+
     /// How much it holds, as far as that is known.
     pub fn bytes(&self) -> u64 {
         if self.size >= sizes::NONE { 0 } else { self.size }
@@ -50,7 +98,7 @@ impl Row {
 }
 
 pub enum Got {
-    Rows(u64, Result<Vec<Row>, String>),
+    Rows(u64, Listed),
     /// More of a search below the folder.
     Found(u64, Vec<Row>),
     /// More of what has the words inside, with the line that has them; true once it is through.
@@ -170,11 +218,11 @@ fn recent() -> Vec<Row> {
     all.sort_by_key(|f| std::cmp::Reverse(f.0));
     for (when, path) in all.into_iter().filter(|f| !f.1.starts_with(r"\\")) {
         let Ok(m) = std::fs::metadata(&path) else { continue };
-        if m.is_dir() || out.iter().any(|r| r.path.eq_ignore_ascii_case(&path)) {
+        if m.is_dir() || out.iter().any(|r| r.path().eq_ignore_ascii_case(&path)) {
             continue;
         }
         let name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
-        out.push(Row { ext: ending(&name), name, path, dir: false, size: m.len(), date: when });
+        out.push(Row::new(&name, &path, false, m.len(), when));
         if out.len() >= MOST {
             break;
         }
@@ -216,11 +264,51 @@ pub(super) fn row(e: &std::fs::DirEntry, hidden: bool) -> Option<Row> {
     // It came with the listing: no file is opened.
     let m = e.metadata().ok()?;
     let is = (m.file_attributes(), m.file_size(), m.last_write_time());
-    row_of(is, e.file_name().to_string_lossy().into_owned(), e.path().to_string_lossy().into_owned(), hidden)
+    row_of(is, &e.file_name().to_string_lossy(), &e.path().to_string_lossy(), hidden)
+}
+
+/// What lies in a folder, many entries with each question and each entry in one piece of memory. None where it cannot
+/// be had like that; why is for the usual way to say.
+fn at_once(path: &str, hidden: bool) -> Option<Vec<Row>> {
+    let folder = std::fs::OpenOptions::new().access_mode(FILE_LIST_DIRECTORY.0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0).open(path).ok()?;
+    // Of numbers this large, for they have to lie as such do.
+    let mut told = vec![0u64; 8192];
+    let (mut rows, mut any) = (Vec::new(), false);
+    let mut whole = path.to_string();
+    if !path.ends_with(['\\', '/']) {
+        whole.push('\\');
+    }
+    let base = whole.len();
+    loop {
+        // SAFETY: it writes no more than the length that is given, into memory that is ours.
+        let more = unsafe { GetFileInformationByHandleEx(HANDLE(folder.as_raw_handle()), FileFullDirectoryInfo, told.as_mut_ptr().cast(), (told.len() * 8) as u32) };
+        if more.is_err() {
+            return any.then_some(rows);
+        }
+        any = true;
+        let mut at = told.as_ptr().cast::<u8>();
+        loop {
+            // SAFETY: Windows wrote whole entries there, each says where the next one begins and how long its name is.
+            let (e, name) = unsafe {
+                let e = &*at.cast::<FILE_FULL_DIR_INFO>();
+                (e, std::slice::from_raw_parts(at.add(std::mem::offset_of!(FILE_FULL_DIR_INFO, FileName)).cast::<u16>(), e.FileNameLength as usize / 2))
+            };
+            if name != [46] && name != [46, 46] {
+                whole.truncate(base);
+                whole.extend(char::decode_utf16(name.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
+                rows.extend(row_of((e.FileAttributes, e.EndOfFile as u64, e.LastWriteTime as u64), &whole[base..], &whole, hidden));
+            }
+            if e.NextEntryOffset == 0 {
+                break;
+            }
+            // SAFETY: as above.
+            at = unsafe { at.add(e.NextEntryOffset as usize) };
+        }
+    }
 }
 
 fn row_at(path: &str, hidden: bool) -> Option<Row> {
-    row_of(what(path)?, path.rsplit('\\').next().unwrap_or(path).into(), path.into(), hidden)
+    row_of(what(path)?, path.rsplit('\\').next().unwrap_or(path), path, hidden)
 }
 
 /// Attributes, size and time, asked for without opening the file, which takes several times as long.
@@ -232,21 +320,21 @@ fn what(path: &str) -> Option<(u32, u64, u64)> {
     Some((d.dwFileAttributes, both(d.nFileSizeHigh, d.nFileSizeLow), both(d.ftLastWriteTime.dwHighDateTime, d.ftLastWriteTime.dwLowDateTime)))
 }
 
-fn row_of((a, size, date): (u32, u64, u64), name: String, path: String, hidden: bool) -> Option<Row> {
+fn row_of((a, size, date): (u32, u64, u64), name: &str, path: &str, hidden: bool) -> Option<Row> {
     if a & 2 != 0 && (!hidden || a & 4 != 0) {
         return None;
     }
     // A link to a folder is one too.
     let dir = a & 16 != 0;
-    Some(Row { ext: if dir { String::new() } else { ending(&name) }, path, name, dir, size: if dir { sizes::NONE } else { size }, date })
+    Some(Row::new(name, path, dir, if dir { sizes::NONE } else { size }, date))
 }
 
 pub fn list(path: &str, hidden: bool) -> Result<Vec<Row>, String> {
     if path == HOME {
-        let folder = |name: String, path: String| Row { name, path, dir: true, size: sizes::NONE, date: 0, ext: String::new() };
-        let kind = |r: Row| if Path::new(&r.path).is_file() { Row { dir: false, size: 0, ext: ending(&r.path), ..r } } else { r };
+        let folder = |name: String, path: String| Row::new(&name, &path, true, sizes::NONE, 0);
+        let kind = |r: Row| if Path::new(r.path()).is_file() { Row::new(r.name(), r.path(), false, 0, 0).of_kind(&ending(r.path())) } else { r };
         let mut out: Vec<Row> = pins(crate::config::Config::load().places.as_deref()).into_iter().map(|(n, p)| kind(folder(n, p))).collect();
-        out.extend(drives().into_iter().map(|d| Row { ext: "drive".into(), ..folder(d.name, d.path) }));
+        out.extend(drives().into_iter().map(|d| folder(d.name, d.path).of_kind("drive")));
         out.extend(recent());
         return Ok(out);
     }
@@ -255,6 +343,11 @@ pub fn list(path: &str, hidden: bool) -> Result<Vec<Row>, String> {
     }
     if beyond::is(path) {
         return beyond::list(path);
+    }
+    if let Some(mut rows) = at_once(path, hidden) {
+        // A list that grew has room for up to twice as many.
+        rows.shrink_to_fit();
+        return Ok(rows);
     }
     let all = std::fs::read_dir(path);
     if all.is_err()
@@ -272,23 +365,47 @@ pub fn list(path: &str, hidden: bool) -> Result<Vec<Row>, String> {
 }
 
 /// The rows of a folder, read before there is a window to tell.
-pub type Ahead = std::sync::mpsc::Receiver<Result<Vec<Row>, String>>;
+pub type Ahead = std::sync::mpsc::Receiver<Listed>;
+
+/// The rows of a folder, and how they were sorted where they were read.
+pub type Listed = (Result<Vec<Row>, String>, Order);
 
 pub fn ahead(path: &str) -> Ahead {
     let (send, get) = std::sync::mpsc::channel();
     let path = path.to_string();
     std::thread::spawn(move || {
-        let mut rows = list(&path, super::page::flag("Hidden"));
-        if let (Ok(rows), true) = (&mut rows, path != HOME) {
-            sort(rows, 0, false, true);
-        }
-        send.send(rows)
+        let conf = config::Config::load();
+        let v = super::page::view(&path, &conf);
+        let all = listed(&path, super::page::flag("Hidden"), (v.by, v.down, conf.folders_first));
+        super::mark("folder read");
+        send.send(all)
     });
     get
 }
 
-pub fn read(path: String, hidden: bool, turn: u64, post: Post) {
-    std::thread::spawn(move || post.give(Got::Rows(turn, list(&path, hidden))));
+/// What a list is sorted by, whether from the last to the first, and whether folders come before files.
+pub type Order = (usize, bool, bool);
+
+/// Sorted here already: of many thousands that would hold up the window.
+pub fn listed(path: &str, hidden: bool, order: Order) -> Listed {
+    in_order(path, list(path, hidden), order)
+}
+
+fn in_order(path: &str, mut rows: Result<Vec<Row>, String>, order: Order) -> Listed {
+    if let (Ok(rows), true) = (&mut rows, path != HOME) {
+        sort(rows, order.0, order.1, order.2);
+    }
+    (rows, order)
+}
+
+/// Nothing comes when `now` is not `turn` anymore: one has gone on to another folder by then.
+pub fn read(path: String, hidden: bool, (by, down): (usize, bool), turn: u64, now: Arc<AtomicU64>, post: Post) {
+    std::thread::spawn(move || {
+        let rows = list(&path, hidden);
+        if now.load(Relaxed) == turn {
+            post.give(Got::Rows(turn, in_order(&path, rows, (by, down, config::Config::load().folders_first))));
+        }
+    });
 }
 
 pub fn read_drives(post: Post) {
@@ -336,9 +453,9 @@ pub fn search(path: String, words: String, hidden: bool, turn: u64, now: Arc<Ato
                 let Some(r) = row(&e, hidden) else { continue };
                 // Not through links, which may lead round in a circle.
                 if r.dir && e.metadata().is_ok_and(|m| m.file_attributes() & 0x400 == 0) {
-                    left.push_back(r.path.clone());
+                    left.push_back(r.path().to_string());
                 }
-                if matches(&query, &root, &r, false) && !(first && folder == r.path) {
+                if matches(&query, &root, &r, false) && !(first && folder == r.path()) {
                     found.push(r);
                     count += 1;
                 }
@@ -384,8 +501,8 @@ fn indexed(path: &str, words: &str, hidden: bool, active: &impl Fn() -> bool, gi
 /// Adds what was found and is not there yet. False when that is nothing.
 pub fn join(rows: &mut Vec<Row>, found: Vec<Row>) -> bool {
     let new: Vec<bool> = {
-        let mut had: std::collections::HashSet<&str> = rows.iter().map(|r| r.path.as_str()).collect();
-        found.iter().map(|r| had.insert(&r.path)).collect()
+        let mut had: std::collections::HashSet<&str> = rows.iter().map(|r| r.path()).collect();
+        found.iter().map(|r| had.insert(r.path())).collect()
     };
     let before = rows.len();
     rows.extend(found.into_iter().zip(new).filter(|f| f.1).map(|f| f.0));
@@ -406,40 +523,121 @@ pub fn asked_for(rows: &[Row], order: Vec<usize>, words: &seek::Query, root: &st
 /// Whether a row found below `root` is what the words ask for: by its name, the folders it is in, its kind
 /// and when it was changed.
 pub fn matches(query: &seek::Query, root: &str, r: &Row, wrong: bool) -> bool {
-    let below = r.path.get(root.len()..).filter(|_| r.path.starts_with(root)).unwrap_or(&r.path);
+    let below = r.path().get(root.len()..).filter(|_| r.path().starts_with(root)).unwrap_or(r.path());
     let below = below.rsplit_once('\\').map_or("", |p| p.0);
     // From the disk's count of time to the index's.
     let time = (r.date / 10_000_000).saturating_sub(11_644_473_600).min(u64::from(u32::MAX)) as u32;
-    if wrong { query.nearly(&r.name, below, r.dir, time) } else { query.matches(&r.name, below, r.dir, time) }
+    if wrong { query.nearly(r.name(), below, r.dir, time) } else { query.matches(r.name(), below, r.dir, time) }
 }
 
-/// Folders first; numbers in names count as numbers, as Windows has it.
+/// From how many on a list is sorted on several threads: for fewer, starting them takes longer than they save.
+const MANY: usize = 4096;
+
+/// Folders first; numbers in names count as numbers, as Windows has it. What is the same stays in the order it had.
 pub fn sort(rows: &mut [Row], by: usize, down: bool, folders_first: bool) {
-    let ages = Ages::now();
-    // Each name as Windows wants it, made once: a sort asks for each many times.
-    let mut all: Vec<(HSTRING, &mut Row)> = rows.iter_mut().map(|r| (HSTRING::from(&r.name), r)).collect();
-    let order = |(x, a): &(HSTRING, &mut Row), (y, b): &(HSTRING, &mut Row)| {
-        // SAFETY: two strings that outlive the call.
-        let names = || unsafe { StrCmpLogicalW(x, y) }.cmp(&0);
+    let lanes = if rows.len() < MANY { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2).min(4)) };
+    let Some(mut order) = ranked(rows, (by, down, folders_first), lanes) else { return };
+    // Each goes to its place by way of the one that lay there, so that no second list is needed.
+    for i in 0..order.len() {
+        let mut to = i;
+        while order[to] as usize != i {
+            let from = std::mem::replace(&mut order[to], to as u32) as usize;
+            rows.swap(to, from);
+            to = from;
+        }
+        order[to] = to as u32;
+    }
+}
+
+/// Which row comes at which place, worked out on so many threads. None where they are in order already, as they mostly are.
+fn ranked(rows: &[Row], (by, down, folders_first): Order, lanes: usize) -> Option<Vec<u32>> {
+    let (ages, size) = (Ages::now(), rows.len().div_ceil(lanes).max(1));
+    // Each name as Windows wants it, made once and one behind the other: a sort asks for each many times.
+    let told = |part: &[Row]| {
+        let mut words = Vec::with_capacity(part.iter().map(|r| r.name().len() + 1).sum());
+        let at: Vec<usize> = part.iter().map(|r| (words.len(), words.extend(r.name().encode_utf16().chain([0]))).0).collect();
+        (words, at)
+    };
+    let names: Vec<(Vec<u16>, Vec<usize>)> = on_lanes(rows.chunks(size), told);
+    let name = |i: usize| {
+        let (words, at) = &names[i / size];
+        PCWSTR(words[at[i % size]..].as_ptr())
+    };
+    let compare = |&x: &u32, &y: &u32| {
+        let (x, y) = (x as usize, y as usize);
+        let (a, b) = (&rows[x], &rows[y]);
+        // SAFETY: two strings that end in a zero and outlive the call.
+        let names = || unsafe { StrCmpLogicalW(name(x), name(y)) }.cmp(&0);
         let order = match by {
             1 => a.date.cmp(&b.date).then_with(names),
-            2 => a.ext.cmp(&b.ext).then_with(names),
+            2 => a.ext().cmp(b.ext()).then_with(names),
             3 => a.bytes().cmp(&b.bytes()).then_with(names),
             _ => names(),
         };
         // By date the days come first, and the folders of each before its files.
         let part = if by == 1 { ages.of(b.date).cmp(&ages.of(a.date)) } else { Ordering::Equal };
         let part = if down { part.reverse() } else { part };
-        part.then((folders_first && b.dir).cmp(&(folders_first && a.dir))).then(if down { order.reverse() } else { order })
+        part.then((folders_first && b.dir).cmp(&(folders_first && a.dir))).then(if down { order.reverse() } else { order }).then(x.cmp(&y))
     };
-    // Mostly they are in order already.
-    if all.is_sorted_by(|a, b| order(a, b) != Ordering::Greater) {
-        return;
+    // Folders before files is told without a look at any name.
+    let compare = |x: &u32, y: &u32| {
+        let (a, b) = (rows[*x as usize].dir, rows[*y as usize].dir);
+        if folders_first && by != 1 && a != b { b.cmp(&a) } else { compare(x, y) }
+    };
+    let mut order: Vec<u32> = (0..rows.len() as u32).collect();
+    let fine = on_lanes((0..rows.len()).step_by(size), |at| order[at..(at + size + 1).min(rows.len())].is_sorted_by(|a, b| compare(a, b).is_lt()));
+    if fine.into_iter().all(|f| f) {
+        return None;
     }
-    all.sort_by(order);
-    let sorted: Vec<Row> = all.into_iter().map(|(_, r)| std::mem::take(r)).collect();
-    for (to, row) in rows.iter_mut().zip(sorted) {
-        *to = row;
+    // Should Windows ever contradict itself about some names, the order is odd, and no more than that.
+    on_lanes(order.chunks_mut(size), |part| drop(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| part.sort_by(compare)))));
+    let (mut run, mut to) = (size, vec![0; order.len()]);
+    while run < order.len() {
+        let pairs = order.len().div_ceil(run * 2);
+        let mut jobs = Vec::new();
+        for (from, to) in order.chunks(run * 2).zip(to.chunks_mut(run * 2)) {
+            let (mut a, mut b) = from.split_at(run.min(from.len()));
+            let mut to = to;
+            for left in (1..=lanes.div_ceil(pairs)).rev() {
+                let n = to.len() / left;
+                let k = cut(a, b, n, &compare);
+                let (now, rest) = to.split_at_mut(n);
+                jobs.push((&a[..k], &b[..n - k], now));
+                (a, b, to) = (&a[k..], &b[n - k..], rest);
+            }
+        }
+        on_lanes(jobs.into_iter(), |(a, b, to)| merge(a, b, to, &compare));
+        std::mem::swap(&mut order, &mut to);
+        run *= 2;
+    }
+    Some(order)
+}
+
+/// Does the first of these here and each other one on a thread of its own, and gives what comes of them in their order.
+fn on_lanes<T: Send, R: Send>(mut all: impl Iterator<Item = T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let work = &work;
+    let Some(first) = all.next() else { return Vec::new() };
+    std::thread::scope(|s| {
+        let others: Vec<_> = all.map(|t| s.spawn(move || work(t))).collect();
+        std::iter::once(work(first)).chain(others.into_iter().map(|t| t.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))).collect()
+    })
+}
+
+/// How many of the first `n` of both lists together are from `a`.
+fn cut(a: &[u32], b: &[u32], n: usize, compare: &impl Fn(&u32, &u32) -> Ordering) -> usize {
+    let (mut low, mut high) = (n.saturating_sub(b.len()), n.min(a.len()));
+    while low < high {
+        let k = (low + high) / 2;
+        if compare(&a[k], &b[n - k - 1]).is_lt() { low = k + 1 } else { high = k }
+    }
+    low
+}
+
+fn merge<'a>(mut a: &'a [u32], mut b: &'a [u32], to: &mut [u32], compare: &impl Fn(&u32, &u32) -> Ordering) {
+    for to in to {
+        let from = if b.is_empty() || !a.is_empty() && compare(&a[0], &b[0]).is_lt() { &mut a } else { &mut b };
+        *to = from[0];
+        *from = &from[1..];
     }
 }
 
@@ -450,15 +648,15 @@ pub fn nearest(rows: &[Row], query: &str) -> Vec<usize> {
     let mut all: Vec<usize> = (0..rows.len()).collect();
     all.sort_by_cached_key(|i| {
         let r = &rows[*i];
-        let name = seek::fold(&r.name);
+        let name = seek::fold(r.name());
         let rest = name.strip_prefix(query.as_str());
         let far = match rest {
             Some("") => 0,
-            Some(rest) if !r.dir && rest.strip_prefix('.').is_some_and(|e| e == r.ext) => 0,
+            Some(rest) if !r.dir && rest.strip_prefix('.').is_some_and(|e| e == r.ext()) => 0,
             Some(_) => 1,
             None => 2,
         };
-        (far, if far == 0 { r.path.matches('\\').count() } else { 0 })
+        (far, if far == 0 { r.path().matches('\\').count() } else { 0 })
     });
     all
 }
@@ -534,87 +732,154 @@ pub fn face(r: &Row) -> String {
         "exe", "lnk", "url", "ico", "msi", "appref-ms", "png", "jpg", "jpeg", "gif", "bmp", "webp", "tif", "tiff", "heic", "avif", "svg", "psd", "mp4", "mkv",
         "mov", "avi", "webm", "wmv", "m4v", "mp3", "flac", "pdf",
     ];
-    if r.ext == "drive" || OWN.contains(&r.ext.as_str()) || r.dir && r.date == 0 {
-        r.path.clone()
+    if r.ext() == "drive" || OWN.contains(&r.ext()) || r.dir && r.date == 0 {
+        r.path().to_string()
     } else if r.dir {
         "folder".into()
     } else {
-        format!(".{}", r.ext)
+        format!(".{}", r.ext())
     }
 }
 
-/// Threads that fetch faces, the last one asked for first: that is what the user looks at.
-pub struct Faces {
-    todo: Arc<(Mutex<(Vec<(String, String)>, bool)>, Condvar)>,
+/// What is still to be fetched.
+#[derive(Default)]
+struct Todo {
+    /// Its key, its path, and the frame it was asked for in.
+    faces: Vec<(String, String, u64)>,
+    /// Photos we read ourselves, which Windows is to know when they are looked at again.
+    learn: Vec<String>,
+    helpers: usize,
+    over: bool,
 }
+
+/// Threads that fetch faces. Where many are asked for some more come, and go when there is nothing left.
+pub struct Faces {
+    todo: Arc<(Mutex<Todo>, Condvar)>,
+    post: Post,
+    px: i32,
+}
+
+/// Threads there are always, and as many again at most to help.
+const HANDS: usize = 3;
 
 impl Faces {
     pub fn new(post: Post, px: i32) -> Self {
-        let todo = Arc::new((Mutex::new((Vec::<(String, String)>::new(), true)), Condvar::new()));
-        for i in 0..3 {
-            let (todo, post) = (todo.clone(), post.clone());
-            let _ = std::thread::Builder::new().name(format!("faces {i}")).spawn(move || {
-                // SAFETY: COM of this thread, balanced below.
-                unsafe {
-                    let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-                    let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-                }
-                let (lock, wake) = &*todo;
-                loop {
-                    let next = {
-                        let Ok(mut list) = lock.lock() else { break };
-                        while list.0.is_empty() && list.1 {
-                            list = match wake.wait(list) {
-                                Ok(l) => l,
-                                Err(_) => return,
-                            };
-                        }
-                        if !list.1 {
-                            break;
-                        }
-                        list.0.pop()
-                    };
-                    let Some((key, path)) = next else { continue };
-                    // Of a folder or a program the icon is asked for alone: its picture takes long.
-                    let plain = matches!(ending(&path).as_str(), "" | "exe" | "lnk" | "url" | "ico" | "msi");
-                    // In an archive only its picture is asked for: its kind has an icon already.
-                    if !plain && super::zip::inside::split(&path).is_some_and(|s| !s.1.is_empty()) {
-                        let lent = super::zip::inside::lend(&path);
-                        post.give(Got::Icon(key, lent.and_then(|l| shelldata::icons::thumb_for_path(&l.path, px))));
-                        continue;
-                    }
-                    let image = (!plain).then(|| shelldata::icons::thumb_for_path(&path, px)).flatten().or_else(|| shelldata::icons::icon_for_path(&path, px));
-                    post.give(Got::Icon(key, image));
-                }
-                // SAFETY: as above.
-                unsafe { CoUninitialize() };
-            });
-        }
-        Self { todo }
+        let faces = Self { todo: Arc::default(), post, px };
+        (0..HANDS).for_each(|i| faces.hand(Some(i)));
+        faces
     }
 
-    pub fn ask(&self, key: String, path: String) {
-        if let Ok(mut list) = self.todo.0.lock() {
-            list.0.push((key, path));
+    /// One more thread: a helper where it has no number.
+    fn hand(&self, number: Option<usize>) {
+        let (todo, post, px) = (self.todo.clone(), self.post.clone(), self.px);
+        let name = number.map_or("faces more".into(), |i| format!("faces {i}"));
+        let begun = std::thread::Builder::new().name(name).spawn(move || {
+            // SAFETY: COM of this thread, balanced below.
+            unsafe {
+                let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+            }
+            while let Some(next) = Self::next(&todo, number) {
+                match next {
+                    Next::Face(key, path) => {
+                        let image = Self::fetch(&todo, &path, px);
+                        post.give(Got::Icon(key, image));
+                    }
+                    Next::Learn(path) => drop(shelldata::icons::thumb_for_path(&path, px)),
+                }
+            }
+            // SAFETY: as above.
+            unsafe { CoUninitialize() };
+        });
+        if begun.is_err() && number.is_none() && let Ok(mut t) = self.todo.0.lock() {
+            t.helpers -= 1;
+        }
+    }
+
+    /// Waits for something to do. None: this thread is not needed any more.
+    fn next((lock, wake): &(Mutex<Todo>, Condvar), number: Option<usize>) -> Option<Next> {
+        let mut t = lock.lock().ok()?;
+        loop {
+            if t.over {
+                return None;
+            }
+            // The last frame first, which is what the user looks at, and that from its top.
+            let last = t.faces.last().map(|f| f.2);
+            if let Some(first) = t.faces.iter().position(|f| Some(f.2) == last) {
+                let (key, path, _) = t.faces.remove(first);
+                return Some(Next::Face(key, path));
+            }
+            if number.is_none() {
+                t.helpers -= 1;
+                return None;
+            }
+            // One of them alone, and only when nobody waits for a face.
+            if number == Some(0) && let Some(path) = t.learn.pop() {
+                return Some(Next::Learn(path));
+            }
+            t = wake.wait(t).ok()?;
+        }
+    }
+
+    fn fetch(todo: &(Mutex<Todo>, Condvar), path: &str, px: i32) -> Option<shelldata::Image> {
+        let kind = ending(path);
+        // Of a folder or a program the icon is asked for alone: its picture takes long.
+        let plain = matches!(kind.as_str(), "" | "exe" | "lnk" | "url" | "ico" | "msi");
+        // In an archive only its picture is asked for: its kind has an icon already.
+        if !plain && super::zip::inside::split(path).is_some_and(|s| !s.1.is_empty()) {
+            let lent = super::zip::inside::lend(path);
+            return lent.and_then(|l| shelldata::icons::thumb_for_path(&l.path, px));
+        }
+        // Windows makes the pictures of photos one after another, whoever asks. We read several at once.
+        if matches!(kind.as_str(), "jpg" | "jpeg" | "png") {
+            if let Some(known) = shelldata::icons::known_thumb(path, px) {
+                return Some(known);
+            }
+            if let Some(ours) = shelldata::photo::small(path, px.max(1) as u32) {
+                if let Ok(mut t) = todo.0.lock() {
+                    t.learn.push(path.to_string());
+                }
+                // Not one, but all: the first of them may be the only one that does this.
+                todo.1.notify_all();
+                return Some(ours);
+            }
+        }
+        (!plain).then(|| shelldata::icons::thumb_for_path(path, px)).flatten().or_else(|| shelldata::icons::icon_for_path(path, px))
+    }
+
+    pub fn ask(&self, key: String, path: String, frame: u64) {
+        let mut more = false;
+        if let Ok(mut t) = self.todo.0.lock() {
+            t.faces.push((key, path, frame));
+            more = t.faces.len() > 2 * HANDS && t.helpers < HANDS;
+            t.helpers += usize::from(more);
         }
         self.todo.1.notify_one();
+        if more {
+            self.hand(None);
+        }
     }
 
     /// Drops what is not among these any more, and tells which: rows that were scrolled past.
     pub fn only(&self, keys: &HashSet<String>) -> Vec<String> {
-        self.todo.0.lock().map(|mut l| l.0.extract_if(.., |j| !keys.contains(&j.0)).map(|j| j.0).collect()).unwrap_or_default()
+        self.todo.0.lock().map(|mut t| t.faces.extract_if(.., |j| !keys.contains(&j.0)).map(|j| j.0).collect()).unwrap_or_default()
     }
 
     /// The user went on: what was not fetched yet is not needed. Gives what was dropped.
     pub fn forget(&self) -> Vec<String> {
-        self.todo.0.lock().map(|mut l| l.0.drain(..).map(|j| j.0).collect()).unwrap_or_default()
+        self.todo.0.lock().map(|mut t| t.faces.drain(..).map(|j| j.0).collect()).unwrap_or_default()
     }
+}
+
+enum Next {
+    Face(String, String),
+    Learn(String),
 }
 
 impl Drop for Faces {
     fn drop(&mut self) {
         if let Ok(mut list) = self.todo.0.lock() {
-            list.1 = false;
+            list.over = true;
         }
         self.todo.1.notify_all();
     }
@@ -668,14 +933,72 @@ impl Drop for Watch {
 mod tests {
     use super::*;
 
+    /// MENISCUS_PHOTOS: a folder with photos Windows has not seen. A page of them, asked for at once.
+    #[test]
+    #[ignore = "a measurement"]
+    fn a_page_of_photos() {
+        let top = std::env::var("MENISCUS_PHOTOS").unwrap();
+        let all: Vec<_> = std::fs::read_dir(top).unwrap().flatten().map(|f| f.path().to_string_lossy().into_owned()).collect();
+        let (send, got) = std::sync::mpsc::channel();
+        let faces = Faces::new(Post { to: 0, send }, 64);
+        for what in ["new", "seen just now"] {
+            let t = std::time::Instant::now();
+            all.iter().for_each(|p| faces.ask(p.clone(), p.clone(), 0));
+            let mut at = Vec::new();
+            for _ in &all {
+                let Ok(Got::Icon(_, image)) = got.recv() else { panic!() };
+                assert!(image.is_some());
+                at.push(t.elapsed().as_millis());
+            }
+            println!("{} photos, {what}: the first after {} ms, half {}, all {}", all.len(), at[0], at[at.len() / 2], at[at.len() - 1]);
+        }
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        let t = std::time::Instant::now();
+        all.iter().for_each(|p| faces.ask(p.clone(), p.clone(), 0));
+        all.iter().for_each(|_| drop(got.recv()));
+        println!("2 s later: all {}", t.elapsed().as_millis());
+    }
+
+    #[test]
+    fn what_is_looked_at_comes_first_and_from_the_top() {
+        let todo = (Mutex::new(Todo::default()), Condvar::new());
+        for (key, frame) in [("a", 1), ("b", 1), ("c", 2), ("d", 2)] {
+            todo.0.lock().unwrap().faces.push((key.into(), String::new(), frame));
+        }
+        let order: String = (0..4).map(|_| if let Some(Next::Face(key, _)) = Faces::next(&todo, Some(1)) { key } else { "?".into() }).collect();
+        assert_eq!(order, "cdab");
+    }
+
+    #[test]
+    fn helpers_come_for_many_and_go() {
+        let (send, got) = std::sync::mpsc::channel();
+        let faces = Faces::new(Post { to: 0, send }, 32);
+        let one = std::env::current_exe().unwrap().to_string_lossy().into_owned();
+        for _ in 0..3 {
+            (0..60).for_each(|i| faces.ask(format!("{i}"), one.clone(), 0));
+            let mut keys: Vec<_> = (0..60).map(|_| got.recv_timeout(std::time::Duration::from_secs(20)).map(|g| if let Got::Icon(k, _) = g { k } else { String::new() }).unwrap()).collect();
+            keys.sort();
+            keys.dedup();
+            assert_eq!(keys.len(), 60);
+            assert!(faces.todo.0.lock().unwrap().helpers <= HANDS);
+        }
+        for _ in 0..200 {
+            if faces.todo.0.lock().unwrap().helpers == 0 {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        panic!("a helper stayed");
+    }
+
     #[test]
     fn what_was_looked_for_comes_first() {
         let row = |path: &str, dir| {
             let name = path.rsplit('\\').next().unwrap_or_default().to_string();
-            Row { ext: if dir { String::new() } else { ending(&name) }, name, path: path.into(), dir, size: 0, date: 0 }
+            Row::new(&name, path, dir, 0, 0)
         };
         let all = vec![row(r"C:\w\amd64_notepad", true), row(r"C:\w\old\Notepad.exe", false), row(r"C:\w\Notepad.exe", false), row(r"C:\w\notepad++.lnk", false)];
-        assert_eq!(nearest(&all, "notepad").iter().map(|i| all[*i].path.as_str()).collect::<Vec<_>>(), [r"C:\w\Notepad.exe", r"C:\w\old\Notepad.exe", r"C:\w\notepad++.lnk", r"C:\w\amd64_notepad"]);
+        assert_eq!(nearest(&all, "notepad").iter().map(|i| all[*i].path()).collect::<Vec<_>>(), [r"C:\w\Notepad.exe", r"C:\w\old\Notepad.exe", r"C:\w\notepad++.lnk", r"C:\w\amd64_notepad"]);
     }
 
     #[test]
@@ -683,7 +1006,7 @@ mod tests {
         let mut all = vec![row("a.txt", false, 1)];
         assert!(!join(&mut all, vec![row("a.txt", false, 1)]));
         assert!(join(&mut all, vec![row("b.txt", false, 1), row("a.txt", false, 1), row("b.txt", false, 1)]));
-        assert_eq!(all.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["a.txt", "b.txt"]);
+        assert_eq!(all.iter().map(|r| r.name()).collect::<Vec<_>>(), ["a.txt", "b.txt"]);
         let narrowed = |words: &str| asked_for(&all, vec![1, 0], &seek::Query::new(words, seek::Clock::now()), "");
         assert_eq!((narrowed(""), narrowed("a"), narrowed("zzzzzz")), (vec![1, 0], vec![0], vec![]));
     }
@@ -692,23 +1015,141 @@ mod tests {
     fn a_search_is_narrowed_by_the_same_words() {
         let found = |words: &str, path: &str, wrong| {
             let q = seek::Query::new(words, seek::Clock::now());
-            matches(&q, r"C:\me", &Row { path: path.into(), ..row(path.rsplit('\\').next().unwrap(), false, 0) }, wrong)
+            matches(&q, r"C:\me", &Row::new(path.rsplit('\\').next().unwrap(), path, false, 0, 0), wrong)
         };
         assert!(found("invoice 2024", r"C:\me\2024\Invoice.pdf", false) && !found("invoice me", r"C:\me\a\Invoice.pdf", false));
         assert!(!found("invocie", r"C:\me\Invoice.pdf", false) && found("invocie", r"C:\me\Invoice.pdf", true));
     }
 
+    #[test]
+    fn a_row_says_what_it_was_told() {
+        for (name, path, ext) in [("a.txt", r"C:\x\a.txt", "txt"), ("A.TXT", r"C:\x\A.TXT", "txt"), ("Ä.ÄÖ", r"C:\x\Ä.ÄÖ", "äö"), ("Disk (C:)", r"C:\", ""), ("was.PNG", r"D:\$R12.PNG", "png"), (".git", r"C:\.git", ""), ("x.", r"C:\x.", ""), ("", "", "")] {
+            let r = Row::new(name, path, false, 1, 2);
+            assert_eq!((r.name(), r.path(), r.ext()), (name, path, ext));
+            assert_eq!(r.ext(), ending(name));
+            let r = r.of_kind("drive");
+            assert_eq!((r.name(), r.path(), r.ext()), (name, path, "drive"));
+            assert_eq!(Row::new(name, path, true, 1, 2).ext(), "");
+            assert_eq!((r.moved("b.c", r"C:\b.c").ext(), r.moved("b.c", r"C:\b.c").size), ("c", 1));
+        }
+    }
+
     fn row(name: &str, dir: bool, size: u64) -> Row {
-        Row { name: name.into(), path: name.into(), dir, size, date: size, ext: ending(name) }
+        Row::new(name, name, dir, size, size)
     }
 
     #[test]
     fn folders_come_first_and_numbers_count() {
         let mut all = vec![row("b10.txt", false, 1), row("b2.txt", false, 9), row("z", true, 0), row("a.png", false, 5)];
         sort(&mut all, 0, false, true);
-        assert_eq!(all.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["z", "a.png", "b2.txt", "b10.txt"]);
+        assert_eq!(all.iter().map(|r| r.name()).collect::<Vec<_>>(), ["z", "a.png", "b2.txt", "b10.txt"]);
         sort(&mut all, 3, true, true);
-        assert_eq!(all.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["z", "b2.txt", "a.png", "b10.txt"]);
+        assert_eq!(all.iter().map(|r| r.name()).collect::<Vec<_>>(), ["z", "b2.txt", "a.png", "b10.txt"]);
+    }
+
+    /// As it was done on one thread: what `sort` is held against.
+    fn plain_sort(rows: &mut [Row], by: usize, down: bool, folders_first: bool) {
+        let ages = Ages::now();
+        // Each name as Windows wants it, made once: a sort asks for each many times.
+        let mut all: Vec<(HSTRING, &mut Row)> = rows.iter_mut().map(|r| (HSTRING::from(r.name()), r)).collect();
+        let order = |(x, a): &(HSTRING, &mut Row), (y, b): &(HSTRING, &mut Row)| {
+            // SAFETY: two strings that outlive the call.
+            let names = || unsafe { StrCmpLogicalW(x, y) }.cmp(&0);
+            let order = match by {
+                1 => a.date.cmp(&b.date).then_with(names),
+                2 => a.ext().cmp(b.ext()).then_with(names),
+                3 => a.bytes().cmp(&b.bytes()).then_with(names),
+                _ => names(),
+            };
+            // By date the days come first, and the folders of each before its files.
+            let part = if by == 1 { ages.of(b.date).cmp(&ages.of(a.date)) } else { Ordering::Equal };
+            let part = if down { part.reverse() } else { part };
+            part.then((folders_first && b.dir).cmp(&(folders_first && a.dir))).then(if down { order.reverse() } else { order })
+        };
+        // Mostly they are in order already.
+        if all.is_sorted_by(|a, b| order(a, b) != Ordering::Greater) {
+            return;
+        }
+        all.sort_by(order);
+        let sorted: Vec<Row> = all.into_iter().map(|(_, r)| std::mem::take(r)).collect();
+        for (to, row) in rows.iter_mut().zip(sorted) {
+            *to = row;
+        }
+    }
+
+    /// Names of many kinds, some of them twice, in no order.
+    fn many(n: usize) -> Vec<Row> {
+        let stems = ["Part", "archive", "äöß", "Project", "Café", "日本語", "001", "🪐", "project", "a-b", "a b", "IMG_", "", "ß", "00", "x.y"];
+        let mut seed = 7u64;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 33) % n
+        };
+        let now = ages::now();
+        (0..n)
+            .map(|i| {
+                let name = format!("{}{}{}", stems[next(16) as usize], next(n as u64 / 2 + 1), [".txt", ".PNG", "", ".tar.gz"][next(4) as usize]);
+                // Where it lay is told by its path.
+                Row::new(&name, &format!("{i}:"), next(9) == 0, next(50), now - next(500) * 86_400 * 10_000_000)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn on_several_threads_the_order_is_the_same() {
+        for (n, lanes) in [(0, 1), (1, 1), (2, 2), (3, 4), (5, 4), (900, 1), (900, 2), (901, 3), (902, 4), (903, 7), (MANY + 3, 4)] {
+            let rows = many(n);
+            for by in 0..4 {
+                for (down, first) in [(false, true), (true, true), (false, false), (true, false)] {
+                    let (mut want, mut got) = (rows.clone(), rows.clone());
+                    plain_sort(&mut want, by, down, first);
+                    let order = ranked(&rows, (by, down, first), lanes);
+                    assert!(order.iter().flatten().map(|i| &rows[*i as usize]).eq(want.iter().filter(|_| order.is_some())), "{n} by {by} on {lanes}");
+                    sort(&mut got, by, down, first);
+                    assert!(got == want, "{n} by {by}, down {down}, folders first {first}");
+                    assert!(ranked(&got, (by, down, first), lanes).is_none());
+                }
+            }
+        }
+    }
+
+    /// Reading and sorting folders of many files: `cargo test -- --ignored --nocapture sorting`.
+    #[test]
+    #[ignore = "a measurement"]
+    fn sorting() {
+        let top = std::env::temp_dir().join(format!("meniscus-sorting-{}", std::process::id()));
+        let time = |f: &mut dyn FnMut()| {
+            let t = std::time::Instant::now();
+            f();
+            t.elapsed().as_secs_f64() * 1000.0
+        };
+        let middle = |mut all: Vec<f64>| {
+            all.sort_by(f64::total_cmp);
+            all[all.len() / 2]
+        };
+        for n in [200, 1000, 3000, 4500, 10_000, 100_000] {
+            let at = top.join(n.to_string());
+            std::fs::create_dir_all(&at).unwrap();
+            (0..n).for_each(|i| drop(std::fs::File::create(at.join(format!("file {i}.txt"))).unwrap()));
+            let path = at.to_string_lossy().into_owned();
+            let mut all: [Vec<f64>; 7] = Default::default();
+            for _ in 0..if n > 50_000 { 9 } else { 31 } {
+                let mut rows = Vec::new();
+                all[0].push(time(&mut || rows = list(&path, false).unwrap()));
+                let mixed = many(n);
+                let (mut a, mut b, mut c, mut d) = (rows.clone(), rows, mixed.clone(), mixed);
+                all[1].push(time(&mut || plain_sort(&mut a, 0, false, true)));
+                all[2].push(time(&mut || sort(&mut b, 0, false, true)));
+                all[3].push(time(&mut || plain_sort(&mut a, 0, false, true)));
+                all[4].push(time(&mut || sort(&mut b, 0, false, true)));
+                all[5].push(time(&mut || plain_sort(&mut c, 0, false, true)));
+                all[6].push(time(&mut || sort(&mut d, 0, false, true)));
+                assert!(a == b && c == d);
+            }
+            let [read, a, b, c, d, e, f] = all.map(middle);
+            println!("{n:6}: read {read:.2} ms; numbered {a:.2} now {b:.2}; in order already {c:.2} now {d:.2}; mixed {e:.2} now {f:.2}");
+        }
+        std::fs::remove_dir_all(top).unwrap();
     }
 
     /// How long the icons of the first page take: `cargo test -- --ignored --nocapture faces`.
@@ -719,8 +1160,8 @@ mod tests {
         unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED); }
         for r in list(HOME, false).unwrap() {
             let t = std::time::Instant::now();
-            let found = shelldata::icons::icon_for_path(&r.path, 64).is_some();
-            println!("{:?} {found} {}", t.elapsed(), r.name);
+            let found = shelldata::icons::icon_for_path(r.path(), 64).is_some();
+            println!("{:?} {found} {}", t.elapsed(), r.name());
         }
     }
 
@@ -728,7 +1169,7 @@ mod tests {
     #[test]
     #[ignore]
     fn faces_at_once() {
-        let paths: Vec<_> = list(HOME, false).unwrap().into_iter().map(|r| r.path).collect();
+        let paths: Vec<_> = list(HOME, false).unwrap().into_iter().map(|r| r.path().to_string()).collect();
         let missing: usize = std::thread::scope(|s| {
             let all: Vec<_> = (0..4)
                 .map(|_| {
@@ -758,7 +1199,7 @@ mod tests {
                 let (mut n, mut first, mut known) = (0, None, t.elapsed());
                 while let Ok(Got::Found(_, rows)) = get.recv() {
                     n += rows.len();
-                    if rows.iter().any(|r| !r.path.contains("WinSxS")) {
+                    if rows.iter().any(|r| !r.path().contains("WinSxS")) {
                         known = t.elapsed();
                     }
                     first.get_or_insert_with(|| t.elapsed());
@@ -805,10 +1246,69 @@ mod tests {
         assert_eq!(said(t, now + 30 * 86_400 * 10_000_000, 0, true), whole);
     }
 
+    /// What a list of 100,000 files takes of the memory only this process has, and how long reading it takes, beside
+    /// how both were before where MENISCUS_OLD is set: `cargo test -- --ignored --nocapture weight_of_a_list`. A process
+    /// each, for what one gives back the other takes.
+    #[test]
+    #[ignore = "a measurement"]
+    fn weight_of_a_list() {
+        use windows::Win32::System::ProcessStatus::*;
+        let private = || {
+            let mut m = PROCESS_MEMORY_COUNTERS_EX2::default();
+            // SAFETY: fills a local of the size it is given.
+            unsafe { GetProcessMemoryInfo(GetCurrentProcess(), (&raw mut m).cast(), size_of_val(&m) as u32) }.unwrap();
+            m.PrivateUsage
+        };
+        let top = std::env::temp_dir().join(format!("meniscus-weight-{}", std::process::id()));
+        std::fs::create_dir_all(&top).unwrap();
+        (0..100_000).for_each(|i| drop(std::fs::File::create(top.join(format!("file {i}.txt"))).unwrap()));
+        let path = top.to_string_lossy().into_owned();
+        type Old = (String, String, String, u64, u64, bool);
+        let old = |e: std::fs::DirEntry| -> Old {
+            let (m, name) = (e.metadata().unwrap(), e.file_name().to_string_lossy().into_owned());
+            (ending(&name), e.path().to_string_lossy().into_owned(), name, m.file_size(), m.last_write_time(), false)
+        };
+        let (from, t) = (private(), std::time::Instant::now());
+        let report = |kind: &str, n: usize| println!("{kind}: {n} files, {:.1?}, {} KB", t.elapsed(), (private() - from) >> 10);
+        if std::env::var_os("MENISCUS_OLD").is_some() {
+            let all: Vec<Old> = std::fs::read_dir(&top).unwrap().flatten().map(old).collect();
+            report("before", all.len());
+        } else {
+            let all = list(&path, false).unwrap();
+            report("now", all.len());
+        }
+        std::fs::remove_dir_all(top).unwrap();
+    }
+
+    #[test]
+    fn at_once_it_is_the_same_as_one_by_one() {
+        let top = std::env::temp_dir().join(format!("meniscus-at-once-{}", std::process::id()));
+        std::fs::create_dir_all(&top).unwrap();
+        assert_eq!(at_once(&top.to_string_lossy(), true), Some(Vec::new()));
+        // More than come with one question, and names of every kind.
+        for i in 0..1500 {
+            std::fs::write(top.join(format!("Datei \u{e4}\u{65e5}\u{1fa90} {i}.TXT")), vec![0; i % 7]).unwrap();
+        }
+        std::fs::create_dir(top.join("a folder.d")).unwrap();
+        // Longer than 260 letters.
+        let deep = top.join("d".repeat(120)).join("e".repeat(120));
+        std::fs::create_dir_all(&deep).unwrap();
+        std::fs::write(deep.join("there.png"), "x").unwrap();
+        for at in [top.to_string_lossy().as_ref(), &deep.to_string_lossy(), r"C:\Windows", r"C:\", &std::env::var("USERPROFILE").unwrap()] {
+            for hidden in [false, true] {
+                let one: Vec<Row> = std::fs::read_dir(at).unwrap().flatten().filter_map(|e| super::row(&e, hidden)).collect();
+                assert!(at_once(at, hidden).unwrap() == one, "{}", at.len());
+            }
+        }
+        assert!(at_once(&top.join("a folder.d/none").to_string_lossy(), true).is_none());
+        assert!(at_once(&deep.join("there.png").to_string_lossy(), true).is_none());
+        std::fs::remove_dir_all(top).unwrap();
+    }
+
     #[test]
     fn a_folder_that_is_not_there_says_so() {
         assert!(list(r"C:\no such folder of meniscus", false).is_err());
-        assert!(list(r"C:\Windows", false).unwrap().iter().any(|r| r.dir && r.name.eq_ignore_ascii_case("System32")));
+        assert!(list(r"C:\Windows", false).unwrap().iter().any(|r| r.dir && r.name().eq_ignore_ascii_case("System32")));
     }
 }
 

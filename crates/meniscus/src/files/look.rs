@@ -3,6 +3,7 @@
 
 use super::folder::{self, Got, Post, Row};
 use shelldata::Image;
+use std::borrow::Cow;
 use std::io::Read;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
@@ -33,21 +34,21 @@ pub fn read(row: Row, turn: u64, now: Arc<AtomicU64>, post: Post) {
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
         let mut row = row;
         // Out of an archive it is looked at as a file of its own.
-        if row.size < 200 << 20 && !std::path::Path::new(&row.path).exists() && let Ok(real) = super::zip::inside::out(std::slice::from_ref(&row.path)) {
-            row.path = real.into_iter().next().unwrap_or_default();
+        if row.size < 200 << 20 && !std::path::Path::new(row.path()).exists() && let Ok(real) = super::zip::inside::out(&[row.path().to_string()]) {
+            row = row.moved(row.name(), &real.into_iter().next().unwrap_or_default());
         }
         let still = || now.load(Relaxed) == turn;
         if row.dir {
-            post.give(Got::Look(turn, Seen::Face(shelldata::icons::icon_for_path(&row.path, 256))));
-            let (files, folders, bytes, all) = holds(&row.path, &still);
+            post.give(Got::Look(turn, Seen::Face(shelldata::icons::icon_for_path(row.path(), 256))));
+            let (files, folders, bytes, all) = holds(row.path(), &still);
             if still() {
                 post.give(Got::Look(turn, Seen::Holds(files, folders, bytes, all)));
             }
         } else {
-            let seen = (!plain(&row.ext))
-                .then(|| words(&row.path).map(Seen::Words).or_else(|| shelldata::icons::thumb_for_path(&row.path, PX).map(Seen::Picture)))
+            let seen = (!plain(row.ext()))
+                .then(|| words(row.path()).map(Seen::Words).or_else(|| shelldata::icons::thumb_for_path(row.path(), PX).map(Seen::Picture)))
                 .flatten()
-                .unwrap_or_else(|| Seen::Face(shelldata::icons::icon_for_path(&row.path, 256)));
+                .unwrap_or_else(|| Seen::Face(shelldata::icons::icon_for_path(row.path(), 256)));
             if still() {
                 post.give(Got::Look(turn, seen));
             }
@@ -77,23 +78,23 @@ pub fn beside(mut row: Row, mut real: bool, turn: u64, now: Arc<AtomicU64>, post
         // SAFETY: COM of this thread, balanced below.
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
         // Out of an archive it is lent for as long as the look takes.
-        let lent = (!real && !row.dir && !plain(&row.ext)).then(|| super::zip::inside::lend(&row.path)).flatten();
+        let lent = (!real && !row.dir && !plain(row.ext())).then(|| super::zip::inside::lend(row.path())).flatten();
         if let Some(l) = &lent {
-            (row.path, real) = (l.path.clone(), true);
+            (row, real) = (row.moved(row.name(), &l.path), true);
         }
         // What is only in a cloud stays there: a look must not download it.
-        let here = real && !std::fs::metadata(&row.path).is_ok_and(|m| std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x0044_1000 != 0);
-        let icon = || Seen::Face(shelldata::icons::icon_for_path(&row.path, 256));
+        let here = real && !std::fs::metadata(row.path()).is_ok_and(|m| std::os::windows::fs::MetadataExt::file_attributes(&m) & 0x0044_1000 != 0);
+        let icon = || Seen::Face(shelldata::icons::icon_for_path(row.path(), 256));
         if real {
-            let seen = if row.dir || !here || plain(&row.ext) {
+            let seen = if row.dir || !here || plain(row.ext()) {
                 icon()
             } else {
-                words(&row.path)
+                words(row.path())
                     .map(|mut w| {
                         w.truncate(24);
                         Seen::Words(w)
                     })
-                    .or_else(|| shelldata::icons::thumb_for_path(&row.path, SMALL).map(Seen::Picture))
+                    .or_else(|| shelldata::icons::thumb_for_path(row.path(), SMALL).map(Seen::Picture))
                     .unwrap_or_else(icon)
             };
             if still() {
@@ -107,7 +108,7 @@ pub fn beside(mut row: Row, mut real: bool, turn: u64, now: Arc<AtomicU64>, post
             }
         }
         if real && row.dir && still() {
-            let (files, folders, bytes, all) = holds(&row.path, &still);
+            let (files, folders, bytes, all) = holds(row.path(), &still);
             if still() {
                 post.give(Got::Beside(turn, Seen::Holds(files, folders, bytes, all)));
             }
@@ -127,7 +128,7 @@ fn known(row: &Row, here: bool) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
     // SAFETY: shell queries of this thread's apartment; strings are freed after they are copied.
     unsafe {
-        let item = SHCreateItemFromParsingName::<_, _, IShellItem2>(&windows_core::HSTRING::from(&row.path), None).ok();
+        let item = SHCreateItemFromParsingName::<_, _, IShellItem2>(&windows_core::HSTRING::from(row.path()), None).ok();
         let text = |key| {
             let s = item.as_ref()?.GetString(key).ok()?;
             let t = s.to_string().ok();
@@ -145,10 +146,10 @@ fn known(row: &Row, here: bool) -> Vec<(&'static str, String)> {
             out.extend(text(&PKEY_FileVersion).map(|t| ("Version", t)));
         }
     }
-    if let Ok(m) = std::fs::metadata(&row.path) {
+    if let Ok(m) = std::fs::metadata(row.path()) {
         out.push(("Created", folder::stamp(m.creation_time())));
     }
-    if let Some(at) = std::path::Path::new(&row.path).parent() {
+    if let Some(at) = std::path::Path::new(row.path()).parent() {
         out.push(("Location", at.to_string_lossy().into_owned()));
     }
     out
@@ -214,15 +215,15 @@ fn words(path: &str) -> Option<Vec<String>> {
     text(&bytes).map(|t| wrapped(&t))
 }
 
-pub(super) fn text(bytes: &[u8]) -> Option<String> {
+pub(super) fn text(bytes: &[u8]) -> Option<Cow<'_, str>> {
     let wide = |le: bool| {
         let units: Vec<u16> = bytes[2..].chunks_exact(2).map(|b| if le { u16::from_le_bytes([b[0], b[1]]) } else { u16::from_be_bytes([b[0], b[1]]) }).collect();
         String::from_utf16_lossy(&units)
     };
     match bytes {
-        [] => return Some(String::new()),
-        [0xff, 0xfe, ..] => return Some(wide(true)),
-        [0xfe, 0xff, ..] => return Some(wide(false)),
+        [] => return Some("".into()),
+        [0xff, 0xfe, ..] => return Some(wide(true).into()),
+        [0xfe, 0xff, ..] => return Some(wide(false).into()),
         _ => {}
     }
     if bytes.starts_with(b"%PDF") || bytes.iter().any(|b| *b == 0) {
@@ -232,9 +233,9 @@ pub(super) fn text(bytes: &[u8]) -> Option<String> {
     match std::str::from_utf8(bytes) {
         Ok(s) => Some(s.into()),
         // Only the last letter was cut in two.
-        Err(e) if bytes.len() - e.valid_up_to() < 4 => Some(String::from_utf8_lossy(&bytes[..e.valid_up_to()]).into_owned()),
+        Err(e) if bytes.len() - e.valid_up_to() < 4 => Some(String::from_utf8_lossy(&bytes[..e.valid_up_to()])),
         // The old way of writing letters, one byte each: still no control characters in it.
-        Err(_) if !bytes.iter().any(|b| *b < 9) => Some(bytes.iter().map(|b| *b as char).collect()),
+        Err(_) if !bytes.iter().any(|b| *b < 9) => Some(bytes.iter().map(|b| *b as char).collect::<String>().into()),
         Err(_) => None,
     }
 }
@@ -263,7 +264,7 @@ pub fn facts(row: &Row, holds: Option<(u64, u64, u64, bool)>) -> String {
         let s = |n: u64| if n == 1 { "" } else { "s" };
         return format!("{more}{}  ·  {files} file{}, {folders} folder{}", folder::bytes(bytes), s(files), s(folders));
     }
-    let kind = if row.ext.is_empty() { "File".into() } else { row.ext.to_uppercase() };
+    let kind = if row.ext().is_empty() { "File".into() } else { row.ext().to_uppercase() };
     format!("{kind}  ·  {}  ·  {when}", folder::bytes(row.size))
 }
 

@@ -121,10 +121,17 @@ pub fn make(dev: &Device, quiet: bool, view: impl FnOnce(HWND) -> View) -> Resul
 
 /// The monitor the user works on, in pixels, and its scale.
 pub fn monitor() -> (RECT, f32) {
+    monitor_at(cursor())
+}
+
+/// The main one, whose corner is where the places of the screen are counted from.
+pub fn main_monitor() -> (RECT, f32) {
+    monitor_at(POINT::default())
+}
+
+fn monitor_at(at: POINT) -> (RECT, f32) {
     // SAFETY: queries into sized locals.
     unsafe {
-        let mut at = POINT::default();
-        let _ = GetCursorPos(&mut at);
         let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY);
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
         let _ = GetMonitorInfoW(monitor, &mut info);
@@ -223,11 +230,16 @@ impl Float {
 
     /// Keeps an open float sharp and inside the screen after a DPI or display change.
     /// Hidden floats do nothing (`show` sets both size and scale when opened).
+    /// The screen this pane stands on.
+    pub fn stands_on(&self) -> (RECT, f32) {
+        if self.config.switcher_main && matches!(self.view, View::Switcher(_)) { main_monitor() } else { monitor() }
+    }
+
     fn refit(&mut self, scale: f32, suggested: Option<RECT>) {
         if !self.shown {
             return;
         }
-        let (m, mon_scale) = monitor();
+        let (m, mon_scale) = self.stands_on();
         let scale = if scale > 0.0 { scale } else { mon_scale }.max(0.5);
         let rect = suggested.unwrap_or_else(|| {
             let old = self.ui.board.bounds();
@@ -254,12 +266,12 @@ impl Float {
 
     /// Shows a pane of `size` DIPs in the middle of the monitor, `drop` of the free height down.
     pub fn show(&mut self, size: (f32, f32), drop: f32) -> Result<()> {
-        let (m, scale) = monitor();
+        self.config = Config::load();
+        let (m, scale) = self.stands_on();
         let px = |v: f32| (v * scale).round() as i32;
         let (w, h) = ((px(size.0 + 2.0 * ROOM)).min(m.right - m.left), (px(size.1 + 2.0 * ROOM)).min(m.bottom - m.top));
         let x = m.left + (m.right - m.left - w) / 2;
         let y = m.top + ((m.bottom - m.top - h) as f32 * drop) as i32;
-        self.config = Config::load();
         self.ui.ink = Ink::of(style::dark());
         self.ui.still = !style::motion();
         self.ui.board.resize((w as u32, h as u32), scale)?;
@@ -548,7 +560,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             WM_CHAR => {
                 with(hwnd, |f| {
-                    if let Some(c) = char::from_u32(wparam.0 as u32) {
+                    if let Some(c) = crate::field::letter(wparam.0) {
                         match &mut f.view {
                             View::Clips(v) => v.typed(c),
                             View::Emoji(v) => v.typed(c),

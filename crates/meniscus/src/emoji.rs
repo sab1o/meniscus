@@ -10,13 +10,15 @@ use panels::win::input;
 use render::glass::board::Pane;
 use render::glass::recipe::Recipe;
 use std::path::PathBuf;
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
 use ui::controls::{segmented, tile};
 use ui::ink::faded;
 use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
-use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, SetForegroundWindow};
+use windows::Win32::UI::WindowsAndMessaging::{GUITHREADINFO, GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetWindowThreadProcessId, IsWindowVisible, SetForegroundWindow};
 
 pub const W: f32 = 420.0;
 pub const H: f32 = 520.0;
@@ -192,21 +194,60 @@ pub fn unicode_inputs(s: &str) -> Vec<INPUT> {
     out
 }
 
+/// Asks again and again until it is so, for as long as `limit`. Whether it was.
+fn comes(limit: Duration, mut so: impl FnMut() -> bool) -> bool {
+    let end = Instant::now() + limit;
+    loop {
+        if so() {
+            return true;
+        }
+        if Instant::now() >= end {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Whether the keyboard goes to a window of the program in front.
+fn has_focus() -> bool {
+    let mut info = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    // SAFETY: a query into a sized local; thread 0 is the one in front.
+    unsafe { GetGUIThreadInfo(0, &mut info) }.is_ok() && !info.hwndFocus.is_invalid()
+}
+
+/// Types into the window that was in front before the panel, and into no other: what is typed goes to whatever is in
+/// front at that moment, so nothing is where that window does not come back.
 fn send_to(front: isize, me: isize, text: String, keep_open: bool) {
+    /// One after another: a second pick while the first is typed would take the front from it.
+    static TURN: Mutex<()> = Mutex::new(());
     let inputs = unicode_inputs(&text);
+    if front == 0 || inputs.is_empty() {
+        return;
+    }
     std::thread::spawn(move || {
-        // SAFETY: sends unicode keyboard events after restoring the target window's focus.
-        unsafe {
-            if front != 0 {
-                let _ = SetForegroundWindow(HWND(front as _));
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
-            if !inputs.is_empty() {
-                let _ = SendInput(&inputs, size_of::<INPUT>() as i32);
-            }
-            if keep_open && me != 0 {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                let _ = SetForegroundWindow(HWND(me as _));
+        let _turn = TURN.lock().unwrap_or_else(|e| e.into_inner());
+        let target = HWND(front as _);
+        // SAFETY: queries, and a call that a stale handle only fails.
+        let in_front = || unsafe { GetForegroundWindow() } == target;
+        // SAFETY: as above.
+        let _ = unsafe { SetForegroundWindow(target) };
+        if !comes(Duration::from_millis(500), in_front) {
+            return;
+        }
+        // Not every program tells where its focus is: a moment is enough for those.
+        comes(Duration::from_millis(40), has_focus);
+        if !in_front() {
+            return;
+        }
+        // SAFETY: keyboard events of our own making.
+        unsafe { SendInput(&inputs, size_of::<INPUT>() as i32) };
+        if keep_open && me != 0 {
+            // What was typed is given to the window in front a moment later.
+            std::thread::sleep(Duration::from_millis(20));
+            // SAFETY: a window of ours, which may be closed by now.
+            if in_front() && unsafe { IsWindowVisible(HWND(me as _)) }.as_bool() {
+                // SAFETY: as above.
+                let _ = unsafe { SetForegroundWindow(HWND(me as _)) };
             }
         }
     });
@@ -384,7 +425,7 @@ impl Emoji {
                 }
             }
             _ => {
-                self.field.key(vk, held(VK_CONTROL), held(VK_SHIFT));
+                self.field.key(vk, crate::field::ctrl(), held(VK_SHIFT));
                 let words = self.field.words();
                 if words != self.query {
                     (self.query, self.chosen, self.scroll) = (words, 0, 0.0);
@@ -611,6 +652,17 @@ mod tests {
         assert!(find_entries(&entries, "herz").iter().any(|&i| entries[i].text == "❤️"));
         assert!(find_entries(&entries, "lachen").iter().any(|&i| entries[i].text == "😂" || entries[i].text == "😄"));
         assert!(find_entries(&entries, "feuer").iter().any(|&i| entries[i].text == "🔥"));
+    }
+
+    #[test]
+    fn waiting_ends_when_it_is_so_or_the_time_is_up() {
+        let mut asked = 0;
+        assert!(comes(Duration::from_secs(5), || {
+            asked += 1;
+            asked == 3
+        }));
+        assert_eq!(asked, 3);
+        assert!(!comes(Duration::from_millis(5), || false));
     }
 
     #[test]

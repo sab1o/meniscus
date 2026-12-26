@@ -5,7 +5,7 @@
 
 use crate::fileops::{Way, why};
 use crate::job::Job;
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::ffi::c_void;
 use std::fs::{self, File, FileTimes, Metadata};
@@ -14,7 +14,7 @@ use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Barrier, Mutex, OnceLock};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -438,16 +438,16 @@ fn one_file(one: &mut One, cut: bool, job: Option<&Job>) -> Result<()> {
 }
 
 /// A folder like `from`: its attributes and streams with it.
-fn make(from: &Path, to: &Path) -> Result<()> {
-    if to.is_dir() {
+fn make(from: &Path, to: &Path, new: bool) -> Result<()> {
+    if !new && to.is_dir() {
         return Ok(());
     }
     // SAFETY: two paths that outlive the call. `from` is no link.
     if unsafe { CreateDirectoryExW(&long(from), &long(to), None) }.is_ok() { Ok(()) } else { fs::create_dir(to) }
 }
 
-fn keep_times(from: &Path, to: &Path) {
-    let Ok(m) = fs::metadata(from) else { return };
+fn times_of(from: &Path) -> Option<FileTimes> {
+    let m = fs::metadata(from).ok()?;
     let mut times = FileTimes::new();
     if let Ok(t) = m.modified() {
         times = times.set_modified(t);
@@ -455,10 +455,48 @@ fn keep_times(from: &Path, to: &Path) {
     if let Ok(t) = m.created() {
         times = times.set_created(t);
     }
+    Some(times)
+}
+
+fn date(to: &Path, times: FileTimes) {
     // FILE_WRITE_ATTRIBUTES.
     if let Ok(f) = File::options().access_mode(0x100).custom_flags(BACKUP_SEMANTICS).open(to) {
         let _ = f.set_times(times);
     }
+}
+
+/// Does something with each of these folders, several at once, and with none before all that are less deep are
+/// done, or all that are deeper where `up`.
+fn by_depth(dirs: &[(PathBuf, PathBuf)], up: bool, at_once: usize, each: &(dyn Fn(usize) + Sync)) {
+    // For a few, or on a drive that seeks, one after the other is as quick.
+    if at_once <= 2 || dirs.len() < 32 {
+        return if up { (0..dirs.len()).rev().for_each(each) } else { (0..dirs.len()).for_each(each) };
+    }
+    let mut levels: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (i, d) in dirs.iter().enumerate() {
+        levels.entry(d.1.components().count()).or_default().push(i);
+    }
+    let mut levels: Vec<(AtomicUsize, Vec<usize>)> = levels.into_values().map(|l| (AtomicUsize::new(0), l)).collect();
+    if up {
+        levels.reverse();
+    }
+    let hands = at_once.min(dirs.len());
+    let met = Barrier::new(hands);
+    let work = || {
+        for (next, level) in &levels {
+            while let Some(i) = level.get(next.fetch_add(1, Relaxed)) {
+                // The others wait for this one below, whatever happens to it here.
+                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| each(*i)));
+            }
+            met.wait();
+        }
+    };
+    std::thread::scope(|s| {
+        for _ in 1..hands {
+            s.spawn(work);
+        }
+        work();
+    });
 }
 
 /// The order in which files are begun, so that `at_once` neighbours lie in different folders where there are as many.
@@ -506,15 +544,28 @@ impl Plan {
             let all = self.files.iter().filter(|f| !f.rename).map(|f| f.size).sum();
             j.set(0, all);
         }
-        let new: Vec<bool> = self.dirs.iter().map(|d| !exists(&d.1)).collect();
-        for (from, to) in &self.dirs {
-            if job.is_some_and(Job::ended) {
-                break;
+        // Below a folder that is not there is nothing either.
+        let (mut new, mut fresh) = (Vec::with_capacity(self.dirs.len()), HashSet::new());
+        for (_, to) in &self.dirs {
+            let is = to.parent().is_some_and(|p| fresh.contains(p)) || !exists(to);
+            if is {
+                fresh.insert(to.as_path());
             }
-            if let Err(e) = make(from, to) {
-                done.wrong.push(said(&e, from));
-            }
+            new.push(is);
         }
+        let unmade = Mutex::new(BTreeMap::new());
+        // Read before anything is taken out of a folder that is moved, which changes them.
+        let times: Vec<OnceLock<FileTimes>> = new.iter().map(|_| OnceLock::new()).collect();
+        by_depth(&self.dirs, false, at_once, &|i| {
+            let (from, to) = &self.dirs[i];
+            if let Some(t) = new[i].then(|| times_of(from)).flatten() {
+                let _ = times[i].set(t);
+            }
+            if !job.is_some_and(Job::ended) && let Err(e) = make(from, to, new[i]) {
+                unmade.lock().unwrap_or_else(|e| e.into_inner()).insert(i, said(&e, from));
+            }
+        });
+        done.wrong.extend(unmade.into_inner().unwrap_or_else(|e| e.into_inner()).into_values());
         let next = AtomicUsize::new(0);
         let failed = Mutex::new(Vec::new());
         // Making files in one folder is done one after the other by Windows: each goes to a folder of its own.
@@ -537,20 +588,19 @@ impl Plan {
             work();
         });
         // The deepest first: making something in a folder changes its date.
-        for ((from, to), new) in self.dirs.iter().zip(new).rev() {
-            if new && !self.cut {
-                keep_times(from, to);
+        by_depth(&self.dirs, true, at_once, &|i| {
+            let (from, to) = &self.dirs[i];
+            let ended = self.cut && job.is_some_and(Job::ended);
+            if let Some(t) = times[i].get().filter(|_| !ended) {
+                date(to, *t);
             }
-            if self.cut && !job.is_some_and(Job::ended) {
-                if new {
-                    keep_times(from, to);
-                }
+            if self.cut && !ended {
                 // Only an empty folder goes, and only where its other one was made.
                 if to.is_dir() {
                     let _ = fs::remove_dir(from);
                 }
             }
-        }
+        });
         let failed = failed.into_inner().unwrap_or_else(|e| e.into_inner());
         if !self.cut {
             // A file that could not be made is not ours, whatever has its name.

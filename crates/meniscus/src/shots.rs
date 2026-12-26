@@ -131,6 +131,9 @@ pub fn run(folder: &Path, dark: bool) -> Result<()> {
     if folder.ends_with("peak") {
         return crate::heaps::peak(dark);
     }
+    if folder.ends_with("many") {
+        return crate::heaps::many(dark);
+    }
     if folder.ends_with("mem") {
         return crate::heaps::mem(dark);
     }

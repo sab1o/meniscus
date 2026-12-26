@@ -39,6 +39,13 @@ pub(super) fn made<T>(made: Option<T>) -> Result<T> {
 }
 
 pub(super) fn texture(dev: &Device, w: u32, h: u32, mips: bool) -> Result<ID3D11Texture2D> {
+    texture_for(dev, w, h, mips, 0)
+}
+
+/// What the compositor needs to show a texture of ours.
+const TO_SHOW: u32 = (D3D11_RESOURCE_MISC_SHARED.0 | D3D11_RESOURCE_MISC_SHARED_NTHANDLE.0) as u32;
+
+fn texture_for(dev: &Device, w: u32, h: u32, mips: bool, more: u32) -> Result<ID3D11Texture2D> {
     let desc = D3D11_TEXTURE2D_DESC {
         Width: w.max(1),
         Height: h.max(1),
@@ -48,7 +55,7 @@ pub(super) fn texture(dev: &Device, w: u32, h: u32, mips: bool) -> Result<ID3D11
         SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
         Usage: D3D11_USAGE_DEFAULT,
         BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
-        MiscFlags: if mips { D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32 } else { 0 },
+        MiscFlags: more | if mips { D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32 } else { 0 },
         ..Default::default()
     };
     let mut out = None;
@@ -238,13 +245,31 @@ fn write(dev: &Device, view: &ID3D11ShaderResourceView, (x, y): (u32, u32), (w, 
 #[derive(Clone)]
 pub struct Canvas {
     pub(super) shown: Shown,
+    /// The row of the screen it begins with: more than 0 for the foot of a picture, see [`Low::foot`].
+    pub(super) top: u32,
 }
 
 impl Canvas {
     /// Draws `w` by `h` pixels with `draw`, on a device context of the shared device. Not between
     /// the context's `BeginDraw` and `EndDraw`.
     pub fn draw(dev: &Device, ctx: &ID2D1DeviceContext, w: u32, h: u32, draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>) -> Result<Self> {
-        let smooth = texture(dev, w, h, true)?;
+        Self::draw_into(texture(dev, w, h, true)?, dev, ctx, w, h, draw)
+    }
+
+    /// The same for a picture without clear parts, which a desktop can show without a copy of it.
+    pub fn draw_to_show(dev: &Device, ctx: &ID2D1DeviceContext, w: u32, h: u32, draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>) -> Result<Self> {
+        let texture = texture_for(dev, w, h, true, TO_SHOW).or_else(|_| texture(dev, w, h, true))?;
+        Self::draw_into(texture, dev, ctx, w, h, draw)
+    }
+
+    /// Whether it was made with [`Self::draw_to_show`], and Windows had such a texture.
+    pub fn to_show(&self) -> bool {
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: a query of our own texture into a local.
+        self.texture().map(|t| unsafe { t.GetDesc(&mut desc) }).is_ok() && desc.MiscFlags & TO_SHOW == TO_SHOW
+    }
+
+    fn draw_into(smooth: ID3D11Texture2D, dev: &Device, ctx: &ID2D1DeviceContext, w: u32, h: u32, draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>) -> Result<Self> {
         let view = view(dev, &smooth)?;
         let props = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
@@ -274,23 +299,28 @@ impl Canvas {
             unsafe { dev.d3d().GetImmediateContext()?.GenerateMips(&view) };
             Ok(())
         })?;
-        Ok(Self { shown: Shown { view, size: (w.max(1), h.max(1)) } })
+        Ok(Self { shown: Shown { view, size: (w.max(1), h.max(1)) }, top: 0 })
     }
 
     /// What is on the screen inside `area` now, in screen pixels. The area lies on one monitor.
     pub fn of_screen(dev: &Device, area: RECT) -> Result<Self> {
-        Ok(Self { shown: Picture::of_screen(dev, area)?.shown })
+        Ok(Self { shown: Picture::of_screen(dev, area)?.shown, top: 0 })
     }
 
     /// Plain pixels, to be written over in part with [`Canvas::patch`].
     pub fn of_pixels(dev: &Device, w: u32, h: u32, bgra: &[u8]) -> Result<Self> {
-        Ok(Self { shown: upload(dev, w, h, bgra)? })
+        Ok(Self { shown: upload(dev, w, h, bgra)?, top: 0 })
+    }
+
+    /// Whether that box of the screen lies in it.
+    pub fn holds(&self, (x, y): (u32, u32), (w, h): (u32, u32)) -> bool {
+        x + w <= self.shown.size.0 && y >= self.top && y + h <= self.top + self.shown.size.1
     }
 
     /// Writes `w` by `h` pixels over what is at `x`, `y`.
     pub fn patch(&self, dev: &Device, (x, y): (u32, u32), (w, h): (u32, u32), bgra: &[u8]) -> Result<()> {
-        assert!(bgra.len() >= (w * h * 4) as usize && x + w <= self.shown.size.0 && y + h <= self.shown.size.1);
-        write(dev, &self.shown.view, (x, y), (w, h), bgra)
+        assert!(bgra.len() >= (w * h * 4) as usize && self.holds((x, y), (w, h)));
+        write(dev, &self.shown.view, (x, y - self.top), (w, h), bgra)
     }
 
 
@@ -387,16 +417,16 @@ impl Canvas {
         self.shown.view == other.shown.view
     }
 
-    /// The rows from `top` on as they are, and all of it at a quarter of its size, for as long as nothing is
-    /// drawn with it: a fifth of the memory.
+    /// The rows from `top` on as they are, and all of it at a quarter of its size, for as long as nothing above them
+    /// is drawn with it: a fifth of the memory.
     pub fn low(&mut self, dev: &Device, top: u32) -> Result<Low> {
         const LEVEL: u32 = 2;
         self.unfold(dev)?;
         let (w, h) = self.shown.size;
         let small = ((w >> LEVEL).max(1), (h >> LEVEL).max(1));
-        let (foot, all) = (texture(dev, w, h - top, false)?, texture(dev, small.0, small.1, false)?);
-        let shown = |t, size| Ok::<_, Error>(Self { shown: Shown { view: view(dev, t)?, size } });
-        let low = Low { foot: foot.clone(), all: shown(&all, small)?, size: (w, h), top };
+        let (foot, all) = (texture(dev, w, h - top, true)?, texture(dev, small.0, small.1, false)?);
+        let shown = |t, size, top| Ok::<_, Error>(Self { shown: Shown { view: view(dev, t)?, size }, top });
+        let low = Low { foot: shown(&foot, (w, h - top), top)?, all: shown(&all, small, 0)?, size: (w, h) };
         dev.with_dxgi(|| {
             let part = D3D11_BOX { left: 0, top, front: 0, right: w, bottom: h, back: 1 };
             // SAFETY: under the device's lock; the box lies in the first level, and the third has the size of `all`.
@@ -404,6 +434,7 @@ impl Canvas {
                 let (ctx, from) = (dev.d3d().GetImmediateContext()?, self.shown.view.GetResource()?);
                 ctx.CopySubresourceRegion(&foot, 0, 0, 0, 0, &from, 0, Some(&part));
                 ctx.CopySubresourceRegion(&all, 0, 0, 0, 0, &from, LEVEL, None);
+                ctx.GenerateMips(&low.foot.shown.view);
             }
             Ok(())
         })?;
@@ -414,13 +445,17 @@ impl Canvas {
 
 /// See [`Canvas::low`].
 pub struct Low {
-    foot: ID3D11Texture2D,
+    foot: Canvas,
     all: Canvas,
     size: (u32, u32),
-    top: u32,
 }
 
 impl Low {
+    /// The rows that are there as they are: glass that reads no others stands on them alone.
+    pub fn foot(&self) -> &Canvas {
+        &self.foot
+    }
+
     /// Large again. Not between the context's `BeginDraw` and `EndDraw`.
     pub fn whole(&self, dev: &Device, ctx: &ID2D1DeviceContext) -> Result<Canvas> {
         let (w, h) = self.size;
@@ -437,10 +472,10 @@ impl Low {
             Ok(())
         })?;
         dev.with_dxgi(|| {
-            // SAFETY: under the device's lock; the foot has the rows below `top`.
+            // SAFETY: under the device's lock; the foot has the rows from its top on.
             unsafe {
                 let ctx = dev.d3d().GetImmediateContext()?;
-                ctx.CopySubresourceRegion(&out.shown.view.GetResource()?, 0, 0, self.top, 0, &self.foot, 0, None);
+                ctx.CopySubresourceRegion(&out.shown.view.GetResource()?, 0, 0, self.foot.top, 0, &self.foot.shown.view.GetResource()?, 0, None);
                 ctx.GenerateMips(&out.shown.view);
             }
             Ok(())
@@ -614,7 +649,7 @@ impl Still {
             face: look.face,
             fill: look.fill,
             shade: [look.shadow[0], look.shadow[1], look.shadow[2], 1.0],
-            behind: [-room.x, -room.y, behind.shown.size.0 as f32, behind.shown.size.1 as f32],
+            behind: [-room.x, behind.top as f32 - room.y, behind.shown.size.0 as f32, behind.shown.size.1 as f32],
             into_map: [at.x, at.y, 1.0, 1.0],
             fade: [0.0, 0.0, if face.is_some() { 1.0 } else { 0.0 }, 0.0],
             ..Default::default()
@@ -701,7 +736,7 @@ mod tests {
                 let mut view = None;
                 // SAFETY: a view of our own texture.
                 unsafe { dev.d3d().CreateShaderResourceView(&target, None, Some(&mut view)) }.unwrap();
-                let got = Canvas { shown: Shown { view: view.unwrap(), size: SIZE } }.read(&dev).unwrap();
+                let got = Canvas { shown: Shown { view: view.unwrap(), size: SIZE }, top: 0 }.read(&dev).unwrap();
                 let file = folder.join(format!("{name}.raw"));
                 match std::fs::read(&file) {
                     Ok(was) => {

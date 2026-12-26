@@ -4,7 +4,7 @@
 //! and a card tells of it. It is installed when somebody clicks "Update now", or by itself while nobody is there.
 
 mod net;
-mod seal;
+pub(crate) mod seal;
 
 use crate::config::Config;
 use net::Place;

@@ -164,7 +164,9 @@ impl Ui {
     /// this and before [`Ui::begin`].
     pub fn advance(&mut self, dt: f32) {
         self.frame += 1;
-        self.dt = dt.clamp(0.0, LONGEST);
+        // The tests do not go by what is set on this PC.
+        let pace = if cfg!(test) { 1.0 } else { render::style::pace() };
+        self.dt = (dt * pace).clamp(0.0, LONGEST);
         self.moving.set(false);
         self.acting.set(false);
         self.covered.set(None);
@@ -475,7 +477,7 @@ impl Ui {
     /// The hover animation of an icon: played once each time the pointer arrives. `on`: it is there, even if something
     /// lies between, as a menu that is about to close.
     fn act(&self, id: Id, hover: bool, on: bool) -> f32 {
-        if self.still || self.asleep.get() {
+        if self.still || self.asleep.get() || !cfg!(test) && !render::style::icons_act() {
             return 0.0;
         }
         let mut kept = self.kept.borrow_mut();

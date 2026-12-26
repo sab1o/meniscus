@@ -1,0 +1,47 @@
+name: Something is wrong
+description: It crashes, does the wrong thing, or nothing
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: "**Everybody can see this.** Look at a picture before you add it: a desktop shows names, files and messages."
+  - type: textarea
+    id: what
+    attributes:
+      label: "What happened, and what should have"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: "How to see it again"
+      placeholder: "1. Open Files\n2. ..."
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: "Version of Meniscus"
+      description: "Settings, About"
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: "Windows"
+      description: "Press Win+R, type winver"
+      placeholder: "Windows 11 25H2, build 26200.1234"
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: "Graphics card, its driver, and your screens"
+      description: "Tasks, Performance shows the card"
+      placeholder: "RTX 5070, driver 32.0.16.3020; 1920x1080 at 165 Hz, 100 %"
+  - type: textarea
+    id: log
+    attributes:
+      label: "The last lines of the log, for a crash"
+      description: "%LOCALAPPDATA%\\Meniscus\\meniscus.log. Take your name out of any path."

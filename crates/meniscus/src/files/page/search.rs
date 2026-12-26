@@ -48,7 +48,7 @@ impl Files {
             // Not read anew since the last search: it is as it was before that one.
             Some(left) if left.back.as_ref() == Some(&self.chosen) => left.back = None,
             left => {
-                let on = self.cursor.and_then(|i| self.shown.get(i)).map(|i| self.rows[*i].path.clone());
+                let on = self.cursor.and_then(|i| self.shown.get(i)).map(|i| self.rows[*i].path().to_string());
                 *left = Some(Left { chosen: self.chosen.clone(), on, scroll: self.tabs[self.now].scroll, shows: false, back: None });
             }
         }
@@ -59,7 +59,7 @@ impl Files {
     pub(super) fn end_search(&mut self) {
         let here = self.path();
         let found: HashSet<String> = self.chosen.iter().filter(|p| parent(p).is_some_and(|up| up.eq_ignore_ascii_case(&here))).cloned().collect();
-        let on = self.cursor.and_then(|i| self.row(i)).map(|r| r.path.clone()).filter(|p| found.contains(p));
+        let on = self.cursor.and_then(|i| self.row(i)).map(|r| r.path().to_string()).filter(|p| found.contains(p));
         if let Some(left) = self.left.as_mut().filter(|_| !found.is_empty()) {
             (left.chosen, left.on, left.shows) = (found, on, true);
         }
@@ -87,9 +87,9 @@ impl Files {
     }
 
     fn choose_as(&mut self, left: &Left) {
-        let shown = self.shown.iter().map(|i| &self.rows[*i].path);
+        let shown = self.shown.iter().map(|i| self.rows[*i].path());
         self.cursor = left.on.as_ref().and_then(|on| shown.clone().position(|p| p == on));
-        self.chosen = shown.filter(|p| left.chosen.contains(*p)).cloned().collect();
+        self.chosen = shown.filter(|p| left.chosen.contains(*p)).map(String::from).collect();
         self.anchor = self.cursor.unwrap_or(0);
         self.tabs[self.now].scroll = left.scroll;
         if let Some(i) = self.cursor.filter(|_| left.shows) {
@@ -147,7 +147,7 @@ mod tests {
     }
 
     fn names(f: &Files) -> Vec<&str> {
-        f.shown.iter().map(|i| f.rows[*i].name.as_str()).collect()
+        f.shown.iter().map(|i| f.rows[*i].name()).collect()
     }
 
     fn words(f: &Files) -> Option<String> {

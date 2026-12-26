@@ -528,7 +528,7 @@ impl Launcher {
     /// A key that is no letter: whether the search box took it. The arrows lead from one thing
     /// found to the next, unless something in the box is chosen or its caret was moved.
     pub fn key(&mut self, k: VIRTUAL_KEY) -> bool {
-        let (ctrl, shift) = (held(VK_CONTROL), held(VK_SHIFT));
+        let (ctrl, shift) = (crate::field::ctrl(), held(VK_SHIFT));
         if self.folder_naming.is_some() {
             if k == VK_ESCAPE {
                 self.folder_naming = None;

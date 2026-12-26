@@ -1,7 +1,8 @@
 //! How windows of ours come and go. Windows' own animation is off on some PCs; then they fade by
 //! themselves, by our own setting. Where Windows animates windows, it is left to do so.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -31,7 +32,17 @@ struct Motion {
     from: f32,
 }
 
+/// What the thread beside the window has to know of a motion: the way, since when, and from where.
+type Shared = Arc<Mutex<(Way, Instant, f32)>>;
+
+/// How much of a window is there, so long after it began to come.
+fn coming(since: Instant, from: f32) -> f32 {
+    let t = (since.elapsed().as_secs_f32() * render::style::pace() / 0.18).min(1.0);
+    from + (1.0 - from) * (1.0 - (1.0 - t).powi(3))
+}
+
 thread_local! {
+    static TOLD: RefCell<Option<Shared>> = const { RefCell::new(None) };
     // A window of ours has its thread to itself.
     static MOTION: Cell<Option<Motion>> = const { Cell::new(None) };
     static SEEN: Cell<f32> = const { Cell::new(1.0) };
@@ -103,10 +114,14 @@ fn begin(hwnd: HWND, way: Way) {
         Way::Close => 8.0,
         Way::Shrink => 44.0,
     };
-    let running = MOTION.replace(Some(Motion { way, since: Instant::now(), home, by: by * scale, from: SEEN.get() })).is_some();
-    if running {
+    let now = (way, Instant::now(), SEEN.get());
+    let running = MOTION.replace(Some(Motion { way, since: now.1, home, by: by * scale, from: now.2 })).is_some();
+    if running && let Some(told) = TOLD.with_borrow(Clone::clone) {
+        *told.lock().unwrap_or_else(PoisonError::into_inner) = now;
         return;
     }
+    let told = Shared::new(Mutex::new(now));
+    TOLD.set(Some(told.clone()));
     let to = hwnd.0 as isize;
     // Told once a refresh, so nothing here waits for the screen.
     std::thread::spawn(move || {
@@ -117,6 +132,13 @@ fn begin(hwnd: HWND, way: Way) {
                     std::thread::sleep(std::time::Duration::from_millis(8));
                 }
                 let hwnd = HWND(to as _);
+                // The window is busy with what it is going to show: it comes evenly all the same.
+                {
+                    let told = told.lock().unwrap_or_else(PoisonError::into_inner);
+                    if told.0 == Way::In {
+                        opacity(hwnd, coming(told.1, told.2));
+                    }
+                }
                 if GetPropW(hwnd, windows_core::w!("meniscus.moves")).is_invalid() || PostMessageW(Some(hwnd), STEP, WPARAM(0), LPARAM(0)).is_err() {
                     break;
                 }
@@ -178,7 +200,7 @@ pub fn open_alone(hwnd: HWND) {
     std::thread::spawn(move || {
         let since = Instant::now();
         loop {
-            let t = (since.elapsed().as_secs_f32() / 0.12).min(1.0);
+            let t = (since.elapsed().as_secs_f32() * render::style::pace() / 0.12).min(1.0);
             // SAFETY: a window that may be gone, or that began to go by itself: then this ends.
             unsafe {
                 let hwnd = HWND(to as _);
@@ -202,11 +224,10 @@ fn step(hwnd: HWND) {
     // None under way: a fade another thread ran is over.
     let Some(m) = MOTION.get() else { return alpha(hwnd, SEEN.get()) };
     let long = if m.way == Way::In { 0.18 } else { 0.13 };
-    let t = (m.since.elapsed().as_secs_f32() / long).min(1.0);
+    let t = (m.since.elapsed().as_secs_f32() * render::style::pace() / long).min(1.0);
     let (seen, off) = match m.way {
         Way::In => {
-            let e = 1.0 - (1.0 - t).powi(3);
-            (m.from + (1.0 - m.from) * e, m.by * (1.0 - e))
+            (coming(m.since, m.from), m.by * (1.0 - t).powi(3))
         }
         _ => (m.from * (1.0 - t), m.by * t * t),
     };

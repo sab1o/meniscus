@@ -202,6 +202,9 @@ pub struct Config {
     pub thousand: bool,
     /// It stands on every screen, not on the main one alone.
     pub everywhere: bool,
+    /// The keys open the launcher on the main screen, and Alt+Tab stands there, wherever the pointer is.
+    pub launcher_main: bool,
+    pub switcher_main: bool,
     /// A click on the app in front minimises it.
     pub shrink: bool,
     /// The middle button closes an app instead of opening another window of it.
@@ -338,6 +341,8 @@ impl Default for Config {
             dates: 0,
             thousand: false,
             everywhere: true,
+            launcher_main: false,
+            switcher_main: false,
             shrink: true,
             closes: false,
             date: true,
@@ -496,6 +501,8 @@ impl Config {
             dates: number("dates", d.dates, 0, 2),
             thousand: flag("sizes_of_1000", d.thousand),
             everywhere: flag("dock_everywhere", d.everywhere),
+            launcher_main: flag("launcher_main_screen", d.launcher_main),
+            switcher_main: flag("switcher_main_screen", d.switcher_main),
             shrink: flag("dock_click_minimizes", d.shrink),
             closes: flag("dock_middle_closes", d.closes),
             date: flag("dock_date", d.date),
@@ -546,7 +553,7 @@ impl Config {
             "files_list": self.list, "files_sort": self.by, "files_descending": self.down, "files_facts": self.facts,
             "files_sizes_of_folders": self.weigh, "files_pane": self.pane, "viewer": self.viewer, "player": self.player, "files_enter_archives": self.enter, "files_start": self.first, "files_pins": self.places, "files_recent": self.recents, "default_apps": self.ours, "default_text": self.ours_text, "dialogs": self.dialogs, "run_box": self.run_box, "emoji_panel": self.emoji, "tasks_ours": self.tasks, "tasks_columns": self.tasks_columns, "tasks_widths": self.tasks_widths, "tasks_mini": self.tasks_mini, "tasks_top": self.tasks_options.top, "tasks_start": self.tasks_options.start, "tasks_speed": self.tasks_options.speed, "tasks_tray": self.tasks_options.tray, "tasks_proc_cols": self.tasks_proc_cols, "tasks_proc_order": self.tasks_proc_order, "tasks_proc_widths": self.tasks_proc_widths, "tasks_service_cols": self.tasks_service_cols,
             "notepad_wrap": self.wrap, "notepad_size": self.letters, "accent": self.accent,
-            "dock_recycle_bin": self.dock_bin, "dock_hides": self.hides, "dock_everywhere": self.everywhere, "dock_click_minimizes": self.shrink, "dock_middle_closes": self.closes, "dock_date": self.date, "in_screen_shares": self.shared, "icons_one_shape": self.shape,
+            "dock_recycle_bin": self.dock_bin, "dock_hides": self.hides, "dock_everywhere": self.everywhere, "launcher_main_screen": self.launcher_main, "switcher_main_screen": self.switcher_main, "dock_click_minimizes": self.shrink, "dock_middle_closes": self.closes, "dock_date": self.date, "in_screen_shares": self.shared, "icons_one_shape": self.shape,
             "search_files": self.find_files, "search_settings": self.find_pages, "search_web": self.web, "launcher_recent_row": self.last,
             "launcher_size": self.extent, "launcher_icons": self.app_icons, "launcher_app_names": self.app_names, "launcher_rows": self.pin_rows,
             "launcher_all_apps": self.start_all, "launcher_most_used": self.most_used, "launcher_buttons": self.foot,

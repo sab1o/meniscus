@@ -253,6 +253,51 @@ impl Disk {
     }
 }
 
+/// How much of the real drives a walk sees, and what stood in its way. Tells no names:
+/// `cargo test -p seek -- --ignored --nocapture what_a_walk_sees`.
+#[cfg(test)]
+#[test]
+#[ignore = "reads all folders of this PC"]
+fn what_a_walk_sees() {
+    for disk in letters().into_iter().filter_map(Disk::open) {
+        for threads in [6, 1] {
+            let t = std::time::Instant::now();
+            let all = disk.walk(vec![disk.root], threads, &|_| false);
+            let rows = || all.values().flat_map(|l| &l.rows);
+            let (dirs, inside) = (rows().filter(|r| r.flags & DIR != 0).count(), rows().filter(|r| r.id != 0).count());
+            let unread: Vec<u64> = rows().map(|r| r.id).filter(|id| *id != 0 && !all.contains_key(id)).collect();
+            println!("{} threads: {} names, {dirs} folders, {inside} to be entered, {} entered, {} not, {} empty, {:?}", threads, rows().count(), all.len(), unread.len(), all.values().filter(|l| l.rows.is_empty()).count(), t.elapsed());
+            let mut why = HashMap::new();
+            for id in &unread {
+                let which = FILE_ID_DESCRIPTOR { dwSize: size_of::<FILE_ID_DESCRIPTOR>() as u32, Type: FileIdType, Anonymous: FILE_ID_DESCRIPTOR_0 { FileId: *id as i64 } };
+                // SAFETY: a handle that is closed here.
+                let e = unsafe { OpenFileById(disk.top, &which, FILE_LIST_DIRECTORY.0 | SYNCHRONIZE.0, SHARE, None, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT).map(|h| CloseHandle(h).is_ok()).map_err(|e| e.code().0) };
+                *why.entry(format!("{e:x?}")).or_insert(0) += 1;
+            }
+            println!("  opened now: {why:?}");
+            if threads == 1 {
+                continue;
+            }
+            // The same folders by their paths, the ordinary way: where the two part.
+            let mut left = vec![(format!("{}:/", disk.letter), disk.root)];
+            let mut parted = 0;
+            while let Some((path, id)) = left.pop() {
+                let Some(l) = all.get(&id) else { continue };
+                let plain = std::fs::read_dir(&path).into_iter().flatten().flatten().count();
+                if plain.abs_diff(l.rows.len()) > 20 {
+                    parted += 1;
+                    let short: Vec<&str> = path.split('/').take(6).collect();
+                    println!("  {} deep, below {}: {} here, {plain} the plain way", path.matches('/').count(), short.join("/"), l.rows.len());
+                    if parted > 40 {
+                        break;
+                    }
+                }
+                left.extend(l.iter().filter(|r| r.1.id != 0).map(|(name, r)| (format!("{}/{name}", path.trim_end_matches('/')), r.id)));
+            }
+        }
+    }
+}
+
 /// Reads ahead what will be looked through, without waiting for it.
 pub fn soon(bytes: &[u8]) {
     use windows::Win32::System::Memory::{PrefetchVirtualMemory, WIN32_MEMORY_RANGE_ENTRY};

@@ -36,13 +36,17 @@ impl Theme {
 pub struct Look {
     pub theme: Theme,
     pub reduce_motion: bool,
+    /// Icons do not act under the pointer.
+    pub calm_icons: bool,
+    /// Everything moves a bit faster.
+    pub quick: bool,
     /// From 0, frosted, to 100, clear.
     pub glass: u32,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { theme: Theme::System, reduce_motion: false, glass: MIDDLE }
+        Self { theme: Theme::System, reduce_motion: false, calm_icons: false, quick: false, glass: MIDDLE }
     }
 }
 
@@ -51,9 +55,12 @@ const MIDDLE: u32 = 50;
 impl Look {
     fn of(kept: &Map<String, Value>) -> Self {
         let theme = kept.get("theme").and_then(Value::as_str);
+        let on = |name| kept.get(name).and_then(Value::as_bool).unwrap_or(false);
         Self {
             theme: Theme::ALL.into_iter().find(|t| theme == Some(t.name())).unwrap_or(Theme::System),
-            reduce_motion: kept.get("reduce_motion").and_then(Value::as_bool).unwrap_or(false),
+            reduce_motion: on("reduce_motion"),
+            calm_icons: on("calm_icons"),
+            quick: on("quick"),
             glass: kept.get("glass").and_then(Value::as_u64).filter(|&g| g <= 100).map_or(MIDDLE, |g| g as u32),
         }
     }
@@ -63,6 +70,11 @@ impl Look {
         kept.entry("version").or_insert(3.into());
         kept.insert("theme".into(), self.theme.name().into());
         kept.insert("reduce_motion".into(), self.reduce_motion.into());
+        for (name, on) in [("calm_icons", self.calm_icons), ("quick", self.quick)] {
+            if on || kept.contains_key(name) {
+                kept.insert(name.into(), on.into());
+            }
+        }
         if self.glass != MIDDLE || kept.contains_key("glass") {
             kept.insert("glass".into(), self.glass.into());
         }
@@ -77,15 +89,17 @@ static READING: Mutex<()> = Mutex::new(());
 const READ: u32 = 1 << 31;
 const WINDOWS_DARK: u32 = 1 << 30;
 const STILL: u32 = 1 << 29;
+const CALM: u32 = 1 << 28;
+const QUICK: u32 = 1 << 27;
 
 fn packed(look: Look, windows_dark: bool) -> u32 {
     let bit = |on: bool, bit: u32| if on { bit } else { 0 };
-    READ | bit(windows_dark, WINDOWS_DARK) | bit(look.reduce_motion, STILL) | (look.theme as u32) << 8 | look.glass
+    READ | bit(windows_dark, WINDOWS_DARK) | bit(look.reduce_motion, STILL) | bit(look.calm_icons, CALM) | bit(look.quick, QUICK) | (look.theme as u32) << 8 | look.glass
 }
 
 fn unpacked(known: u32) -> (Look, bool) {
     let theme = Theme::ALL[(known >> 8 & 3) as usize];
-    (Look { theme, reduce_motion: known & STILL != 0, glass: known & 0xff }, known & WINDOWS_DARK != 0)
+    (Look { theme, reduce_motion: known & STILL != 0, calm_icons: known & CALM != 0, quick: known & QUICK != 0, glass: known & 0xff }, known & WINDOWS_DARK != 0)
 }
 
 fn known() -> (Look, bool) {
@@ -153,6 +167,16 @@ fn dark_as(theme: Theme, windows: bool) -> bool {
 /// Whether things move. What Windows is told about animations does not count.
 pub fn motion() -> bool {
     !look().reduce_motion
+}
+
+/// Whether an icon acts out what it stands for when the pointer comes to it.
+pub fn icons_act() -> bool {
+    !look().calm_icons
+}
+
+/// How many times as fast as usual everything moves.
+pub fn pace() -> f32 {
+    if look().quick { 1.4 } else { 1.0 }
 }
 
 /// Reads the look and Windows' own again, after either was changed.
@@ -287,7 +311,7 @@ mod tests {
 
     #[test]
     fn without_a_file_it_goes_as_windows_does() {
-        assert_eq!(Folder::new().look(), Look { theme: Theme::System, reduce_motion: false, glass: 50 });
+        assert_eq!(Folder::new().look(), Look { theme: Theme::System, ..Default::default() });
         assert_eq!(Theme::ALL.map(|t| (dark_as(t, false), dark_as(t, true))), [(false, false), (true, true), (false, true)]);
     }
 
@@ -296,7 +320,7 @@ mod tests {
         let folder = Folder::new();
         for theme in Theme::ALL {
             for (glass, reduce_motion) in [(0, false), (50, true), (100, false), (0, true), (50, false), (100, true)] {
-                let new = Look { theme, reduce_motion, glass };
+                let new = Look { theme, reduce_motion, calm_icons: glass == 0, quick: glass > 50, glass };
                 assert_eq!(edit(&folder.file(), |l| *l = new).unwrap(), new);
                 assert_eq!(folder.look(), new);
                 for windows in [false, true] {

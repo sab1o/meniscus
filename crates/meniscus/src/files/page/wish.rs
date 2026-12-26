@@ -112,7 +112,7 @@ impl Ask {
     }
 
     fn shows(&self, r: &Row) -> bool {
-        r.dir || self.kind != Kind::Folders && self.types.get(self.typ).is_none_or(|t| t.1.is_empty() || t.1.iter().any(|like| fits(like, &r.name.to_lowercase())))
+        r.dir || self.kind != Kind::Folders && self.types.get(self.typ).is_none_or(|t| t.1.is_empty() || t.1.iter().any(|like| fits(like, &r.name().to_lowercase())))
     }
 }
 
@@ -249,10 +249,10 @@ impl Files {
 
     /// Return, or two clicks: into a folder, or it is picked.
     pub(super) fn wished(&mut self) {
-        let picked: Vec<Row> = self.shown.iter().map(|i| &self.rows[*i]).filter(|r| self.chosen.contains(&r.path)).cloned().collect();
+        let picked: Vec<Row> = self.shown.iter().map(|i| &self.rows[*i]).filter(|r| self.chosen.contains(r.path())).cloned().collect();
         match picked.as_slice() {
             [one] if one.dir => {
-                let path = one.path.clone();
+                let path = one.path().to_string();
                 self.go(&path);
             }
             _ => self.accept(),
@@ -439,7 +439,7 @@ impl Files {
         }
         let picked = self.picked();
         let folders = self.wish.as_ref().is_some_and(|w| w.ask.kind == Kind::Folders);
-        let picked: Vec<String> = picked.into_iter().filter(|p| self.rows.iter().any(|r| r.path == *p && r.dir == folders)).collect();
+        let picked: Vec<String> = picked.into_iter().filter(|p| self.rows.iter().any(|r| r.path() == *p && r.dir == folders)).collect();
         let Some(w) = &mut self.wish else { return };
         if let Some((Typing::Wish, field)) = &self.typing {
             w.name = field.words();
