@@ -1,0 +1,72 @@
+//! Puts what is installed into the setup, as it is: `MENISCUS_PAYLOAD` names the folder with Meniscus.exe and
+//! meniscus_dialog.dll, `licenses/` comes from beside the crates. Without it the setup still builds, and says when it
+//! is run that there is nothing in it.
+
+use std::{env, fs, path::Path, path::PathBuf, process::Command};
+
+include!("../meniscus/icon.rs");
+
+fn main() {
+    println!("cargo:rerun-if-env-changed=MENISCUS_PAYLOAD");
+    for f in ["build.rs", "setup.manifest", "../meniscus/icon.rs"] {
+        println!("cargo:rerun-if-changed={f}");
+    }
+    let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    let mut all = String::new();
+    if let Some(from) = env::var_os("MENISCUS_PAYLOAD").map(PathBuf::from) {
+        let mut add = |name: &str, at: &Path| {
+            println!("cargo:rerun-if-changed={}", at.display());
+            assert!(at.is_file(), "{} is not there", at.display());
+            all += &format!("    ({name:?}, include_bytes!({:?})),\n", at.canonicalize().expect("a full path"));
+        };
+        for name in ["Meniscus.exe", "meniscus_dialog.dll"] {
+            add(name, &from.join(name));
+        }
+        let mut texts: Vec<_> = fs::read_dir("../../licenses").into_iter().flatten().flatten().map(|e| e.path()).collect();
+        texts.sort();
+        for at in texts {
+            add(&format!(r"licenses\{}", at.file_name().expect("a name").to_string_lossy()), &at);
+        }
+    }
+    fs::write(out.join("payload.rs"), format!("/// Each file by its place in the folder of Meniscus.\npub const PAYLOAD: &[(&str, &[u8])] = &[\n{all}];\n")).expect("write payload.rs");
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let version = env::var("CARGO_PKG_VERSION").expect("version");
+    let numbers = version.replace('.', ",");
+    write_ico(&out.join("meniscus.ico"));
+    fs::copy("setup.manifest", out.join("setup.manifest")).expect("copy the manifest");
+    let rc = format!(
+        r#"1 24 "setup.manifest"
+1 ICON "meniscus.ico"
+1 VERSIONINFO
+FILEVERSION {numbers},0
+PRODUCTVERSION {numbers},0
+FILEOS 0x40004
+FILETYPE 1
+BEGIN
+  BLOCK "StringFileInfo"
+  BEGIN
+    BLOCK "040904B0"
+    BEGIN
+      VALUE "FileDescription", "Meniscus Setup"
+      VALUE "ProductName", "Meniscus"
+      VALUE "FileVersion", "{version}"
+      VALUE "ProductVersion", "{version}"
+      VALUE "OriginalFilename", "Meniscus-Setup.exe"
+    END
+  END
+  BLOCK "VarFileInfo"
+  BEGIN
+    VALUE "Translation", 0x409, 0x4B0
+  END
+END
+"#
+    );
+    fs::write(out.join("setup.rc"), rc).expect("write resource");
+    let windres = env::var_os("WINDRES").unwrap_or_else(|| "x86_64-w64-mingw32-windres".into());
+    let obj = out.join("setup.o");
+    let status = Command::new(windres).current_dir(&out).args(["-i", "setup.rc", "-O", "coff", "-o"]).arg(&obj).status().expect("start windres");
+    assert!(status.success(), "could not embed the resources of the setup");
+    println!("cargo:rustc-link-arg-bin=Meniscus-Setup={}", obj.display());
+}

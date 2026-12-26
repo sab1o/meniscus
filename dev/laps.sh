@@ -1,0 +1,4 @@
+# After dev/install.ps1 -Times: right-clicks the desktop for a while and tells where the frames' time went.
+f=target/dev/times.txt; n=$(wc -l < $f)
+powershell -NoProfile -ExecutionPolicy Bypass -File dev/spam.ps1 "$@"
+tail -n +$n $f | awk '{k=$2; c[k]++; a[k]+=$5; e[k]+=$7-$6; for(i=8;i<=NF;i++){split($i,p,"="); s[k" "p[1]]+=p[2]; m[k" "p[1]]++}} END{for(k in c){printf "%s: %d frames, %.2f ms scene, %.2f show\n",k,c[k],a[k]/c[k],e[k]/c[k]; for(q in s) if(index(q,k" ")==1) printf "   %-20s %5d times %5d us\n",q,m[q],s[q]/m[q]}}'

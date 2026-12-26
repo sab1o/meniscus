@@ -1,0 +1,297 @@
+–	0	en dash	tiret demi-cadratin	dash hyphen tiret trait
+—	0	em dash	tiret cadratin	dash long tiret trait
+…	0	horizontal ellipsis	points de suspension	dots three trois points
+•	0	bullet	puce	dot list bullet liste point
+·	0	middle dot	point médian	dot middle interpoint milieu
+‣	0	triangular bullet	puce triangulaire	list liste triangle
+«	0	left-pointing double angle quotation mark	guillemet ouvrant	quote french citation francais
+»	0	right-pointing double angle quotation mark	guillemet fermant	quote french citation francais
+‹	0	single left-pointing angle quotation mark	guillemet simple ouvrant	quote citation
+›	0	single right-pointing angle quotation mark	guillemet simple fermant	quote citation
+“	0	left double quotation mark	guillemet anglais ouvrant	quote citation left
+”	0	right double quotation mark	guillemet anglais fermant	quote citation right
+„	0	double low-9 quotation mark	guillemet allemand ouvrant	quote low german citation bas
+‘	0	left single quotation mark	apostrophe ouvrante	quote citation left
+’	0	right single quotation mark	apostrophe	quote citation right
+‚	0	single low-9 quotation mark	guillemet simple bas	quote low german citation
+¿	0	inverted question mark	point d’interrogation inversé	spanish question espagnol
+¡	0	inverted exclamation mark	point d’exclamation inversé	spanish exclamation espagnol
+‽	0	interrobang	point exclarrogatif	question exclamation
+§	0	section sign	paragraphe	law section loi article
+¶	0	pilcrow sign	pied-de-mouche	paragraph pilcrow alinea paragraphe
+†	0	dagger	obèle	cross footnote croix note mort
+‡	0	double dagger	double obèle	cross footnote croix note
+※	0	reference mark		note star asterisk japanese remarque
+‰	0	per mille sign	pour mille	percent thousand pourcent
+′	0	prime	prime	minute foot feet pied
+″	0	double prime	double prime	second inch pouce seconde
+©	0	copyright sign	copyright	rights droits auteur
+®	0	registered sign	marque déposée	rights trademark brand
+™	0	trade mark sign	marque commerciale	trademark tm brand
+℠	0	service mark		service mark brand marque
+№	0	numero sign	numéro	number no numero
+ª	0	feminine ordinal indicator	ordinal féminin	feminine a
+º	0	masculine ordinal indicator	ordinal masculin	masculine o
+€	0	euro sign	euro	money currency europe argent monnaie devise
+£	0	pound sign	livre sterling	money currency pound uk argent monnaie devise
+¥	0	yen sign	yen	money currency yuan japan china argent monnaie devise
+¢	0	cent sign	cent	money currency centime argent monnaie devise
+₹	0	indian rupee sign	roupie indienne	money currency india argent monnaie devise
+₽	0	ruble sign	rouble	money currency russia argent monnaie devise
+₩	0	won sign	won	money currency korea argent monnaie devise
+₺	0	turkish lira sign	livre turque	money currency turkey argent monnaie devise
+₴	0	hryvnia sign	hryvnia	money currency ukraine argent monnaie devise
+₪	0	new sheqel sign	shekel	money currency israel argent monnaie devise
+₫	0	dong sign	dong	money currency vietnam argent monnaie devise
+₱	0	peso sign	peso	money currency philippines argent monnaie devise
+₿	0	bitcoin sign	bitcoin	money currency crypto argent monnaie devise
+ƒ	0	latin small letter f with hook	florin	function hook fonction money monnaie
+¤	0	currency sign	symbole monétaire	money currency argent monnaie devise
+±	0	plus-minus sign	plus ou moins	math plus minus maths
+×	0	multiplication sign	multiplié par	math times multiply maths fois croix x
+÷	0	division sign	divisé par	math divide maths division
+−	0	minus sign	moins	math subtract maths soustraction
+≈	0	almost equal to	environ égal à	math approximately about maths presque
+≠	0	not equal to	différent de	math unequal maths inegal
+≡	0	identical to	identique à	math equivalent maths congru
+≤	0	less-than or equal to	inférieur ou égal à	math less maths plus petit
+≥	0	greater-than or equal to	supérieur ou égal à	math greater maths plus grand
+≪	0	much less-than	très inférieur à	math less maths
+≫	0	much greater-than	très supérieur à	math greater maths
+∞	0	infinity	infini	math infinite endless maths
+√	0	square root	racine carrée	math root maths radical
+∛	0	cube root	racine cubique	math root maths
+∑	0	n-ary summation	somme	math sum sigma maths total
+∏	0	n-ary product	produit	math pi maths multiplication
+∫	0	integral	intégrale	math calculus maths
+∮	0	contour integral		math calculus maths integrale
+∂	0	partial differential	dérivée partielle	math derivative maths
+∇	0	nabla	nabla	math gradient del maths
+∆	0	increment	accroissement	math delta difference maths
+∝	0	proportional to	proportionnel à	math maths
+∼	0	tilde operator	tilde	math similar maths semblable
+∅	0	empty set	ensemble vide	math set nothing maths zero rien
+∈	0	element of	appartient à	math set in maths ensemble
+∉	0	not an element of	n’appartient pas à	math set not in maths ensemble
+∋	0	contains as member		math set maths ensemble contient
+∩	0	intersection	intersection	math set and maths ensemble
+∪	0	union	union	math set or maths ensemble
+⊂	0	subset of	inclus dans	math set maths ensemble
+⊃	0	superset of	contient	math set maths ensemble
+⊆	0	subset of or equal to		math set maths ensemble inclus
+⊇	0	superset of or equal to		math set maths ensemble contient
+∀	0	for all	pour tout	logic math all every logique maths quelque soit
+∃	0	there exists	il existe	logic math logique maths
+∄	0	there does not exist	il n’existe pas	logic math logique maths
+¬	0	not sign	négation	logic not logique non
+∧	0	logical and	et logique	logic math logique maths
+∨	0	logical or	ou logique	logic math logique maths
+⊕	0	circled plus		math xor circle maths ou exclusif
+⊗	0	circled times		math tensor circle maths produit
+⊥	0	up tack	perpendiculaire	math perpendicular maths orthogonal
+∥	0	parallel to	parallèle	math maths
+∠	0	angle	angle	math geometry maths geometrie
+∴	0	therefore	donc	logic math logique maths
+∵	0	because	parce que	logic math logique maths because
+°	0	degree sign	degré	temperature angle celsius
+℃	0	degree celsius	degré Celsius	temperature
+℉	0	degree fahrenheit	degré Fahrenheit	temperature
+Ω	0	greek capital letter omega	oméga	greek ohm grec resistance
+µ	0	micro sign	micro	mu unit unite
+ℓ	0	script small l	litre	liter l unit unite
+℮	0	estimated symbol		estimated package emballage
+←	0	leftwards arrow	flèche vers la gauche	left fleche gauche
+→	0	rightwards arrow	flèche vers la droite	right fleche droite
+↑	0	upwards arrow	flèche vers le haut	up fleche haut
+↓	0	downwards arrow	flèche vers le bas	down fleche bas
+↔	0	left right arrow	flèche gauche droite	both horizontal fleche
+↕	0	up down arrow	flèche haut bas	both vertical fleche
+↖	0	north west arrow		up left fleche haut gauche
+↗	0	north east arrow		up right fleche haut droite
+↘	0	south east arrow		down right fleche bas droite
+↙	0	south west arrow		down left fleche bas gauche
+⇐	0	leftwards double arrow	double flèche vers la gauche	left implies fleche gauche
+⇒	0	rightwards double arrow	double flèche vers la droite	right implies fleche droite implique
+⇑	0	upwards double arrow	double flèche vers le haut	up shift fleche haut
+⇓	0	downwards double arrow	double flèche vers le bas	down fleche bas
+⇔	0	left right double arrow	équivaut à	both equivalent if and only fleche equivalence
+↩	0	leftwards arrow with hook		return back reply fleche retour
+↪	0	rightwards arrow with hook		forward fleche
+↵	0	downwards arrow with corner leftwards	retour chariot	return enter key fleche entree touche
+↺	0	anticlockwise open circle arrow		undo turn again fleche tourner
+↻	0	clockwise open circle arrow		redo reload refresh turn fleche tourner recharger
+⇄	0	rightwards arrow over leftwards arrow		swap exchange fleche echanger
+⇅	0	upwards arrow leftwards of downwards arrow		swap sort fleche trier
+↦	0	rightwards arrow from bar		maps to fleche
+➔	0	heavy wide-headed rightwards arrow		right fleche droite
+➜	0	heavy round-tipped rightwards arrow		right fleche droite
+➤	0	black rightwards arrowhead		right fleche droite
+⟶	0	long rightwards arrow		long right fleche longue droite
+⟵	0	long leftwards arrow		long left fleche longue gauche
+✓	0	check mark	coche	tick yes ok done oui fait valide
+✔	0	heavy check mark	coche épaisse	tick yes ok done oui fait valide
+✗	0	ballot x	croix	cross no wrong non faux
+✘	0	heavy ballot x	croix épaisse	cross no wrong non faux
+☐	0	ballot box	case vide	checkbox box empty todo case
+☑	0	ballot box with check	case cochée	checkbox box tick done case coche
+☒	0	ballot box with x	case barrée	checkbox box cross case croix
+★	0	black star	étoile noire	favourite favorite rating etoile note
+☆	0	white star	étoile blanche	favourite favorite rating etoile note
+✦	0	black four pointed star		sparkle etoile
+✧	0	white four pointed star		sparkle etoile
+✩	0	stress outlined white star		etoile
+✪	0	circled white star		etoile
+✶	0	six pointed black star		etoile
+✱	0	heavy asterisk		star etoile asterisque
+❖	0	black diamond minus white x		ornament losange
+♥	0	black heart suit	cœur	love cards amour coeur cartes
+♡	0	white heart suit	cœur blanc	love empty amour coeur
+❥	0	rotated heavy black heart bullet		love amour coeur
+♠	0	black spade suit	pique	cards cartes
+♣	0	black club suit	trèfle	cards clubs cartes
+♦	0	black diamond suit	carreau	cards diamonds cartes
+♪	0	eighth note	croche	music song musique note
+♫	0	beamed eighth notes	croches	music song musique notes
+♩	0	quarter note	noire	music song musique note
+♬	0	beamed sixteenth notes	doubles croches	music song musique notes
+♭	0	music flat sign	bémol	music musique
+♮	0	music natural sign	bécarre	music musique
+♯	0	music sharp sign	dièse	music musique hash
+♀	0	female sign	féminin	woman venus gender femme
+♂	0	male sign	masculin	man mars gender homme
+⚥	0	male and female sign		gender genre homme femme
+☉	0	sun	soleil	astronomy astronomie sol
+☽	0	first quarter moon	premier quartier de lune	night nuit lune
+☾	0	last quarter moon	dernier quartier de lune	night nuit lune
+☼	0	white sun with rays	soleil blanc	sunny weather soleil meteo
+☎	0	black telephone	téléphone	phone call telephone appel
+✉	0	envelope	enveloppe	mail letter email lettre courrier
+✎	0	lower right pencil	crayon	write edit pencil ecrire
+✂	0	black scissors	ciseaux	cut couper
+⌘	0	place of interest sign	touche commande	command mac key touche cloverleaf
+⌥	0	option key	touche option	alt mac key touche
+⇧	0	upwards white arrow	touche majuscule	shift key touche
+⌃	0	up arrowhead	touche contrôle	control ctrl mac key touche
+⎋	0	broken circle with northwest arrow	touche échap	esc key touche
+⌫	0	erase to the left	touche effacer	backspace delete key touche effacer
+⌦	0	erase to the right	touche supprimer	delete key touche
+⏎	0	return symbol	touche entrée	enter key touche
+⇥	0	rightwards arrow to bar	touche tabulation	tab key touche
+⇪	0	upwards white arrow from bar	touche verrouillage majuscules	caps lock key touche
+␣	0	open box	espace	blank space key touche
+■	0	black square	carré noir	box carre
+□	0	white square	carré blanc	box empty carre vide
+▪	0	black small square	petit carré noir	box bullet carre puce
+▫	0	white small square	petit carré blanc	box bullet carre puce
+▬	0	black rectangle		bar line barre
+▲	0	black up-pointing triangle	triangle noir vers le haut	up haut
+△	0	white up-pointing triangle	triangle blanc vers le haut	up haut
+▼	0	black down-pointing triangle	triangle noir vers le bas	down bas
+▽	0	white down-pointing triangle	triangle blanc vers le bas	down bas
+◀	0	black left-pointing triangle	triangle noir vers la gauche	left back gauche
+▶	0	black right-pointing triangle	triangle noir vers la droite	right play droite lecture
+◆	0	black diamond	losange noir	rhombus
+◇	0	white diamond	losange blanc	rhombus
+◊	0	lozenge	losange	diamond rhombus
+●	0	black circle	cercle noir	dot disc record rond disque
+○	0	white circle	cercle blanc	ring empty rond vide
+◉	0	fisheye		target radio cible rond cercle
+◎	0	bullseye		target ring cible rond cercle
+◐	0	circle with left half black		half moon moitie cercle
+◑	0	circle with right half black		half moon moitie cercle
+◌	0	dotted circle	cercle pointillé	ring rond
+◯	0	large circle	grand cercle	ring rond
+▁	0	lower one eighth block		bar level barre niveau
+▄	0	lower half block		half bar level barre moitie
+█	0	full block	bloc plein	bar full barre
+░	0	light shade	trame légère	shade grey gris
+▒	0	medium shade	trame moyenne	shade grey gris
+▓	0	dark shade	trame foncée	shade grey gris
+─	0	box drawings light horizontal		line border ligne bord
+│	0	box drawings light vertical		line border ligne bord
+┌	0	box drawings light down and right		corner border coin bord
+┐	0	box drawings light down and left		corner border coin bord
+└	0	box drawings light up and right		corner border tree coin bord
+┘	0	box drawings light up and left		corner border coin bord
+├	0	box drawings light vertical and right		border tree arbre bord
+┤	0	box drawings light vertical and left		border bord
+┼	0	box drawings light vertical and horizontal		cross border croix bord
+½	0	vulgar fraction one half	un demi	fraction 1/2 moitie
+⅓	0	vulgar fraction one third	un tiers	fraction 1/3
+⅔	0	vulgar fraction two thirds	deux tiers	fraction 2/3
+¼	0	vulgar fraction one quarter	un quart	fraction 1/4
+¾	0	vulgar fraction three quarters	trois quarts	fraction 3/4
+⅕	0	vulgar fraction one fifth	un cinquième	fraction 1/5
+⅙	0	vulgar fraction one sixth	un sixième	fraction 1/6
+⅛	0	vulgar fraction one eighth	un huitième	fraction 1/8
+⅜	0	vulgar fraction three eighths	trois huitièmes	fraction 3/8
+⅝	0	vulgar fraction five eighths	cinq huitièmes	fraction 5/8
+⅞	0	vulgar fraction seven eighths	sept huitièmes	fraction 7/8
+⁰	0	superscript zero	exposant zéro	power 0 puissance
+¹	0	superscript one	exposant un	power 1 puissance
+²	0	superscript two	exposant deux	power 2 squared puissance carre
+³	0	superscript three	exposant trois	power 3 cubed puissance cube
+⁴	0	superscript four	exposant quatre	power 4 puissance
+⁵	0	superscript five	exposant cinq	power 5 puissance
+⁶	0	superscript six	exposant six	power 6 puissance
+⁷	0	superscript seven	exposant sept	power 7 puissance
+⁸	0	superscript eight	exposant huit	power 8 puissance
+⁹	0	superscript nine	exposant neuf	power 9 puissance
+⁺	0	superscript plus sign	exposant plus	power puissance
+⁻	0	superscript minus	exposant moins	power puissance
+ⁿ	0	superscript latin small letter n	exposant n	power puissance
+₀	0	subscript zero	indice zéro	index 0 bas
+₁	0	subscript one	indice un	index 1 bas
+₂	0	subscript two	indice deux	index 2 bas co2 h2o
+₃	0	subscript three	indice trois	index 3 bas
+₄	0	subscript four	indice quatre	index 4 bas
+₅	0	subscript five	indice cinq	index 5 bas
+₆	0	subscript six	indice six	index 6 bas
+₇	0	subscript seven	indice sept	index 7 bas
+₈	0	subscript eight	indice huit	index 8 bas
+₉	0	subscript nine	indice neuf	index 9 bas
+α	0	greek small letter alpha	alpha	greek grec a
+β	0	greek small letter beta	bêta	greek grec b
+γ	0	greek small letter gamma	gamma	greek grec g
+δ	0	greek small letter delta	delta	greek grec d
+ε	0	greek small letter epsilon	epsilon	greek grec e
+ζ	0	greek small letter zeta	zêta	greek grec z
+η	0	greek small letter eta	êta	greek grec
+θ	0	greek small letter theta	thêta	greek grec angle
+ι	0	greek small letter iota	iota	greek grec i
+κ	0	greek small letter kappa	kappa	greek grec k
+λ	0	greek small letter lamda	lambda	greek grec l lambda function
+μ	0	greek small letter mu	mu	greek grec m micro
+ν	0	greek small letter nu	nu	greek grec n
+ξ	0	greek small letter xi	xi	greek grec x
+π	0	greek small letter pi	pi	greek grec p math 3.14
+ρ	0	greek small letter rho	rhô	greek grec r
+σ	0	greek small letter sigma	sigma	greek grec s
+τ	0	greek small letter tau	tau	greek grec t
+υ	0	greek small letter upsilon	upsilon	greek grec u
+φ	0	greek small letter phi	phi	greek grec golden ratio nombre or
+χ	0	greek small letter chi	chi	greek grec
+ψ	0	greek small letter psi	psi	greek grec
+ω	0	greek small letter omega	oméga	greek grec o
+Γ	0	greek capital letter gamma	gamma majuscule	greek grec
+Δ	0	greek capital letter delta	delta majuscule	greek grec difference triangle
+Θ	0	greek capital letter theta	thêta majuscule	greek grec
+Λ	0	greek capital letter lamda	lambda majuscule	greek grec
+Ξ	0	greek capital letter xi	xi majuscule	greek grec
+Π	0	greek capital letter pi	pi majuscule	greek grec product produit
+Σ	0	greek capital letter sigma	sigma majuscule	greek grec sum somme
+Φ	0	greek capital letter phi	phi majuscule	greek grec
+Ψ	0	greek capital letter psi	psi majuscule	greek grec
+ß	0	latin small letter sharp s	eszett	german sharp s allemand
+æ	0	latin small letter ae	e dans l’a	latin ligature
+œ	0	latin small ligature oe	e dans l’o	latin ligature
+ø	0	latin small letter o with stroke	o barré	danish norwegian danois
+å	0	latin small letter a with ring above	a rond en chef	swedish danish suedois
+ñ	0	latin small letter n with tilde	n tilde	spanish espagnol
+ç	0	latin small letter c with cedilla	c cédille	french francais
+Ⅰ	0	roman numeral one	un romain	1 i chiffre
+Ⅱ	0	roman numeral two	deux romain	2 ii chiffre
+Ⅲ	0	roman numeral three	trois romain	3 iii chiffre
+Ⅳ	0	roman numeral four	quatre romain	4 iv chiffre
+Ⅴ	0	roman numeral five	cinq romain	5 v chiffre
+Ⅹ	0	roman numeral ten	dix romain	10 x chiffre

@@ -1,0 +1,5 @@
+# What Meniscus takes while nothing happens: processor time, wake-ups and memory of each of its processes.  & .\dev\idle.ps1 [-Seconds 30]
+param([int]$Seconds=30)
+function Look { Get-CimInstance Win32_Process -Filter "Name='Meniscus.exe'" | ForEach-Object { $t=(Get-CimInstance Win32_Thread -Filter "ProcessHandle='$($_.ProcessId)'" -EA 0); $p=Get-Process -Id $_.ProcessId -EA 0; $sw=(Get-CimInstance Win32_PerfRawData_PerfProc_Thread -Filter "IDProcess=$($_.ProcessId)" | Measure-Object ContextSwitchesPerSec -Sum).Sum; [pscustomobject]@{Id=$_.ProcessId;What=($_.CommandLine -split '\s--')[1];Cpu=$p.TotalProcessorTime.TotalMilliseconds;Switches=$sw} } }
+$a=Look; $s=[Diagnostics.Stopwatch]::StartNew(); Start-Sleep $Seconds; $b=Look; $e=$s.Elapsed.TotalSeconds
+foreach($x in $b){ $y=$a|Where-Object Id -eq $x.Id; if($y){ $m=(Get-CimInstance Win32_PerfFormattedData_PerfProc_Process -Filter "IDProcess=$($x.Id)"); "{0,6} {1,-7} {2,6:n3} % of one core   {3,6:n1} wake-ups a second   {4,5:n1} MB" -f $x.Id,$x.What,(($x.Cpu-$y.Cpu)/$e/10),(($x.Switches-$y.Switches)/$e),($m.WorkingSetPrivate/1MB) } }

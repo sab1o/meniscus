@@ -1,0 +1,380 @@
+//! The setup of Meniscus: one file that carries the program, puts it into the user's own folder and starts it. The same
+//! file updates it and takes it away again. It needs no administrator and has no questions; dev/install.ps1 does the
+//! same for one that was just built.
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
+#[cfg(windows)]
+mod listed;
+#[cfg(windows)]
+mod running;
+#[cfg(windows)]
+mod swap;
+
+include!(concat!(env!("OUT_DIR"), "/payload.rs"));
+
+#[cfg(windows)]
+fn main() {
+    std::process::exit(setup::run(&std::env::args().skip(1).collect::<Vec<_>>()));
+}
+
+#[cfg(not(windows))]
+fn main() {}
+
+#[cfg(windows)]
+mod setup {
+    use super::PAYLOAD;
+    use super::{listed, running, swap};
+    use std::path::{Path, PathBuf};
+    use std::time::Duration;
+    use swap::Swap;
+    use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
+    use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
+    use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW};
+    use windows_core::{HSTRING, w};
+
+    const EXE: &str = "Meniscus.exe";
+    const DLL: &str = "meniscus_dialog.dll";
+    /// This file, kept beside the program: Windows' list of apps removes Meniscus with it.
+    const SETUP: &str = "Meniscus-Setup.exe";
+    /// How long an update waits for the dock to be through with what it does.
+    const PATIENCE: Duration = Duration::from_secs(10 * 60);
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum What {
+        Install,
+        /// Started by Meniscus itself. What the user chose stays as it is.
+        Update,
+        Remove,
+        /// The same from a copy elsewhere, so that this file can go as well.
+        RemoveNow,
+    }
+
+    /// The PC, or two folders of a test in its place: then nothing is closed or started, and Windows is told nothing.
+    struct Pc {
+        to: PathBuf,
+        /// Where Meniscus keeps its settings.
+        home: PathBuf,
+        real: bool,
+    }
+
+    #[derive(Debug, PartialEq)]
+    struct Asked {
+        what: What,
+        /// Nobody waits for it: errors go to the log alone.
+        quiet: bool,
+        /// Nobody asked for it: only while nobody is there.
+        away: bool,
+        test: Option<(PathBuf, PathBuf)>,
+    }
+
+    impl Asked {
+        /// None for what it does not know: that must not install anything.
+        fn of(args: &[String]) -> Option<Self> {
+            let mut out = Self { what: What::Install, quiet: false, away: false, test: None };
+            let (mut hand, mut all) = (false, args.iter());
+            while let Some(a) = all.next() {
+                match a.as_str() {
+                    "--update" => (out.what, out.quiet) = (What::Update, true),
+                    "--away" => out.away = true,
+                    "--by-hand" => hand = true,
+                    "--remove" => out.what = What::Remove,
+                    "--remove-now" => out.what = What::RemoveNow,
+                    "--quiet" => out.quiet = true,
+                    "--test" => out.test = Some((all.next()?.into(), all.next()?.into())),
+                    _ => return None,
+                }
+            }
+            out.quiet &= !hand;
+            Some(out)
+        }
+    }
+
+    pub fn run(args: &[String]) -> i32 {
+        // SAFETY: before anything else is loaded: libraries come from Windows' own folder, not from beside a download.
+        let _ = unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) };
+        let Some(asked) = Asked::of(args) else { return 2 };
+        let done = Pc::of(asked.test.clone()).and_then(|pc| {
+            // One at a time. A second one has nothing left to do, but the copy that goes on waits for the one before it.
+            if pc.real && !alone(if asked.what == What::RemoveNow { 30_000 } else { 0 }) {
+                return Ok(());
+            }
+            let done = match asked.what {
+                What::Install | What::Update => {
+                    let own = std::env::current_exe().and_then(std::fs::read).map_err(|e| format!("The setup could not read itself: {e}"))?;
+                    pc.install(PAYLOAD, &own, asked.what == What::Update, asked.away)
+                }
+                What::Remove => pc.moves_away(asked.quiet).unwrap_or_else(|| pc.remove()),
+                What::RemoveNow => pc.remove(),
+            };
+            pc.note(asked.what, &done);
+            done
+        });
+        let Err(why) = done else { return 0 };
+        if !asked.quiet && asked.test.is_none() {
+            let title = if matches!(asked.what, What::Remove | What::RemoveNow) { "Meniscus was not removed" } else { "Meniscus was not installed" };
+            // SAFETY: strings that live through the call.
+            unsafe { MessageBoxW(None, &HSTRING::from(&why), &HSTRING::from(title), MB_OK | MB_ICONERROR | MB_SETFOREGROUND) };
+        }
+        1
+    }
+
+    fn alone(ms: u32) -> bool {
+        // SAFETY: a mutex that lives as long as this program.
+        unsafe { CreateMutexW(None, false, w!("Local\\meniscus.setup")).is_ok_and(|m| [WAIT_OBJECT_0, WAIT_ABANDONED].contains(&WaitForSingleObject(m, ms))) }
+    }
+
+    impl Pc {
+        fn of(test: Option<(PathBuf, PathBuf)>) -> Result<Self, String> {
+            if let Some((to, home)) = test {
+                return Ok(Self { to, home: home.join("Meniscus"), real: false });
+            }
+            let of = |name: &str| std::env::var_os(name).filter(|v| Path::new(v).is_absolute()).map(PathBuf::from).ok_or_else(|| format!("Windows does not say where {name} is."));
+            Ok(Self { to: of("USERPROFILE")?.join("Meniscus"), home: of("LOCALAPPDATA")?.join("Meniscus"), real: true })
+        }
+
+        fn exe(&self) -> PathBuf {
+            self.to.join(EXE)
+        }
+
+        /// One line in the log of Meniscus.
+        fn note(&self, what: What, done: &Result<(), String>) {
+            use std::io::Write;
+            let _ = std::fs::create_dir_all(&self.home);
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.home.join("meniscus.log")) {
+                let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+                let _ = writeln!(f, "{secs} setup {} {what:?}: {}", env!("CARGO_PKG_VERSION"), done.as_ref().map_or_else(|e| e.as_str(), |()| "done"));
+            }
+        }
+
+        /// Whatever goes wrong, the one that was there is there again and runs: nobody is left without a dock.
+        fn install(&self, payload: &[(&str, &[u8])], own: &[u8], update: bool, away: bool) -> Result<(), String> {
+            if payload.is_empty() {
+                return Err("There is nothing in this setup. Get it again from where you found it.".into());
+            }
+            let first = !self.exe().exists();
+            let mut files = payload.to_vec();
+            files.push((SETUP, own));
+            // Written before anything is closed.
+            let mut swap = Swap::new(&self.to, &files)?;
+            if self.real {
+                if away && !running::alone() {
+                    self.untried();
+                    return Err("Somebody is there. It waits.".into());
+                }
+                if !running::free(PATIENCE) {
+                    self.untried();
+                    return Err("Meniscus is busy with files. Try again when that is done.".into());
+                }
+                running::end(&self.exe(), away).inspect_err(|_| {
+                    // Not the fault of this version.
+                    if running::open() {
+                        self.untried();
+                    }
+                    self.again(first);
+                })?;
+            }
+            let entry = listed::in_start_menu().filter(|_| self.real);
+            let done = swap.put().and_then(|()| {
+                if !self.real {
+                    return Ok(());
+                }
+                // An update leaves alone one that was deleted.
+                if let Some(entry) = entry.as_ref().filter(|_| !update) {
+                    let _ = listed::shortcut(entry, &self.exe());
+                }
+                running::start(&self.exe(), entry.as_deref())?;
+                if running::stands() { Ok(()) } else { Err("The new Meniscus did not start.".into()) }
+            });
+            if let Err(why) = done {
+                if self.real {
+                    running::stop(&self.exe());
+                }
+                let back = swap.back();
+                drop(swap);
+                if let Some(entry) = entry.filter(|_| first) {
+                    let _ = std::fs::remove_file(entry);
+                }
+                self.again(first);
+                return Err(match back {
+                    Ok(()) if first => why,
+                    Ok(()) => format!("{why} The one you had is back."),
+                    Err(e) => format!("{why} {e}"),
+                });
+            }
+            swap.done();
+            if self.real {
+                // Later it is the user's choice, in Settings.
+                if first {
+                    running::asks(&self.exe(), &["--start-with-windows", "on"]);
+                }
+                let bytes = files.iter().map(|f| f.1.len() as u64).sum();
+                listed::list(&listed::entry(&self.to, &self.to.join(SETUP), bytes));
+            }
+            Ok(())
+        }
+
+        /// Nothing was changed: Meniscus may try this version again by itself.
+        fn untried(&self) {
+            let _ = std::fs::remove_file(self.home.join("update.tried"));
+        }
+
+        /// Starts the one that was there.
+        fn again(&self, first: bool) {
+            if self.real && !first && self.exe().exists() {
+                let _ = running::start(&self.exe(), listed::in_start_menu().as_deref());
+            }
+        }
+
+        /// A program cannot delete its own file: a copy in the folder for temporary files goes on. None where this is
+        /// no file of the folder that goes.
+        fn moves_away(&self, quiet: bool) -> Option<Result<(), String>> {
+            let own = std::env::current_exe().ok()?;
+            if !own.parent()?.to_string_lossy().eq_ignore_ascii_case(&self.to.to_string_lossy()) {
+                return None;
+            }
+            let copy = std::env::temp_dir().join("Meniscus-Remove.exe");
+            let mut c = std::process::Command::new(&copy);
+            c.arg("--remove-now").current_dir(std::env::temp_dir());
+            if quiet {
+                c.arg("--quiet");
+            }
+            if !self.real {
+                c.arg("--test").arg(&self.to).arg(self.home.parent()?);
+            }
+            Some(std::fs::copy(&own, &copy).and_then(|_| c.spawn()).map(drop).map_err(|e| format!("The setup could not go on: {e}")))
+        }
+
+        /// Settings and files stay.
+        fn remove(&self) -> Result<(), String> {
+            let exe = self.exe();
+            if self.real {
+                if !running::free(PATIENCE) {
+                    return Err("Meniscus is busy with files. Try again when that is done.".into());
+                }
+                running::end(&exe, false).inspect_err(|_| self.again(false))?;
+                if exe.exists() {
+                    // Folders, archives and text go back to the programs they had, Open and Save windows to Windows.
+                    running::asks(&exe, &["--start-with-windows", "off"]);
+                    running::asks(&exe, &["--give-back"]);
+                }
+                for link in [listed::in_start_menu(), listed::at_startup()].into_iter().flatten() {
+                    let _ = std::fs::remove_file(link);
+                }
+            }
+            // The setup that started this one may take a moment to end.
+            let setup = self.to.join(SETUP);
+            for _ in 0..40 {
+                if !setup.exists() || std::fs::remove_file(&setup).is_ok() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(250));
+            }
+            swap::remove(&exe)?;
+            swap::remove(&self.to.join(DLL))?;
+            let _ = swap::remove(&setup);
+            let texts = self.to.join("licenses");
+            for (name, _) in PAYLOAD.iter().filter(|p| p.0.starts_with("licenses")) {
+                let _ = std::fs::remove_file(self.to.join(name));
+            }
+            // What the user put there keeps its folder.
+            let _ = std::fs::remove_dir(texts);
+            let _ = std::fs::remove_dir(&self.to);
+            // What it can make again by itself.
+            for name in ["names", "first", "update", "update.json", "update.tried"] {
+                let at = self.home.join(name);
+                let _ = if at.is_dir() { std::fs::remove_dir_all(at) } else { std::fs::remove_file(at) };
+            }
+            if self.real {
+                listed::unlist();
+            }
+            Ok(())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::swap::tests::{Trial, all, used};
+        use std::fs;
+
+        const PARTS: [(&str, &[u8]); 3] = [(EXE, b"program 2"), (DLL, b"library 2"), (r"licenses\rust.txt", b"words")];
+
+        fn pc(t: &Trial) -> Pc {
+            Pc::of(Some((t.0.join("Meniscus"), t.0.join("Local")))).unwrap()
+        }
+
+        fn args(line: &str) -> Vec<String> {
+            line.split_whitespace().map(Into::into).collect()
+        }
+
+        #[test]
+        fn what_is_asked_for() {
+            let is = |line: &str| Asked::of(&args(line)).map(|a| (a.what, a.quiet));
+            assert_eq!(is(""), Some((What::Install, false)));
+            assert_eq!(is("--update"), Some((What::Update, true)));
+            assert_eq!(is("--update --by-hand"), Some((What::Update, false)), "somebody waits: errors are shown");
+            assert!(Asked::of(&args("--update --away")).is_some_and(|a| a.away && a.quiet) && Asked::of(&args("--update")).is_some_and(|a| !a.away));
+            assert_eq!(is("--remove --quiet"), Some((What::Remove, true)));
+            assert_eq!(is("--remove-now"), Some((What::RemoveNow, false)));
+            for odd in ["/S", "--help", "--test a", "C:\\file"] {
+                assert_eq!(is(odd), None, "{odd}");
+            }
+            assert_eq!(run(&args("--what")), 2);
+        }
+
+        #[test]
+        fn it_is_installed_updated_and_removed() {
+            let t = Trial::new("whole");
+            let pc = pc(&t);
+            pc.install(&PARTS, b"setup 2", false, false).unwrap();
+            let want = |of: &[(&str, &str)]| of.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect::<Vec<_>>();
+            assert_eq!(all(&pc.to), want(&[(SETUP, "setup 2"), (EXE, "program 2"), (r"licenses\rust.txt", "words"), (DLL, "library 2")]));
+
+            // An update, with the library in use by another program and settings that stay.
+            fs::create_dir_all(pc.home.join("names")).unwrap();
+            fs::write(pc.home.join("meniscus.json"), "{}").unwrap();
+            fs::write(pc.home.join("update.json"), "{}").unwrap();
+            let hold = used(&pc.to.join(DLL));
+            pc.install(&[(EXE, b"program 3"), (DLL, b"library 3")], b"setup 3", true, true).unwrap();
+            assert_eq!(fs::read(pc.exe()).unwrap(), b"program 3");
+            assert_eq!(fs::read(pc.to.join(DLL)).unwrap(), b"library 3");
+            drop(hold);
+
+            pc.remove().unwrap();
+            // Without a payload of its own a test build does not know the names of the licences.
+            let _ = fs::remove_dir_all(pc.to.join("licenses"));
+            let _ = fs::remove_dir(&pc.to);
+            assert!(!pc.to.exists());
+            assert_eq!(all(&pc.home), want(&[("meniscus.json", "{}")]));
+            pc.remove().unwrap();
+        }
+
+        #[test]
+        fn one_that_fails_leaves_the_old_one() {
+            let t = Trial::new("fails");
+            let pc = pc(&t);
+            assert!(pc.install(&[], b"setup", false, false).is_err());
+            assert!(!pc.to.exists(), "an empty one touches nothing");
+            pc.install(&PARTS, b"setup 2", false, false).unwrap();
+            let before = all(&pc.to);
+            // A folder in the place of the last file: the others were in place by then.
+            fs::remove_file(pc.to.join(SETUP)).unwrap();
+            fs::create_dir_all(pc.to.join(SETUP).join("x")).unwrap();
+            let hold = fs::File::create(pc.to.join(SETUP).join("x").join("y")).unwrap();
+            let done = pc.install(&[(EXE, b"program 3"), (DLL, b"library 3")], b"setup 3", true, false);
+            assert!(done.unwrap_err().contains("The one you had is back."));
+            drop(hold);
+            fs::remove_dir_all(pc.to.join(SETUP)).unwrap();
+            fs::write(pc.to.join(SETUP), "setup 2").unwrap();
+            assert_eq!(all(&pc.to), before);
+        }
+
+        /// With what a release carries: MENISCUS_PAYLOAD was set when this was built.
+        #[test]
+        fn it_carries_all_or_nothing() {
+            let has = |name: &str| PAYLOAD.iter().any(|p| p.0 == name && !p.1.is_empty());
+            assert!(PAYLOAD.is_empty() || has(EXE) && has(DLL));
+        }
+    }
+}

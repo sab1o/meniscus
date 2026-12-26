@@ -1,0 +1,13 @@
+[package]
+name = "seek"
+edition.workspace = true
+version.workspace = true
+publish.workspace = true
+
+[dependencies]
+memchr = "2.8"
+memmap2 = "0.9"
+windows = { workspace = true, features = [
+  "Win32_Foundation", "Win32_Security", "Win32_System_SystemInformation", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_Memory", "Win32_System_Threading",
+] }
+windows-core.workspace = true

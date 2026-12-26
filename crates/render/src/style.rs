@@ -1,0 +1,359 @@
+//! What the user chose about the look, and the file it is kept in. Asked for at every window and in every
+//! event, so the answers come from memory; [`refresh`] reads them again.
+
+use serde_json::{Map, Value};
+use std::ffi::OsStr;
+use std::fs::{self, File};
+use std::io::{Error, ErrorKind, Read, Result, Write};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, Ordering};
+use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_core::w;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Theme {
+    Light,
+    Dark,
+    /// As Windows' own taskbar.
+    System,
+}
+
+impl Theme {
+    /// In the order they are offered in.
+    pub const ALL: [Theme; 3] = [Theme::Light, Theme::Dark, Theme::System];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Light => "light",
+            Self::Dark => "dark",
+            Self::System => "system",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Look {
+    pub theme: Theme,
+    pub reduce_motion: bool,
+    /// From 0, frosted, to 100, clear.
+    pub glass: u32,
+}
+
+impl Default for Look {
+    fn default() -> Self {
+        Self { theme: Theme::System, reduce_motion: false, glass: MIDDLE }
+    }
+}
+
+const MIDDLE: u32 = 50;
+
+impl Look {
+    fn of(kept: &Map<String, Value>) -> Self {
+        let theme = kept.get("theme").and_then(Value::as_str);
+        Self {
+            theme: Theme::ALL.into_iter().find(|t| theme == Some(t.name())).unwrap_or(Theme::System),
+            reduce_motion: kept.get("reduce_motion").and_then(Value::as_bool).unwrap_or(false),
+            glass: kept.get("glass").and_then(Value::as_u64).filter(|&g| g <= 100).map_or(MIDDLE, |g| g as u32),
+        }
+    }
+
+    /// Leaves alone whatever else is there: older versions kept more.
+    fn put(self, kept: &mut Map<String, Value>) {
+        kept.entry("version").or_insert(3.into());
+        kept.insert("theme".into(), self.theme.name().into());
+        kept.insert("reduce_motion".into(), self.reduce_motion.into());
+        if self.glass != MIDDLE || kept.contains_key("glass") {
+            kept.insert("glass".into(), self.glass.into());
+        }
+    }
+}
+
+/// The look and whether Windows is dark, in one number, so that asking takes no lock. 0: not read yet.
+static KNOWN: AtomicU32 = AtomicU32::new(0);
+/// Held while they are read, so that an older reading never replaces a newer one.
+static READING: Mutex<()> = Mutex::new(());
+
+const READ: u32 = 1 << 31;
+const WINDOWS_DARK: u32 = 1 << 30;
+const STILL: u32 = 1 << 29;
+
+fn packed(look: Look, windows_dark: bool) -> u32 {
+    let bit = |on: bool, bit: u32| if on { bit } else { 0 };
+    READ | bit(windows_dark, WINDOWS_DARK) | bit(look.reduce_motion, STILL) | (look.theme as u32) << 8 | look.glass
+}
+
+fn unpacked(known: u32) -> (Look, bool) {
+    let theme = Theme::ALL[(known >> 8 & 3) as usize];
+    (Look { theme, reduce_motion: known & STILL != 0, glass: known & 0xff }, known & WINDOWS_DARK != 0)
+}
+
+fn known() -> (Look, bool) {
+    match KNOWN.load(Ordering::Acquire) {
+        0 => {
+            read_anew(true);
+            unpacked(KNOWN.load(Ordering::Acquire))
+        }
+        known => unpacked(known),
+    }
+}
+
+fn read_anew(only_first: bool) {
+    let look = {
+        let _reading = READING.lock().unwrap_or_else(|e| e.into_inner());
+        let before = KNOWN.load(Ordering::Acquire);
+        if only_first && before != 0 {
+            return;
+        }
+        // A file that cannot be read just now says nothing new.
+        let last = if before == 0 { Look::default() } else { unpacked(before).0 };
+        let look = path().and_then(|p| read(&p)).map_or(last, |kept| Look::of(&kept));
+        KNOWN.store(packed(look, windows_dark()), Ordering::Release);
+        look
+    };
+    crate::glass::recipe::set_clarity(look.glass);
+}
+
+/// Windows without a word about it is dark.
+fn windows_dark() -> bool {
+    let (mut light, mut size) = (0u32, size_of::<u32>() as u32);
+    // SAFETY: the result and its size are locals.
+    let _ = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut light).cast()),
+            Some(&mut size),
+        )
+    };
+    light == 0
+}
+
+pub fn look() -> Look {
+    known().0
+}
+
+/// Whether surfaces are dark now.
+pub fn dark() -> bool {
+    let (look, windows) = known();
+    dark_as(look.theme, windows)
+}
+
+fn dark_as(theme: Theme, windows: bool) -> bool {
+    match theme {
+        Theme::Light => false,
+        Theme::Dark => true,
+        Theme::System => windows,
+    }
+}
+
+/// Whether things move. What Windows is told about animations does not count.
+pub fn motion() -> bool {
+    !look().reduce_motion
+}
+
+/// Reads the look and Windows' own again, after either was changed.
+pub fn refresh() {
+    read_anew(false);
+}
+
+/// The file the look is kept in.
+pub struct Document;
+
+impl Document {
+    /// Changes the look in the file and returns it. [`look`] still answers as before until [`refresh`].
+    pub fn edit(change: impl FnOnce(&mut Look)) -> Result<Look> {
+        edit(&path()?, change)
+    }
+}
+
+/// A larger file is none of ours.
+const LIMIT: usize = 1 << 20;
+
+fn path() -> Result<PathBuf> {
+    let folder = std::env::var_os("LOCALAPPDATA").filter(|f| !f.is_empty()).ok_or(ErrorKind::NotFound)?;
+    Ok(Path::new(&folder).join(r"Meniscus\style.json"))
+}
+
+/// Nothing where there is no file.
+fn read(path: &Path) -> Result<Map<String, Value>> {
+    let file = match File::open(path) {
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Map::new()),
+        file => file?,
+    };
+    let mut text = Vec::new();
+    file.take(LIMIT as u64 + 1).read_to_end(&mut text)?;
+    if text.len() > LIMIT {
+        return Err(Error::new(ErrorKind::InvalidData, "too large"));
+    }
+    serde_json::from_slice(&text).map_err(|e| Error::new(ErrorKind::InvalidData, e))
+}
+
+fn written(kept: &Map<String, Value>) -> Result<Vec<u8>> {
+    for form in [serde_json::to_vec_pretty, serde_json::to_vec] {
+        let mut text = form(kept)?;
+        text.push(b'\n');
+        if text.len() <= LIMIT {
+            return Ok(text);
+        }
+    }
+    Err(Error::new(ErrorKind::InvalidData, "too large"))
+}
+
+/// A name beside the file that nobody else has.
+fn beside(path: &Path, ending: &str) -> PathBuf {
+    static COUNT: AtomicU32 = AtomicU32::new(0);
+    let now = std::time::UNIX_EPOCH.elapsed().map_or(0, |d| d.as_millis());
+    let name = path.file_stem().unwrap_or(OsStr::new("style")).to_string_lossy();
+    path.with_file_name(format!("{name}.{now}-{}-{}.{ending}", std::process::id(), COUNT.fetch_add(1, Ordering::Relaxed)))
+}
+
+/// A file on its way, which goes unless it arrives.
+struct Draft(PathBuf);
+
+impl Drop for Draft {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn edit(path: &Path, change: impl FnOnce(&mut Look)) -> Result<Look> {
+    let (mut kept, valid) = match read(path) {
+        Ok(kept) => (kept, true),
+        Err(e) if e.kind() == ErrorKind::InvalidData => (Map::new(), false),
+        Err(e) => return Err(e),
+    };
+    let mut look = Look::of(&kept);
+    change(&mut look);
+    look.put(&mut kept);
+    let text = written(&kept)?;
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let draft = Draft(beside(path, "new"));
+    let mut file = File::create_new(&draft.0)?;
+    file.write_all(&text)?;
+    file.sync_all()?;
+    drop(file);
+    if !valid {
+        // A second name for what nobody can read: it outlives the rename.
+        fs::hard_link(path, beside(path, "invalid.json"))?;
+    }
+    fs::rename(&draft.0, path)?;
+    // What was saved is what the file now says.
+    Ok(Look::of(&kept))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder of its own that goes with the test.
+    struct Folder(PathBuf);
+
+    impl Folder {
+        fn new() -> Self {
+            Self(beside(&std::env::temp_dir().join("meniscus-look"), "test"))
+        }
+
+        fn file(&self) -> PathBuf {
+            self.0.join("style.json")
+        }
+
+        fn with(text: &[u8]) -> Self {
+            let folder = Self::new();
+            fs::create_dir_all(&folder.0).unwrap();
+            fs::write(folder.file(), text).unwrap();
+            folder
+        }
+
+        fn names(&self) -> Vec<String> {
+            fs::read_dir(&self.0).unwrap().map(|f| f.unwrap().file_name().into_string().unwrap()).collect()
+        }
+
+        fn look(&self) -> Look {
+            Look::of(&read(&self.file()).unwrap())
+        }
+    }
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn without_a_file_it_goes_as_windows_does() {
+        assert_eq!(Folder::new().look(), Look { theme: Theme::System, reduce_motion: false, glass: 50 });
+        assert_eq!(Theme::ALL.map(|t| (dark_as(t, false), dark_as(t, true))), [(false, false), (true, true), (false, true)]);
+    }
+
+    #[test]
+    fn every_look_is_read_as_it_was_written() {
+        let folder = Folder::new();
+        for theme in Theme::ALL {
+            for (glass, reduce_motion) in [(0, false), (50, true), (100, false), (0, true), (50, false), (100, true)] {
+                let new = Look { theme, reduce_motion, glass };
+                assert_eq!(edit(&folder.file(), |l| *l = new).unwrap(), new);
+                assert_eq!(folder.look(), new);
+                for windows in [false, true] {
+                    assert_eq!(unpacked(packed(new, windows)), (new, windows));
+                }
+            }
+        }
+        assert_eq!(folder.names(), ["style.json"]);
+        assert!(fs::read(folder.file()).unwrap().ends_with(b"}\n"));
+    }
+
+    #[test]
+    fn nonsense_counts_as_not_said() {
+        for text in [r#"{"theme":"sepia","reduce_motion":"yes"}"#, r#"{"glass":101}"#, r#"{"glass":-1}"#, r#"{"glass":20.5}"#] {
+            assert_eq!(Folder::with(text.as_bytes()).look(), Look::default(), "{text}");
+        }
+    }
+
+    #[test]
+    fn what_older_versions_wrote_stays() {
+        let old = r#"{"version":2,"extra":true,"reduce_motion":true,"taskbar":{"material":"oled","opacity":30}}"#;
+        let folder = Folder::with(old.as_bytes());
+        assert_eq!(folder.look(), Look { reduce_motion: true, ..Default::default() });
+        edit(&folder.file(), |l| l.theme = Theme::Light).unwrap();
+        let mut all: Map<String, Value> = serde_json::from_str(old).unwrap();
+        all.insert("theme".into(), "light".into());
+        assert_eq!(read(&folder.file()).unwrap(), all);
+    }
+
+    #[test]
+    fn a_file_nobody_can_read_is_kept_aside() {
+        let mut long = b"{}".to_vec();
+        long.resize(LIMIT + 1, b' ');
+        for text in [b"{malformed".to_vec(), b"[1]".to_vec(), long] {
+            let folder = Folder::with(&text);
+            assert_eq!(read(&folder.file()).unwrap_err().kind(), ErrorKind::InvalidData);
+            edit(&folder.file(), |l| l.theme = Theme::Dark).unwrap();
+            assert_eq!(folder.look().theme, Theme::Dark);
+            let names = folder.names();
+            assert_eq!(names.len(), 2, "{names:?}");
+            let aside = names.iter().find(|n| n.ends_with(".invalid.json")).unwrap();
+            assert!(fs::read(folder.0.join(aside)).unwrap() == text);
+        }
+    }
+
+    #[test]
+    fn the_first_answer_is_read() {
+        assert_eq!(motion(), !look().reduce_motion);
+        refresh();
+        assert_eq!(dark(), dark_as(look().theme, windows_dark()));
+    }
+
+    #[test]
+    fn what_is_written_is_not_too_large() {
+        let long = |n: usize| Map::from_iter([("a".to_string(), Value::from(vec![1; n]))]);
+        // Each number takes a line of its own, or two bytes in the compact form.
+        assert!(written(&long(LIMIT / 4)).unwrap().starts_with(b"{\"a\":[1,"));
+        assert_eq!(written(&long(LIMIT)).unwrap_err().kind(), ErrorKind::InvalidData);
+    }
+}

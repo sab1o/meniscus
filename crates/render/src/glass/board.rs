@@ -1,0 +1,478 @@
+//! A surface made of layers: Direct2D draws on it, and a pane laid over it bends whatever is there
+//! already. Any number of panes, each over the ones before, and two shapes of one pane melt into
+//! one another.
+//!
+//! The layers are drawn into a picture first, then shown: a pane must read what lies under it, which
+//! a window's own buffer does not allow.
+
+use super::geometry::Rect;
+use super::gpu::{Canvas, Frame, Gpu, Shown, made, texture, view};
+use super::morph::Layer;
+use super::recipe::{Recipe, Tone};
+use crate::{Device, Surface};
+use std::cell::RefCell;
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D_RECT_U, D2D_SIZE_U, D2D1_ALPHA_MODE, D2D1_ALPHA_MODE_IGNORE, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
+use windows::Win32::Graphics::Dxgi::IDXGISurface;
+use windows_core::{Interface, Result};
+
+/// How far a pane reads outside its outline, in DIPs: the widest bend and the widest blur.
+const READ: f32 = 48.0;
+/// The copies of what lies under a pane are made at steps of this size, so a moving pane does not
+/// ask for a new texture at every frame.
+const STEP: f32 = 256.0;
+
+/// One pane of glass. Every length is in DIPs.
+#[derive(Clone, Copy)]
+pub struct Pane<'a> {
+    pub rect: Rect,
+    pub radius: f32,
+    /// A second drop, joined to the first by a gaussian of `melt`.
+    pub other: Option<(Rect, f32)>,
+    pub melt: f32,
+    pub look: Recipe,
+    pub opacity: f32,
+    /// What it stands on: a picture of the whole surface, or what was drawn so far.
+    pub under: Option<&'a Canvas>,
+    /// What it carries while it moves, the lower one first: drawn once, and shown through a lens.
+    pub faces: [Option<(&'a Canvas, Layer)>; 2],
+    /// How far the edges push the faces, and how deep that reaches.
+    pub bend: (f32, f32),
+    /// How much of the glass has dissolved from around its faces, which stay.
+    pub gone: f32,
+}
+
+impl<'a> Pane<'a> {
+    pub fn new(rect: Rect, radius: f32, tone: impl Into<Tone>) -> Self {
+        Self {
+            rect,
+            radius,
+            other: None,
+            melt: 0.0,
+            look: Recipe::regular(rect.shorter(), tone),
+            opacity: 1.0,
+            under: None,
+            faces: [None; 2],
+            bend: (0.0, 1.0),
+            gone: 0.0,
+        }
+    }
+
+    pub fn over(self, picture: &'a Canvas) -> Self {
+        Self { under: Some(picture), ..self }
+    }
+}
+
+#[derive(Clone)]
+struct Stage {
+    texture: ID3D11Texture2D,
+    bitmap: ID2D1Bitmap1,
+}
+
+struct Copy {
+    texture: ID3D11Texture2D,
+    shown: Shown,
+}
+
+pub struct Board {
+    gpu: Gpu,
+    /// Draw with it between [`Board::begin`] and [`Board::end`], in DIPs.
+    pub ctx: ID2D1DeviceContext,
+    pub scale: f32,
+    size: (u32, u32),
+    /// Where the layers are drawn: there from the first frame to the next [`Board::rest`].
+    stage: RefCell<Option<Stage>>,
+    under: RefCell<Option<Copy>>,
+}
+
+/// A part of an earlier frame, and where it was.
+pub struct Print(ID2D1Bitmap1, Rect);
+
+impl Board {
+    pub fn new(dev: &Device, size: (u32, u32), scale: f32) -> Result<Self> {
+        let ctx = dev.create_context()?;
+        // SAFETY: plain state of a context made here.
+        unsafe { ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
+        let board = Self { gpu: Gpu::new(dev)?, ctx, scale, size, stage: RefCell::default(), under: RefCell::default() };
+        board.aim();
+        Ok(board)
+    }
+
+    fn aim(&self) {
+        let dpi = 96.0 * self.scale;
+        // SAFETY: our own context and bitmap.
+        unsafe {
+            self.ctx.SetTarget(self.stage.borrow().as_ref().and_then(|s| s.bitmap.cast::<ID2D1Image>().ok()).as_ref());
+            self.ctx.SetDpi(dpi, dpi);
+        }
+    }
+
+    fn stage(&self) -> Result<Stage> {
+        made(self.stage.borrow().clone())
+    }
+
+    /// Nothing moves: the pictures only frames are made with go, as large as the surface each. What the
+    /// window shows stays, and the next frame makes them again.
+    pub fn rest(&self) {
+        (self.stage.take(), self.under.take());
+        self.aim();
+    }
+
+    pub fn device(&self) -> &Device {
+        &self.gpu.dev
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.size
+    }
+
+    pub fn resize(&mut self, size: (u32, u32), scale: f32) -> Result<()> {
+        if self.size != size {
+            self.size = size;
+            (self.stage.take(), self.under.take());
+        }
+        self.scale = scale;
+        self.aim();
+        Ok(())
+    }
+
+    /// The surface's box in DIPs.
+    pub fn bounds(&self) -> Rect {
+        let (w, h) = self.size;
+        Rect::new(0.0, 0.0, w as f32 / self.scale, h as f32 / self.scale)
+    }
+
+    pub fn begin(&self) {
+        if self.stage.borrow().is_none() {
+            // Without one the frame has no target, and `end` says so.
+            self.stage.replace(stage(&self.gpu.dev, &self.ctx, self.size).ok());
+            self.aim();
+        }
+        self.clear();
+    }
+
+    fn clear(&self) {
+        // SAFETY: balanced by `end`.
+        unsafe {
+            self.ctx.BeginDraw();
+            self.ctx.Clear(None);
+        }
+    }
+
+    pub fn end(&self) -> Result<()> {
+        let _part = crate::meter::part("EndDraw");
+        // SAFETY: balances `begin`.
+        self.gpu.dev.check(unsafe { self.ctx.EndDraw(None, None) })
+    }
+
+    /// Shows the finished layers on a window's own surface of the same size: a plain copy.
+    pub fn show(&self, on: &Surface) -> Result<()> {
+        let _part = crate::meter::part("copy to window");
+        let Ok(stage) = self.stage() else { return Ok(()) };
+        on.lay(&stage.texture, self.size)
+    }
+
+    /// [`Surface::narrow`] with the last frame.
+    pub fn narrow(&self, on: &Surface, top: u32) -> Result<()> {
+        let Ok(stage) = self.stage() else { return Ok(()) };
+        on.narrow(&stage.texture, self.size, top)
+    }
+
+    /// [`Surface::share`] with the last frame. False where there is none, or the surface shows it otherwise.
+    pub fn share(&self, on: &Surface, under: &Canvas, boxes: &[Rect]) -> Result<bool> {
+        let Ok(stage) = self.stage() else { return Ok(false) };
+        on.share(&stage.texture, under, boxes)
+    }
+
+    /// [`Surface::widen`] with the frame just drawn.
+    pub fn widen(&self, on: &Surface, top: u32) -> Result<()> {
+        let Ok(stage) = self.stage() else { return Ok(()) };
+        on.widen(&stage.texture, self.size, top)
+    }
+
+    /// A picture of `w` by `h` DIPs drawn with the board's context. Not between `begin` and `end`.
+    pub fn canvas(&self, w: f32, h: f32, draw: impl FnOnce()) -> Result<Canvas> {
+        let px = |v: f32| (v * self.scale).ceil().max(1.0) as u32;
+        let drawn = Canvas::draw(&self.gpu.dev, &self.ctx, px(w), px(h), |_| {
+            draw();
+            Ok(())
+        });
+        self.aim();
+        drawn
+    }
+
+    /// The same for Direct2D, to show as it is.
+    pub fn flat(&self, w: f32, h: f32, draw: impl FnOnce()) -> Result<ID2D1Bitmap1> {
+        let px = |v: f32| (v * self.scale).ceil().max(1.0) as u32;
+        let stage = stage(&self.gpu.dev, &self.ctx, (px(w), px(h)))?;
+        // SAFETY: a drawing of its own, balanced here, into our own bitmap.
+        let drawn = unsafe {
+            self.ctx.SetTarget(&stage.bitmap);
+            self.clear();
+            draw();
+            self.end()
+        };
+        self.aim();
+        drawn.map(|()| stage.bitmap)
+    }
+
+    /// Keeps what was drawn in `area` so far, to lay it down in later frames with [`Self::again`].
+    /// Between `begin` and `end`.
+    pub fn keep(&self, area: Rect) -> Result<Print> {
+        let _part = crate::meter::part("kept pictures");
+        // SAFETY: between `begin` and `end`: what was drawn so far is flushed before it is read.
+        unsafe { self.ctx.Flush(None, None) }?;
+        self.printed(area)
+    }
+
+    /// The same of the frame before, which still lies there: before `begin`, which clears it.
+    pub fn before(&self, area: Rect) -> Result<Print> {
+        let _part = crate::meter::part("kept pictures");
+        self.printed(area)
+    }
+
+    fn printed(&self, area: Rect) -> Result<Print> {
+        let s = self.scale;
+        let r = self.cut(Rect::new(area.x * s, area.y * s, area.w * s, area.h * s)).unwrap_or(Rect::new(0.0, 0.0, 1.0, 1.0));
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        let from = D2D_RECT_U { left: r.x as u32, top: r.y as u32, right: r.right() as u32, bottom: r.bottom() as u32 };
+        // SAFETY: our own bitmaps of one device.
+        let stage = self.stage()?;
+        unsafe {
+            let copy = self.ctx.CreateBitmap(D2D_SIZE_U { width: r.w as u32, height: r.h as u32 }, None, 0, &props)?;
+            copy.CopyFromBitmap(None, &stage.bitmap, Some(&from))?;
+            Ok(Print(copy, Rect::new(r.x / s, r.y / s, r.w / s, r.h / s)))
+        }
+    }
+
+    /// A big picture, a few rows at a time.
+    pub fn upload(&self, w: u32, h: u32, bgra: &[u8]) -> Result<ID2D1Bitmap1> {
+        self.sent(w, h, bgra, D2D1_ALPHA_MODE_PREMULTIPLIED)
+    }
+
+    /// The same for a picture without clear parts, whatever its fourth byte says: a shot of the screen.
+    pub fn upload_solid(&self, w: u32, h: u32, bgra: &[u8]) -> Result<ID2D1Bitmap1> {
+        self.sent(w, h, bgra, D2D1_ALPHA_MODE_IGNORE)
+    }
+
+    /// A box of a picture that was sent with [`Board::upload_solid`], back as BGRA without clear parts.
+    pub fn fetch_solid(&self, from: &ID2D1Bitmap1, (x, y, w, h): (u32, u32, u32, u32)) -> Result<Vec<u8>> {
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_IGNORE },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_CPU_READ | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            ..Default::default()
+        };
+        // SAFETY: a bitmap of our own that can be read, mapped while its rows are copied out of it. Direct2D
+        // refuses a box beyond the other one.
+        unsafe {
+            let near = self.ctx.CreateBitmap(D2D_SIZE_U { width: w, height: h }, None, 0, &props)?;
+            near.CopyFromBitmap(None, from, Some(&D2D_RECT_U { left: x, top: y, right: x + w, bottom: y + h }))?;
+            let map = near.Map(D2D1_MAP_OPTIONS_READ)?;
+            let mut out = Vec::with_capacity(w as usize * h as usize * 4);
+            for row in 0..h as usize {
+                out.extend_from_slice(std::slice::from_raw_parts(map.bits.add(row * map.pitch as usize), w as usize * 4));
+            }
+            near.Unmap()?;
+            out.chunks_exact_mut(4).for_each(|p| p[3] = 255);
+            Ok(out)
+        }
+    }
+
+    fn sent(&self, w: u32, h: u32, bgra: &[u8], alpha: D2D1_ALPHA_MODE) -> Result<ID2D1Bitmap1> {
+        const PART: u32 = 2 << 20;
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: alpha },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        assert!(bgra.len() >= w as usize * h as usize * 4);
+        // SAFETY: a bitmap of our own; every part lies within `bgra`.
+        unsafe {
+            let all = self.ctx.CreateBitmap(D2D_SIZE_U { width: w, height: h }, None, 0, &props)?;
+            let rows = (PART / (w * 4).max(1)).max(1);
+            for top in (0..h).step_by(rows as usize) {
+                let part = D2D_RECT_U { left: 0, top, right: w, bottom: (top + rows).min(h) };
+                all.CopyFromMemory(Some(&part), bgra.as_ptr().add(top as usize * w as usize * 4).cast(), w * 4)?;
+                self.device().landed();
+            }
+            Ok(all)
+        }
+    }
+
+    pub fn again(&self, print: &Print) {
+        self.again_at(print, 1.0);
+    }
+
+    /// The same, so far: what was there dissolves over what came instead of it.
+    pub fn again_at(&self, print: &Print, opacity: f32) {
+        let _part = crate::meter::part("kept pictures");
+        let r = print.1;
+        let to = D2D_RECT_F { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() };
+        // SAFETY: a bitmap of this device, pixel on pixel.
+        unsafe { self.ctx.DrawBitmap(&print.0, Some(&to), opacity, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None) };
+    }
+
+    /// Lays a pane over what was drawn so far. Between `begin` and `end`, outside any clip or layer.
+    pub fn pane(&self, pane: &Pane) -> Result<()> {
+        let s = self.scale;
+        let px = |r: Rect| Rect::new(r.x * s, r.y * s, r.w * s, r.h * s);
+        let mut whole = pane.rect;
+        if let Some((other, _)) = pane.other {
+            whole = whole.union(&other);
+        }
+        let Some(room) = self.cut(px(whole.grown(pane.look.reach() + 2.0 * pane.melt + 1.0))) else { return Ok(()) };
+        // The glass is drawn on the same context as Direct2D, which must have handed over what it has. Ending its
+        // drawing and beginning anew does that too, at twice the cost.
+        {
+            let _part = crate::meter::part("D2D flush");
+            // SAFETY: between `begin` and `end`.
+            self.gpu.dev.check(unsafe { self.ctx.Flush(None, None) })?;
+        }
+        self.lay(pane, room, px)
+    }
+
+    fn lay(&self, pane: &Pane, room: Rect, px: impl Fn(Rect) -> Rect) -> Result<()> {
+        let _part = crate::meter::part("glass draw");
+        let s = self.scale;
+        let place = |r: Rect| {
+            let (r, c) = (px(r), px(r).center());
+            [c.x, c.y, r.w / 2.0, r.h / 2.0]
+        };
+        let (under, behind) = match pane.under {
+            Some(picture) => {
+                let size = picture.shown.size;
+                (picture.shown.clone(), [0.0, 0.0, size.0 as f32, size.1 as f32])
+            }
+            None => self.copy(room.grown(READ * s))?,
+        };
+        let (other, joint) = pane.other.unwrap_or_default();
+        let mut frame = Frame {
+            sheet: place(pane.rect),
+            button: if pane.other.is_some() { place(other) } else { [0.0; 4] },
+            outline: [pane.radius * s, joint * s, pane.melt * s, s],
+            refraction: pane.look.refraction,
+            face: pane.look.face,
+            fill: pane.look.fill,
+            shade: [pane.look.shadow[0], pane.look.shadow[1], pane.look.shadow[2], pane.opacity],
+            behind,
+            ..Default::default()
+        };
+        let map = |l: Layer| [l.origin.x * s, l.origin.y * s, l.scale.x, l.scale.y];
+        if let Some((_, l)) = pane.faces[0] {
+            frame.from_map = map(l);
+            (frame.fade[0], frame.fade[1]) = (l.opacity, l.blur * s);
+        }
+        if let Some((_, l)) = pane.faces[1] {
+            frame.into_map = map(l);
+            (frame.fade[2], frame.fade[3]) = (l.opacity, l.blur * s);
+        }
+        frame.bend = [pane.bend.0, pane.bend.1, 0.0, pane.gone];
+        let [from, into] = pane.faces.map(|f| f.map(|(canvas, _)| &canvas.shown));
+        self.gpu.lay(&self.stage()?.texture, room, &frame, [Some(&under), from, into], true)
+    }
+
+    /// `r` on whole pixels, inside the surface.
+    fn cut(&self, r: Rect) -> Option<Rect> {
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let (x0, y0) = (r.x.floor().max(0.0), r.y.floor().max(0.0));
+        let (x1, y1) = (r.right().ceil().min(w), r.bottom().ceil().min(h));
+        (x1 > x0 && y1 > y0).then(|| Rect::new(x0, y0, x1 - x0, y1 - y0))
+    }
+
+    /// A smooth copy of what the surface shows around `area`, and where that copy lies.
+    fn copy(&self, area: Rect) -> Result<(Shown, [f32; 4])> {
+        let _part = crate::meter::part("glass copy under");
+        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
+        let from = self.stage()?.texture;
+        let round = |v: f32, most: f32| ((v / STEP).ceil() * STEP).min(most);
+        let (cw, ch) = (round(area.w, w), round(area.h, h));
+        // Moved inside rather than cut: the copy never holds anything but the surface.
+        let (x, y) = (area.x.min(w - cw).max(0.0).floor(), area.y.min(h - ch).max(0.0).floor());
+        let size = (cw as u32, ch as u32);
+        let mut kept = self.under.borrow_mut();
+        if kept.as_ref().is_none_or(|c| c.shown.size != size) {
+            let texture = texture(&self.gpu.dev, size.0, size.1, true)?;
+            let view = view(&self.gpu.dev, &texture)?;
+            *kept = Some(Copy { texture, shown: Shown { view, size } });
+        }
+        let copy = made(kept.as_ref())?;
+        self.gpu.dev.with_dxgi(|| {
+            // SAFETY: under the device's lock; the box lies inside the surface and fits the copy.
+            unsafe {
+                let ctx = self.gpu.dev.d3d().GetImmediateContext()?;
+                let part = D3D11_BOX {
+                    left: x as u32,
+                    top: y as u32,
+                    front: 0,
+                    right: x as u32 + size.0,
+                    bottom: y as u32 + size.1,
+                    back: 1,
+                };
+                ctx.CopySubresourceRegion(&copy.texture, 0, 0, 0, 0, &from, 0, Some(&part));
+                ctx.GenerateMips(&copy.shown.view);
+            }
+            Ok(())
+        })?;
+        Ok((copy.shown.clone(), [x, y, cw, ch]))
+    }
+
+    /// The finished layers as premultiplied BGRA, for a picture file or a test.
+    pub fn read(&self) -> Result<Vec<u8>> {
+        let (w, h) = self.size;
+        let stage = self.stage()?;
+        let desc = D3D11_TEXTURE2D_DESC {
+            Width: w,
+            Height: h,
+            MipLevels: 1,
+            ArraySize: 1,
+            Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            SampleDesc: windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+            Usage: D3D11_USAGE_STAGING,
+            CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32,
+            ..Default::default()
+        };
+        let dev = &self.gpu.dev;
+        let mut out = None;
+        // SAFETY: a staging texture of our own, mapped, read row by row and unmapped.
+        dev.check(unsafe { dev.d3d().CreateTexture2D(&desc, None, Some(&mut out)) })?;
+        let staging = made(out)?;
+        dev.with_dxgi(|| unsafe {
+            let ctx = dev.d3d().GetImmediateContext()?;
+            ctx.CopyResource(&staging, &stage.texture);
+            let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+            ctx.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+            let mut pixels = Vec::with_capacity((w * h * 4) as usize);
+            for y in 0..h as usize {
+                let row = map.pData.cast::<u8>().add(y * map.RowPitch as usize);
+                pixels.extend_from_slice(std::slice::from_raw_parts(row, w as usize * 4));
+            }
+            ctx.Unmap(&staging, 0);
+            Ok(pixels)
+        })
+    }
+}
+
+fn stage(dev: &Device, ctx: &ID2D1DeviceContext, (w, h): (u32, u32)) -> Result<Stage> {
+    let size = (w.max(1), h.max(1));
+    let texture = texture(dev, size.0, size.1, false)?;
+    let props = D2D1_BITMAP_PROPERTIES1 {
+        pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+        dpiX: 96.0,
+        dpiY: 96.0,
+        bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET,
+        ..Default::default()
+    };
+    // SAFETY: a bitmap over our own texture, on a context of the same device.
+    let bitmap = dev.check(unsafe { ctx.CreateBitmapFromDxgiSurface(&texture.cast::<IDXGISurface>()?, Some(&props)) })?;
+    Ok(Stage { texture, bitmap })
+}

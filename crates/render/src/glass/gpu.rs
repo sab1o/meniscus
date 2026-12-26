@@ -1,0 +1,673 @@
+//! The glass shader on the process's shared Direct3D device, and the textures it reads.
+
+use super::geometry::Rect;
+use super::recipe::Recipe;
+use crate::Device;
+use std::sync::Arc;
+use windows::Win32::Foundation::RECT;
+use windows::Win32::Graphics::Direct2D::Common::{D2D_RECT_F, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_PIXEL_FORMAT};
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
+use windows::Win32::Graphics::Direct3D11::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Dxgi::{IDXGIResource1, IDXGISurface};
+use windows::Win32::Graphics::Gdi::*;
+use windows_core::{Error, Interface, Result};
+
+/// The shader's constants, in its order.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Frame {
+    pub sheet: [f32; 4],
+    pub button: [f32; 4],
+    pub outline: [f32; 4],
+    pub refraction: [f32; 4],
+    pub face: [f32; 4],
+    pub fill: [f32; 4],
+    pub shade: [f32; 4],
+    pub behind: [f32; 4],
+    pub from_map: [f32; 4],
+    pub into_map: [f32; 4],
+    pub fade: [f32; 4],
+    pub bend: [f32; 4],
+    pub glow: [f32; 4],
+    pub glow_ink: [f32; 4],
+}
+
+pub(super) fn made<T>(made: Option<T>) -> Result<T> {
+    made.ok_or_else(Error::empty)
+}
+
+pub(super) fn texture(dev: &Device, w: u32, h: u32, mips: bool) -> Result<ID3D11Texture2D> {
+    let desc = D3D11_TEXTURE2D_DESC {
+        Width: w.max(1),
+        Height: h.max(1),
+        MipLevels: if mips { 0 } else { 1 },
+        ArraySize: 1,
+        Format: DXGI_FORMAT_B8G8R8A8_UNORM,
+        SampleDesc: DXGI_SAMPLE_DESC { Count: 1, Quality: 0 },
+        Usage: D3D11_USAGE_DEFAULT,
+        BindFlags: (D3D11_BIND_RENDER_TARGET.0 | D3D11_BIND_SHADER_RESOURCE.0) as u32,
+        MiscFlags: if mips { D3D11_RESOURCE_MISC_GENERATE_MIPS.0 as u32 } else { 0 },
+        ..Default::default()
+    };
+    let mut out = None;
+    // SAFETY: the description and the result outlive the call.
+    dev.check(unsafe { dev.d3d().CreateTexture2D(&desc, None, Some(&mut out)) })?;
+    made(out)
+}
+
+pub(super) fn view(dev: &Device, texture: &ID3D11Texture2D) -> Result<ID3D11ShaderResourceView> {
+    let mut out = None;
+    // SAFETY: a view of a texture made with the shader resource flag.
+    dev.check(unsafe { dev.d3d().CreateShaderResourceView(texture, None, Some(&mut out)) })?;
+    made(out)
+}
+
+/// A texture the glass can sample at any size. It is finished before it is handed over and never
+/// written again.
+#[derive(Clone)]
+pub(super) struct Shown {
+    pub view: ID3D11ShaderResourceView,
+    pub size: (u32, u32),
+}
+
+// SAFETY: views of the free-threaded device's textures, used under the device's lock.
+unsafe impl Send for Shown {}
+
+/// What is on the screen in one place, in screen pixels.
+#[derive(Clone)]
+pub struct Picture {
+    pub(super) shown: Shown,
+    pub(super) at: (i32, i32),
+}
+
+/// The screen inside one box, held where GDI copied it to: no second copy of it is made.
+pub struct Shot {
+    section: HBITMAP,
+    bits: *const u8,
+    len: usize,
+}
+
+// SAFETY: a section of this process and its bits, finished when it is handed on; only read after that.
+unsafe impl Send for Shot {}
+
+impl std::ops::Deref for Shot {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        // SAFETY: the section lives as long as this does.
+        unsafe { std::slice::from_raw_parts(self.bits, self.len) }
+    }
+}
+
+impl Drop for Shot {
+    fn drop(&mut self) {
+        // SAFETY: our own section, selected into nothing.
+        let _ = unsafe { DeleteObject(self.section.into()) };
+    }
+}
+
+/// The screen inside `area` now, as BGRA.
+pub fn shoot(area: RECT) -> Option<Shot> {
+    let (w, h) = (area.right - area.left, area.bottom - area.top);
+    if w <= 0 || h <= 0 {
+        return None;
+    }
+    // SAFETY: GDI objects made, used and released here; the section goes on to the caller.
+    unsafe {
+        let info = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: w,
+                biHeight: -h,
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let screen = GetDC(None);
+        let memory = CreateCompatibleDC(Some(screen));
+        let mut bits = std::ptr::null_mut();
+        let out = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut bits, None, 0).ok().and_then(|section| {
+            let shot = Shot { section, bits: bits.cast(), len: w as usize * h as usize * 4 };
+            let old = SelectObject(memory, section.into());
+            let copied = BitBlt(memory, 0, 0, w, h, Some(screen), area.left, area.top, SRCCOPY | CAPTUREBLT);
+            let _ = GdiFlush();
+            SelectObject(memory, old);
+            copied.is_ok().then_some(shot)
+        });
+        let _ = DeleteDC(memory);
+        ReleaseDC(None, screen);
+        out
+    }
+}
+
+/// [`shoot`] as a list of bytes of its own, to change or keep.
+pub fn grab(area: RECT) -> Option<Vec<u8>> {
+    shoot(area).map(|s| s.to_vec())
+}
+
+impl Picture {
+    /// The screen inside `area` now, cut to its monitor. Take it before the pane shows.
+    pub fn of_screen(dev: &Device, area: RECT) -> Result<Self> {
+        // SAFETY: monitor queries, then GDI objects made, used and released here. The section's
+        // bits are read while the section lives.
+        unsafe {
+            let monitor = MonitorFromRect(&area, MONITOR_DEFAULTTONEAREST);
+            let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            GetMonitorInfoW(monitor, &mut info).ok()?;
+            let m = info.rcMonitor;
+            let (left, top) = (area.left.clamp(m.left, m.right - 1), area.top.clamp(m.top, m.bottom - 1));
+            let (w, h) = ((area.right.min(m.right) - left).max(1), (area.bottom.min(m.bottom) - top).max(1));
+            let info = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    biCompression: BI_RGB.0,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let screen = GetDC(None);
+            let memory = CreateCompatibleDC(Some(screen));
+            let mut bits = std::ptr::null_mut();
+            let taken = CreateDIBSection(Some(screen), &info, DIB_RGB_COLORS, &mut bits, None, 0).and_then(|section| {
+                let old = SelectObject(memory, section.into());
+                let copied = BitBlt(memory, 0, 0, w, h, Some(screen), left, top, SRCCOPY | CAPTUREBLT);
+                let _ = GdiFlush();
+                let shown = copied.and_then(|()| {
+                    let pixels = std::slice::from_raw_parts(bits.cast::<u8>(), (w * h * 4) as usize);
+                    upload(dev, w as u32, h as u32, pixels)
+                });
+                SelectObject(memory, old);
+                let _ = DeleteObject(section.into());
+                shown
+            });
+            let _ = DeleteDC(memory);
+            ReleaseDC(None, screen);
+            Ok(Self { shown: taken?, at: (left, top) })
+        }
+    }
+}
+
+fn upload(dev: &Device, w: u32, h: u32, bgra: &[u8]) -> Result<Shown> {
+    assert!(bgra.len() >= (w * h * 4) as usize);
+    let texture = texture(dev, w, h, true)?;
+    let view = view(dev, &texture)?;
+    write(dev, &view, (0, 0), (w, h), bgra)?;
+    Ok(Shown { view, size: (w, h) })
+}
+
+/// Writes `w` by `h` pixels at `x`, `y` and makes the smaller sizes of the picture anew. A photo of a whole
+/// screen goes in parts, each one there before the next: see [`Device::landed`].
+fn write(dev: &Device, view: &ID3D11ShaderResourceView, (x, y): (u32, u32), (w, h): (u32, u32), bgra: &[u8]) -> Result<()> {
+    const PART: u32 = 1 << 20;
+    assert!(bgra.len() >= w as usize * h as usize * 4);
+    // SAFETY: a plain query of our own view.
+    let texture = dev.check(unsafe { view.GetResource() })?;
+    let rows = (PART / (w * 4).max(1)).max(1);
+    for top in (0..h).step_by(rows as usize) {
+        let end = (top + rows).min(h);
+        dev.with_dxgi(|| {
+            // SAFETY: under the device's lock; the box lies in the texture and the pixels fill it.
+            unsafe {
+                let to = D3D11_BOX { left: x, top: y + top, front: 0, right: x + w, bottom: y + end, back: 1 };
+                let from = bgra.as_ptr().add(top as usize * w as usize * 4);
+                dev.d3d().GetImmediateContext()?.UpdateSubresource(&texture, 0, Some(&to), from.cast(), w * 4, 0);
+            }
+            Ok(())
+        })?;
+        if end < h {
+            dev.landed();
+        }
+    }
+    dev.with_dxgi(|| {
+        // SAFETY: as above.
+        unsafe { dev.d3d().GetImmediateContext()?.GenerateMips(view) };
+        Ok(())
+    })
+}
+
+/// The contents of a pane, drawn once with Direct2D on a clear ground.
+#[derive(Clone)]
+pub struct Canvas {
+    pub(super) shown: Shown,
+}
+
+impl Canvas {
+    /// Draws `w` by `h` pixels with `draw`, on a device context of the shared device. Not between
+    /// the context's `BeginDraw` and `EndDraw`.
+    pub fn draw(dev: &Device, ctx: &ID2D1DeviceContext, w: u32, h: u32, draw: impl FnOnce(&ID2D1DeviceContext) -> Result<()>) -> Result<Self> {
+        let smooth = texture(dev, w, h, true)?;
+        let view = view(dev, &smooth)?;
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            bitmapOptions: D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
+            ..Default::default()
+        };
+        // SAFETY: the context is this thread's; its own target comes back whatever happens.
+        unsafe {
+            // Straight into the full size of the texture: a flat one to copy from would be a second picture.
+            let resource: IDXGIResource1 = smooth.cast()?;
+            let surface: IDXGISurface = dev.check(resource.CreateSubresourceSurface(0))?.cast()?;
+            let bitmap = dev.check(ctx.CreateBitmapFromDxgiSurface(&surface, Some(&props)))?;
+            let before = ctx.GetTarget().ok();
+            ctx.SetTarget(&bitmap);
+            ctx.BeginDraw();
+            ctx.Clear(None);
+            let drawn = draw(ctx);
+            ctx.SetTransform(&windows_numerics::Matrix3x2::identity());
+            let ended = dev.check(ctx.EndDraw(None, None));
+            ctx.SetTarget(before.as_ref());
+            ended.and(drawn)?;
+        }
+        dev.with_dxgi(|| {
+            // SAFETY: under the device's lock.
+            unsafe { dev.d3d().GetImmediateContext()?.GenerateMips(&view) };
+            Ok(())
+        })?;
+        Ok(Self { shown: Shown { view, size: (w.max(1), h.max(1)) } })
+    }
+
+    /// What is on the screen inside `area` now, in screen pixels. The area lies on one monitor.
+    pub fn of_screen(dev: &Device, area: RECT) -> Result<Self> {
+        Ok(Self { shown: Picture::of_screen(dev, area)?.shown })
+    }
+
+    /// Plain pixels, to be written over in part with [`Canvas::patch`].
+    pub fn of_pixels(dev: &Device, w: u32, h: u32, bgra: &[u8]) -> Result<Self> {
+        Ok(Self { shown: upload(dev, w, h, bgra)? })
+    }
+
+    /// Writes `w` by `h` pixels over what is at `x`, `y`.
+    pub fn patch(&self, dev: &Device, (x, y): (u32, u32), (w, h): (u32, u32), bgra: &[u8]) -> Result<()> {
+        assert!(bgra.len() >= (w * h * 4) as usize && x + w <= self.shown.size.0 && y + h <= self.shown.size.1);
+        write(dev, &self.shown.view, (x, y), (w, h), bgra)
+    }
+
+
+    /// Its full-size pixels for Direct2D to draw: the same memory, not a second picture of it.
+    pub fn flat(&self, ctx: &ID2D1DeviceContext) -> Result<ID2D1Bitmap1> {
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        // SAFETY: a surface of the first level of our own texture, on a context of the same device.
+        unsafe {
+            let resource: IDXGIResource1 = self.shown.view.GetResource()?.cast()?;
+            let level: IDXGISurface = resource.CreateSubresourceSurface(0)?.cast()?;
+            ctx.CreateBitmapFromDxgiSurface(&level, Some(&props))
+        }
+    }
+
+    /// Lets the smaller sizes of the picture go, a quarter of it, while nothing is drawn with it.
+    /// [`Canvas::unfold`] before the next draw or patch.
+    pub fn fold(&mut self, dev: &Device) -> Result<()> {
+        self.levels(dev, false)
+    }
+
+    pub fn unfold(&mut self, dev: &Device) -> Result<()> {
+        self.levels(dev, true)
+    }
+
+    /// Moves the full-size pixels to a texture with or without the smaller sizes.
+    fn levels(&mut self, dev: &Device, mips: bool) -> Result<()> {
+        // SAFETY: plain queries of our own view and its texture.
+        let from: ID3D11Texture2D = unsafe { self.shown.view.GetResource()?.cast()? };
+        let mut desc = D3D11_TEXTURE2D_DESC::default();
+        // SAFETY: as above.
+        unsafe { from.GetDesc(&mut desc) };
+        if (desc.MipLevels > 1) == mips {
+            return Ok(());
+        }
+        let to = texture(dev, self.shown.size.0, self.shown.size.1, mips)?;
+        let view = view(dev, &to)?;
+        dev.with_dxgi(|| {
+            // SAFETY: under the device's lock; the first levels have the same size and format.
+            unsafe {
+                let ctx = dev.d3d().GetImmediateContext()?;
+                ctx.CopySubresourceRegion(&to, 0, 0, 0, 0, &from, 0, None);
+                if mips {
+                    ctx.GenerateMips(&view);
+                }
+            }
+            Ok(())
+        })?;
+        self.shown.view = view;
+        Ok(())
+    }
+
+    pub fn size(&self) -> (u32, u32) {
+        self.shown.size
+    }
+
+    /// Its full-size pixels, for measurements and tests: slow.
+    pub fn read(&self, dev: &Device) -> Result<Vec<u8>> {
+        let (from, (w, h), mut out) = (self.texture()?, self.shown.size, Vec::new());
+        dev.with_dxgi(|| {
+            // SAFETY: under the device's lock; a texture made here is mapped while its rows are read.
+            unsafe {
+                let ctx = dev.d3d().GetImmediateContext()?;
+                let mut desc = D3D11_TEXTURE2D_DESC::default();
+                from.GetDesc(&mut desc);
+                let desc = D3D11_TEXTURE2D_DESC { MipLevels: 1, Usage: D3D11_USAGE_STAGING, BindFlags: 0, CPUAccessFlags: D3D11_CPU_ACCESS_READ.0 as u32, MiscFlags: 0, ..desc };
+                let mut near = None;
+                dev.d3d().CreateTexture2D(&desc, None, Some(&mut near))?;
+                let near = made(near)?;
+                ctx.CopySubresourceRegion(&near, 0, 0, 0, 0, &from, 0, None);
+                let mut map = D3D11_MAPPED_SUBRESOURCE::default();
+                ctx.Map(&near, 0, D3D11_MAP_READ, 0, Some(&mut map))?;
+                for row in 0..h {
+                    out.extend_from_slice(std::slice::from_raw_parts(map.pData.cast::<u8>().add((row * map.RowPitch) as usize), w as usize * 4));
+                }
+                ctx.Unmap(&near, 0);
+            }
+            Ok(())
+        })?;
+        Ok(out)
+    }
+
+    pub(crate) fn texture(&self) -> Result<ID3D11Texture2D> {
+        // SAFETY: a plain query of our own view.
+        unsafe { self.shown.view.GetResource()?.cast() }
+    }
+
+    /// Whether both are the same memory.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        self.shown.view == other.shown.view
+    }
+
+    /// The rows from `top` on as they are, and all of it at a quarter of its size, for as long as nothing is
+    /// drawn with it: a fifth of the memory.
+    pub fn low(&mut self, dev: &Device, top: u32) -> Result<Low> {
+        const LEVEL: u32 = 2;
+        self.unfold(dev)?;
+        let (w, h) = self.shown.size;
+        let small = ((w >> LEVEL).max(1), (h >> LEVEL).max(1));
+        let (foot, all) = (texture(dev, w, h - top, false)?, texture(dev, small.0, small.1, false)?);
+        let shown = |t, size| Ok::<_, Error>(Self { shown: Shown { view: view(dev, t)?, size } });
+        let low = Low { foot: foot.clone(), all: shown(&all, small)?, size: (w, h), top };
+        dev.with_dxgi(|| {
+            let part = D3D11_BOX { left: 0, top, front: 0, right: w, bottom: h, back: 1 };
+            // SAFETY: under the device's lock; the box lies in the first level, and the third has the size of `all`.
+            unsafe {
+                let (ctx, from) = (dev.d3d().GetImmediateContext()?, self.shown.view.GetResource()?);
+                ctx.CopySubresourceRegion(&foot, 0, 0, 0, 0, &from, 0, Some(&part));
+                ctx.CopySubresourceRegion(&all, 0, 0, 0, 0, &from, LEVEL, None);
+            }
+            Ok(())
+        })?;
+        Ok(low)
+    }
+
+}
+
+/// See [`Canvas::low`].
+pub struct Low {
+    foot: ID3D11Texture2D,
+    all: Canvas,
+    size: (u32, u32),
+    top: u32,
+}
+
+impl Low {
+    /// Large again. Not between the context's `BeginDraw` and `EndDraw`.
+    pub fn whole(&self, dev: &Device, ctx: &ID2D1DeviceContext) -> Result<Canvas> {
+        let (w, h) = self.size;
+        let out = Canvas::draw(dev, ctx, w, h, |ctx| {
+            let k = 96.0 / {
+                let (mut x, mut y) = (0.0, 0.0);
+                // SAFETY: a plain query.
+                unsafe { ctx.GetDpi(&mut x, &mut y) };
+                x
+            };
+            let to = D2D_RECT_F { left: 0.0, top: 0.0, right: w as f32 * k, bottom: h as f32 * k };
+            // SAFETY: a bitmap of this device.
+            unsafe { ctx.DrawBitmap(&self.all.flat(ctx)?, Some(&to), 1.0, D2D1_INTERPOLATION_MODE_LINEAR, None, None) };
+            Ok(())
+        })?;
+        dev.with_dxgi(|| {
+            // SAFETY: under the device's lock; the foot has the rows below `top`.
+            unsafe {
+                let ctx = dev.d3d().GetImmediateContext()?;
+                ctx.CopySubresourceRegion(&out.shown.view.GetResource()?, 0, 0, self.top, 0, &self.foot, 0, None);
+                ctx.GenerateMips(&out.shown.view);
+            }
+            Ok(())
+        })?;
+        Ok(out)
+    }
+}
+
+/// The shader and its state, one for all surfaces of the device: every use is under its lock. Direct2D shares
+/// the immediate context, so the glass keeps a pipeline state of its own and swaps it in for each draw.
+pub(crate) struct Kit {
+    ctx: ID3D11DeviceContext1,
+    state: ID3DDeviceContextState,
+    vertex: ID3D11VertexShader,
+    pixel: ID3D11PixelShader,
+    constants: ID3D11Buffer,
+    sampler: ID3D11SamplerState,
+    /// Premultiplied glass over what the target already shows.
+    blend: ID3D11BlendState,
+}
+
+pub(super) struct Gpu {
+    pub dev: Device,
+    kit: Arc<Kit>,
+}
+
+impl Gpu {
+    pub fn new(dev: &Device) -> Result<Self> {
+        Ok(Self { kit: dev.kit(Kit::new)?, dev: dev.clone() })
+    }
+}
+
+impl Kit {
+    fn new(dev: &Device) -> Result<Self> {
+        let d3d = dev.d3d();
+        // SAFETY: creation calls with descriptions and results that outlive them.
+        dev.check(unsafe {
+            (|| {
+                let (mut vertex, mut pixel, mut constants, mut sampler, mut state) = (None, None, None, None, None);
+                let mut blend = None;
+                let mut desc = D3D11_BLEND_DESC::default();
+                desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
+                    BlendEnable: true.into(),
+                    SrcBlend: D3D11_BLEND_ONE,
+                    DestBlend: D3D11_BLEND_INV_SRC_ALPHA,
+                    BlendOp: D3D11_BLEND_OP_ADD,
+                    SrcBlendAlpha: D3D11_BLEND_ONE,
+                    DestBlendAlpha: D3D11_BLEND_INV_SRC_ALPHA,
+                    BlendOpAlpha: D3D11_BLEND_OP_ADD,
+                    RenderTargetWriteMask: D3D11_COLOR_WRITE_ENABLE_ALL.0 as u8,
+                };
+                d3d.CreateBlendState(&desc, Some(&mut blend))?;
+                d3d.CreateVertexShader(include_bytes!("glass.vs.cso"), None, Some(&mut vertex))?;
+                d3d.CreatePixelShader(include_bytes!("glass.ps.cso"), None, Some(&mut pixel))?;
+                let desc = D3D11_BUFFER_DESC {
+                    ByteWidth: size_of::<Frame>() as u32,
+                    Usage: D3D11_USAGE_DEFAULT,
+                    BindFlags: D3D11_BIND_CONSTANT_BUFFER.0 as u32,
+                    ..Default::default()
+                };
+                d3d.CreateBuffer(&desc, None, Some(&mut constants))?;
+                let desc = D3D11_SAMPLER_DESC {
+                    Filter: D3D11_FILTER_MIN_MAG_MIP_LINEAR,
+                    AddressU: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressV: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    AddressW: D3D11_TEXTURE_ADDRESS_CLAMP,
+                    MaxLOD: D3D11_FLOAT32_MAX,
+                    ..Default::default()
+                };
+                d3d.CreateSamplerState(&desc, Some(&mut sampler))?;
+                // The device is protected for many threads, and so is this state.
+                d3d.cast::<ID3D11Device1>()?.CreateDeviceContextState(
+                    0,
+                    &[d3d.GetFeatureLevel()],
+                    D3D11_SDK_VERSION,
+                    &ID3D11Device::IID,
+                    None,
+                    Some(&mut state),
+                )?;
+                Ok(Self {
+                    ctx: d3d.GetImmediateContext()?.cast()?,
+                    state: made(state)?,
+                    vertex: made(vertex)?,
+                    pixel: made(pixel)?,
+                    constants: made(constants)?,
+                    sampler: made(sampler)?,
+                    blend: made(blend)?,
+                })
+            })()
+        })
+    }
+}
+
+impl Gpu {
+    /// Covers `target` with one frame of glass. `faces`: the picture behind, the button's face and
+    /// the sheet's contents.
+    pub fn draw(&self, target: &ID3D11Texture2D, (w, h): (u32, u32), frame: &Frame, faces: [Option<&Shown>; 3]) -> Result<()> {
+        self.lay(target, Rect::new(0.0, 0.0, w as f32, h as f32), frame, faces, false)
+    }
+
+    /// One frame of glass inside `room` (pixels of `target`), over what is there when `over` says so.
+    pub fn lay(&self, target: &ID3D11Texture2D, room: Rect, frame: &Frame, faces: [Option<&Shown>; 3], over: bool) -> Result<()> {
+        let mut rtv = None;
+        // SAFETY: a view of a render target of the shared device.
+        self.dev.check(unsafe { self.dev.d3d().CreateRenderTargetView(target, None, Some(&mut rtv)) })?;
+        let rtv = [Some(made(rtv)?)];
+        let views = faces.map(|f| f.map(|f| f.view.clone()));
+        self.dev.with_dxgi(|| {
+            // SAFETY: the immediate context under the device's lock, with Direct2D's state put back.
+            unsafe {
+                let mut before = None;
+                let k = &*self.kit;
+                let c = &k.ctx;
+                c.SwapDeviceContextState(&k.state, Some(&mut before));
+                c.UpdateSubresource(&k.constants, 0, None, (frame as *const Frame).cast(), 0, 0);
+                c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+                c.VSSetShader(&k.vertex, None);
+                c.PSSetShader(&k.pixel, None);
+                c.PSSetConstantBuffers(0, Some(&[Some(k.constants.clone())]));
+                c.PSSetSamplers(0, Some(&[Some(k.sampler.clone())]));
+                c.PSSetShaderResources(0, Some(&views));
+                let view = D3D11_VIEWPORT { TopLeftX: room.x, TopLeftY: room.y, Width: room.w, Height: room.h, MinDepth: 0.0, MaxDepth: 1.0 };
+                c.RSSetViewports(Some(&[view]));
+                c.OMSetBlendState(over.then_some(&k.blend), None, u32::MAX);
+                c.OMSetRenderTargets(Some(&rtv), None);
+                c.Draw(3, 0);
+                // Nothing stays bound: the swap chain can be resized, the pictures freed.
+                c.OMSetRenderTargets(None, None);
+                c.PSSetShaderResources(0, Some(&[None, None, None]));
+                if let Some(before) = &before {
+                    c.SwapDeviceContextState(before, None);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    /// Gives the memory of released textures back now rather than at the next draw.
+    pub fn flush(&self) {
+        let _ = self.dev.with_dxgi(|| {
+            // SAFETY: under the device's lock.
+            unsafe { self.kit.ctx.Flush() };
+            Ok(())
+        });
+    }
+}
+
+/// One resting pane drawn into a bitmap, for a control that is part of a surface: a button, a
+/// thumb. `behind` is that surface's own ground, so this glass can follow it at every change.
+pub struct Still {
+    gpu: Gpu,
+}
+
+impl Still {
+    pub fn new(dev: &Device) -> Result<Self> {
+        Ok(Self { gpu: Gpu::new(dev)? })
+    }
+
+    /// Glass over `rect` (pixels of `behind`), its `face` drawn on it. `room`: the box to draw, the
+    /// shadow included; the bitmap has its size and belongs at its place.
+    #[allow(clippy::too_many_arguments)]
+    pub fn pane(&self, ctx: &ID2D1DeviceContext, behind: &Canvas, room: Rect, rect: Rect, radius: f32, scale: f32, dark: bool, face: Option<&Canvas>) -> Result<ID2D1Bitmap1> {
+        let (w, h) = (room.w.ceil() as u32, room.h.ceil() as u32);
+        let look = Recipe::regular(rect.shorter() / scale, dark);
+        let at = rect.shifted(-room.x, -room.y);
+        let c = at.center();
+        let frame = Frame {
+            sheet: [c.x, c.y, at.w / 2.0, at.h / 2.0],
+            outline: [radius * scale, 0.0, 0.0, scale],
+            refraction: look.refraction,
+            face: look.face,
+            fill: look.fill,
+            shade: [look.shadow[0], look.shadow[1], look.shadow[2], 1.0],
+            behind: [-room.x, -room.y, behind.shown.size.0 as f32, behind.shown.size.1 as f32],
+            into_map: [at.x, at.y, 1.0, 1.0],
+            fade: [0.0, 0.0, if face.is_some() { 1.0 } else { 0.0 }, 0.0],
+            ..Default::default()
+        };
+        let target = texture(&self.gpu.dev, w, h, false)?;
+        self.gpu.draw(&target, (w, h), &frame, [Some(&behind.shown), None, face.map(|f| &f.shown)])?;
+        let props = D2D1_BITMAP_PROPERTIES1 {
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: 96.0,
+            dpiY: 96.0,
+            ..Default::default()
+        };
+        // SAFETY: a bitmap over our finished texture, on a context of the same device.
+        self.gpu.dev.check(unsafe { ctx.CreateBitmapFromDxgiSurface(&target.cast::<IDXGISurface>()?, Some(&props)) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::glass::board::Board;
+
+    /// At any scale of the screen the foot comes back to the last bit, and the rest as it was a quarter as large.
+    #[test]
+    fn what_was_kept_small_comes_back() {
+        const SIZE: (u32, u32) = (640, 400);
+        const TOP: u32 = 250;
+        let dev = Device::new().unwrap();
+        let px: Vec<u8> = (0..SIZE.0 * SIZE.1).flat_map(|i| [(i % SIZE.0 / 3) as u8, (i / SIZE.0 / 2) as u8, if i / SIZE.0 >= TOP { (i * 7) as u8 } else { 60 }, 0]).collect();
+        for scale in [1.0, 1.25, 1.5] {
+            let board = Board::new(&dev, SIZE, scale).unwrap();
+            let mut picture = Canvas::of_pixels(&dev, SIZE.0, SIZE.1, &px).unwrap();
+            let low = picture.low(&dev, TOP).unwrap();
+            let again = low.whole(&dev, &board.ctx).unwrap();
+            let got = again.read(&dev).unwrap();
+            let far = |rows: std::ops::Range<u32>| {
+                let box_ = (rows.start * SIZE.0 * 4) as usize..(rows.end * SIZE.0 * 4) as usize;
+                got[box_.clone()].iter().zip(&px[box_]).enumerate().filter(|(i, _)| i % 4 != 3).map(|(_, (a, b))| a.abs_diff(*b)).max().unwrap()
+            };
+            assert_eq!(far(TOP..SIZE.1), 0);
+            assert!(far(0..TOP - 8) <= 3, "{}", far(0..TOP - 8));
+            // Hard edges come back with a photo of their place, and only there.
+            let hard: Vec<u8> = (0..SIZE.0 * SIZE.1).flat_map(|i| [if (i % SIZE.0 + i / SIZE.0) % 2 == 0 { 255 } else { 0 }; 4]).collect();
+            let mut picture = Canvas::of_pixels(&dev, SIZE.0, SIZE.1, &hard).unwrap();
+            let again = picture.low(&dev, TOP).unwrap().whole(&dev, &board.ctx).unwrap();
+            let piece: Vec<u8> = (0..100 * 100).flat_map(|i| [if (i % 100 + i / 100) % 2 == 0 { 255 } else { 0 }; 4]).collect();
+            again.patch(&dev, (0, 0), (100, 100), &piece).unwrap();
+            let off = |x: u32| {
+                let got = again.read(&dev).unwrap();
+                let got: Vec<u8> = (0..100).flat_map(|y| got[((y * SIZE.0 + x) * 4) as usize..][..400].to_vec()).collect();
+                got.iter().zip(&piece).enumerate().filter(|(i, _)| i % 4 != 3).map(|(_, (a, b))| a.abs_diff(*b)).max().unwrap()
+            };
+            assert!(off(0) == 0 && off(500) > 60, "{} {}", off(0), off(500));
+        }
+    }
+}

@@ -1,0 +1,995 @@
+//! The panel of now: the day, what is on, how loud, the theme, what plays, what apps told, and the
+//! month.
+
+mod arrows;
+mod pane;
+
+use crate::config::{self, Config};
+use crate::media;
+use crate::notes::{self, Note};
+use crate::radios::Radios;
+use ui::controls::{level, segmented, tile};
+use ui::ink::{faded, mixed};
+use std::collections::HashMap;
+use ui::{Icon, Rect, Side, Ui, Weight, id, point};
+use arrows::Arrow;
+pub use pane::{More, Which, Wish};
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
+
+pub const W: f32 = 392.0;
+const PAD: f32 = 22.0;
+
+/// Where each part stands in [`crate::config::PANEL`]. The first four are the round buttons.
+const ROUND: usize = 4;
+const SOUND: usize = 4;
+const THEME: usize = 5;
+const PLAYS: usize = 6;
+const NOTES: usize = 7;
+const MONTH: usize = 8;
+/// Drawn below the loudness; last among the settings, so that what was kept stays where it was.
+const LIGHT: usize = 9;
+
+/// How high each part is.
+const DAY: f32 = 72.0;
+const TOGGLES: f32 = 84.0;
+const LOUD: f32 = 50.0;
+const THEMES: f32 = 36.0;
+const CALENDAR: f32 = 296.0;
+/// At the foot of the panel.
+const FOOT: f32 = 16.0;
+
+/// What the PC says.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct State {
+    /// How loud, 0 to 1, and whether it is muted. None without an output.
+    pub sound: Option<(f32, bool)>,
+    pub radios: Radios,
+    /// Light, dark, or as the PC is.
+    pub theme: usize,
+    pub wired: bool,
+    pub online: bool,
+    /// Do not disturb is on: calls and alarms still come through.
+    pub dnd: bool,
+    /// Laptop battery: `(percent 0..=100, charging)`. None on desktops without a battery.
+    pub battery: Option<(u8, bool)>,
+    /// Keyboard layout code (e.g. `['E', 'N']`) when more than one layout is installed.
+    pub lang: Option<[char; 2]>,
+}
+
+impl State {
+    /// Without the battery and the language of the keyboard where their switches are off.
+    pub fn shown(self, c: &Config) -> Self {
+        Self { battery: self.battery.filter(|_| c.corner[config::BATTERY]), lang: self.lang.filter(|_| c.corner[config::KEYBOARD]), ..self }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Quiet {
+    Toggle,
+    /// Until it is turned off.
+    On,
+    Off,
+    ForHour,
+    UntilTomorrow,
+}
+
+/// What the user asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ask {
+    Radio(usize, bool),
+    Mute,
+    Level(f32),
+    Theme(usize),
+    Settings,
+    Media(media::Do),
+    /// Opens the app a notification came from.
+    Note(u32),
+    /// Takes one away, or all of them.
+    Drop(Option<u32>),
+    /// Takes away all notifications belonging to the same app as this id.
+    DropStack(u32),
+    /// Turns to the page of all of them, or back.
+    All(bool),
+    /// Do not disturb toggle or timed quiet mode.
+    Dnd(Quiet),
+}
+
+/// What plays, above the calendar, with the room below it.
+const CARD: f32 = 92.0;
+const CARD_SEEK: f32 = 122.0;
+/// Notifications, below it: their heading, and each.
+const HEAD: f32 = 34.0;
+const NOTE: f32 = 62.0;
+/// So many at most, until all are asked for: the panel stays one page.
+const MOST: usize = 3;
+/// The page of all of them: their first one is this far from its top.
+const FIRST: f32 = 78.0;
+/// What one says is read there up to this height.
+const LONG: f32 = 160.0;
+/// Above the panel, and the dock below it.
+const AROUND: f32 = 110.0;
+/// So long on the Wi-Fi button and its networks open.
+const LOOK: f32 = 0.8;
+
+/// Where the parts of the panel lie, each from its top. None for what is not shown.
+struct Layout {
+    toggles: Option<f32>,
+    sound: Option<f32>,
+    light: Option<f32>,
+    theme: Option<f32>,
+    card: Option<f32>,
+    notes: Option<f32>,
+    month: Option<f32>,
+    /// How high the panel is, and how high without what plays and what apps told.
+    high: f32,
+    bare: f32,
+    day: f32,
+    loud: f32,
+    cal: f32,
+}
+
+impl Layout {
+    /// One part below the other: what is not there takes no room. `list`: how high the notifications are.
+    #[cfg(test)]
+    fn of(shows: &[bool; 10], card_h: f32, list: f32) -> Self {
+        Self::of_room(shows, card_h, list, false)
+    }
+
+    fn of_room(shows: &[bool; 10], card_h: f32, list: f32, tight: bool) -> Self {
+        let (day, loud, cal, foot) = if tight { (60.0, 42.0, 252.0, 12.0) } else { (DAY, LOUD, CALENDAR, FOOT) };
+        let (g_tog, g_snd, g_lgt, g_thm, g_more) = if tight { (10.0, 10.0, 8.0, 10.0, 10.0) } else { (16.0, 18.0, 10.0, 20.0, 16.0) };
+        let mut end = day;
+        let mut next = |there: bool, gap: f32, high: f32| {
+            there.then(|| {
+                let y = end + gap;
+                end = y + high;
+                y
+            })
+        };
+        let toggles = next(shows[..ROUND].contains(&true), g_tog, TOGGLES);
+        let sound = next(shows[SOUND], g_snd, loud);
+        let light = next(shows[LIGHT], if sound.is_some() { g_lgt } else { g_snd }, loud);
+        let theme = next(shows[THEME], g_thm, THEMES);
+        // What comes and goes stands here, and pushes the calendar down.
+        let more = end + g_more;
+        let card = if shows[PLAYS] { card_h } else { 0.0 };
+        let notes = if list > 0.0 && shows[NOTES] { HEAD + list + 6.0 } else { 0.0 };
+        let bare = more + 4.0 + if shows[MONTH] { cal + foot } else { 0.0 };
+        Self {
+            toggles,
+            sound,
+            light,
+            theme,
+            card: (card > 0.0).then_some(more),
+            notes: (notes > 0.0).then_some(more + card),
+            month: shows[MONTH].then_some(more + 4.0 + card + notes),
+            high: bare + card + notes,
+            bare,
+            day,
+            loud,
+            cal,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct Now {
+    /// Which of [`crate::config::PANEL`] the panel shows.
+    pub shows: [bool; 10],
+    pub plays: Option<media::Plays>,
+    pub cover: Option<ID2D1Bitmap1>,
+    /// The newest first.
+    pub notes: Vec<Note>,
+    /// Dismissed, for Windows to be told.
+    pub gone: Vec<u32>,
+    pub faces: HashMap<String, ID2D1Bitmap1>,
+    /// How high the screen is.
+    pub room: f32,
+    pub month: crate::month::Month,
+    /// The lists behind the round buttons.
+    pub more: More,
+    /// The arrows on those buttons, as drawn last.
+    arrows: Vec<arrows::Arrow>,
+    /// On the page of all notifications: how high they are together, how far they are scrolled, and
+    /// where they stand.
+    pub all: bool,
+    tall: f32,
+    scroll: f32,
+    view: Rect,
+    /// How high each is then.
+    highs: HashMap<u32, f32>,
+    /// Dragging the seek bar (fraction 0..=1), and swipe start on the player card.
+    seeking: Option<f32>,
+    swipe_from: Option<f32>,
+    /// App id (`note.from`) of the notification stack currently fanned open.
+    pub expanded: Option<String>,
+}
+
+/// Groups note indices by app (`note.from`), preserving newest-first group order.
+pub fn grouped(notes: &[Note]) -> Vec<(&str, Vec<usize>)> {
+    let mut out: Vec<(&str, Vec<usize>)> = Vec::new();
+    for (i, n) in notes.iter().enumerate() {
+        let key = if n.from.is_empty() { n.app.as_str() } else { n.from.as_str() };
+        match out.iter_mut().find(|(k, _)| *k == key) {
+            Some((_, list)) => list.push(i),
+            None => out.push((key, vec![i])),
+        }
+    }
+    out
+}
+
+/// Extra peeking room under a collapsed stack of `count` notifications.
+fn stack_extra(count: usize) -> f32 {
+    match count {
+        0 | 1 => 0.0,
+        2 => 8.0,
+        _ => 14.0,
+    }
+}
+
+/// Where the day has a notification: its height there, how many it stands for (none: it is inside a closed
+/// stack), and whether it is the first of an open one.
+struct Place {
+    note: usize,
+    y: f32,
+    count: usize,
+    first: bool,
+}
+
+/// The cards behind the top one: only what looks out below the one before. A card lets through what is
+/// behind it, so a whole one would lie on its words.
+fn behind(ui: &Ui, top: Rect, count: usize, seen: f32) {
+    for layer in 1..count.min(3) {
+        let (inset, drop) = (layer as f32 * 12.0, layer as f32 * 7.0);
+        let back = Rect::new(top.x + inset, top.y + drop, top.w - 2.0 * inset, top.h);
+        // Each lies right against the one before: between them the bare glass would be a dark line.
+        let over = Rect::new(back.x - 12.0, back.y - 7.0, back.w + 24.0, back.h);
+        let below = Rect::new(back.x, over.bottom() - 20.0, back.w, 28.0);
+        ui.paint.beneath(over, 20.0, below, || tile(ui, back, 20.0, ui.ink.fill, seen * (1.0 - 0.3 * layer as f32)));
+    }
+}
+
+impl Now {
+    pub fn height(&self) -> f32 {
+        // The panel stays as high as it is, or grows: what it turns into rises inside of it.
+        let day = self.layout().high;
+        if self.all {
+            return (FIRST + self.tall + 10.0).min(self.room - AROUND).max(day);
+        }
+        // A list that is higher than the panel has it grow.
+        let list = self.more.open.map_or(0.0, |w| (self.more.high(w) + 20.0).min(self.room - AROUND));
+        day.max(list)
+    }
+
+    /// Shows all of them, or only the newest.
+    pub fn spread(&mut self, ui: &Ui, all: bool) {
+        (self.all, self.scroll) = (all, 0.0);
+        self.highs.clear();
+        self.measure(ui);
+    }
+
+    /// Those that were read, from the first on.
+    fn read(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.notes.len()).filter(|n| !self.notes[*n].title.is_empty())
+    }
+
+    fn measure(&mut self, ui: &Ui) {
+        self.all &= !self.notes.is_empty();
+        if !self.all {
+            return;
+        }
+        for n in &self.notes {
+            self.highs.entry(n.id).or_insert_with(|| {
+                let body = ui.paint.high(if n.body.is_empty() { &n.app } else { &n.body }, 13.0, Weight::Regular, W - 2.0 * PAD - 100.0);
+                (body.min(LONG) + 38.0).max(NOTE - 6.0)
+            });
+        }
+        self.tall = self.read().map(|n| self.high(n) + 6.0).sum();
+    }
+
+    fn high(&self, n: usize) -> f32 {
+        self.highs.get(&self.notes[n].id).copied().unwrap_or(NOTE - 6.0)
+    }
+
+    /// True when it was over the notifications, and there are more than are seen.
+    pub fn wheel(&mut self, ui: &Ui, notches: f32) -> bool {
+        let more = self.tall - self.view.h;
+        let on = self.all && more > 0.5 && ui.over(self.view);
+        if on {
+            self.scroll = (self.scroll - notches * 90.0).clamp(0.0, more);
+        }
+        on
+    }
+
+    fn card_h(&self) -> f32 {
+        match &self.plays {
+            None => 0.0,
+            Some(p) if p.end.is_some_and(|e| e > 0.0) => CARD_SEEK,
+            Some(_) => CARD,
+        }
+    }
+
+    fn tight(&self) -> bool {
+        self.room > 0.0 && self.room < 780.0
+    }
+
+    fn notes_height(&self) -> f32 {
+        if !self.shows[NOTES] {
+            return 0.0;
+        }
+        let groups = grouped(&self.notes);
+        let expanded_open = self.expanded.as_deref().is_some_and(|key| groups.iter().any(|(k, ids)| *k == key && ids.len() >= 2));
+        let max_h = if expanded_open {
+            (self.room - AROUND - 220.0).max(0.0)
+        } else {
+            (self.room - AROUND - Layout::of_room(&self.shows, self.card_h(), 0.0, self.tight()).high - HEAD).max(0.0)
+        };
+        let mut h = 0.0;
+        for (i, (key, ids)) in groups.into_iter().take(MOST).enumerate() {
+            let need = if ids.len() >= 2 && self.expanded.as_deref() == Some(key) {
+                26.0 + ids.len() as f32 * NOTE
+            } else {
+                NOTE + stack_extra(ids.len())
+            };
+            if i > 0 && h + need > max_h {
+                break;
+            }
+            h += need;
+        }
+        h.min(max_h)
+    }
+
+    fn layout(&self) -> Layout {
+        let shows = if self.expanded.is_some() { { let mut s = self.shows; s[MONTH] = false; s } } else { self.shows };
+        Layout::of_room(&shows, self.card_h(), self.notes_height(), self.tight())
+    }
+
+    /// As many notification groups as fit beside the rest.
+    fn told(&self) -> usize {
+        if !self.shows[NOTES] {
+            return 0;
+        }
+        let groups = grouped(&self.notes);
+        let expanded_open = self.expanded.as_deref().is_some_and(|key| groups.iter().any(|(k, ids)| *k == key && ids.len() >= 2));
+        let max_h = if expanded_open {
+            (self.room - AROUND - 220.0).max(0.0)
+        } else {
+            (self.room - AROUND - Layout::of_room(&self.shows, self.card_h(), 0.0, self.tight()).high - HEAD).max(0.0)
+        };
+        let (mut h, mut n) = (0.0, 0);
+        for (key, ids) in groups.into_iter().take(MOST) {
+            let need = if ids.len() >= 2 && self.expanded.as_deref() == Some(key) {
+                26.0 + ids.len() as f32 * NOTE
+            } else {
+                NOTE + stack_extra(ids.len())
+            };
+            if n > 0 && h + need > max_h {
+                break;
+            }
+            h += need;
+            n += 1;
+        }
+        n
+    }
+
+    pub fn draw(&mut self, ui: &Ui, r: Rect, day: (&str, &str), s: &State) -> Option<Ask> {
+        self.measure(ui);
+        self.arrows.clear();
+        // The one page turns into the other: its notifications rise from where they are, the rest goes.
+        let turned = ui.spring(id("now page"), 0, if self.all { 1.0 } else { 0.0 }, 0.34, 1.0).clamp(0.0, 1.0);
+        if turned < 0.002 {
+            return self.today(ui, r, day, s, true);
+        }
+        let asleep = ui.asleep.get();
+        let mut ask = None;
+        if turned < 0.4 {
+            ui.asleep.set(asleep || self.all);
+            ui.paint.rounded(r, 0.0, 1.0 - turned / 0.4, || ask = self.today(ui, r, day, s, false));
+            self.arrows.iter_mut().for_each(|a| a.seen = 1.0 - turned / 0.4);
+        }
+        ui.asleep.set(asleep || !self.all);
+        ask = self.every(ui, r, turned).or(ask);
+        ui.asleep.set(asleep);
+        ask
+    }
+
+    /// The page of all notifications, `turned` so far.
+    fn every(&mut self, ui: &Ui, r: Rect, turned: f32) -> Option<Ask> {
+        let mix = |a: f32, b: f32| a + (b - a) * turned;
+        let from = self.layout().notes.unwrap_or(FIRST);
+        let (left, wide) = (r.x + PAD, r.w - 2.0 * PAD);
+        let mut ask = None;
+        let late = ((turned - 0.4) / 0.6).max(0.0);
+        let back = point(left + 18.0, r.y + 38.0);
+        let t = ui.touch(id("notes back"), Rect::around(back, 44.0, 44.0));
+        ui.paint.disc(back, 18.0 + 1.5 * t.flex(), faded(ui.ink.fill, late));
+        ui.paint.disc(back, 18.0 + 1.5 * t.flex(), faded(ui.ink.hover, t.wash * late));
+        ui.paint.icon(back, Icon::Left, 17.0, faded(ui.ink.text, late), t.t);
+        ui.hint(&t, "Back", Rect::around(back, 36.0, 36.0));
+        if t.clicked {
+            ask = Some(Ask::All(false));
+        }
+        // The heading grows into a title.
+        let size = mix(13.0, 21.0);
+        let title = Rect::new(mix(left + 4.0, left + 50.0), r.y + mix(from, 22.0), wide - 130.0, mix(HEAD - 6.0, 32.0));
+        ui.paint.text(title, "Notifications", size, Weight::Bold, Side::Left, mixed(ui.ink.second, ui.ink.text, turned));
+        let clear = Rect::new(left + wide - 60.0, r.y + mix(from + 1.0, 25.0), 60.0, 26.0);
+        let t = ui.touch(id("notes gone"), clear);
+        // What only the day has beside its heading, there before it is back.
+        let early = 1.0 - (turned / 0.4).min(1.0);
+        if early > 0.0 {
+            let (more, all) = self.beside(ui, Rect::new(left, clear.y - 1.0, wide, HEAD));
+            if let Some(words) = more {
+                let on = ui.paint.width("Notifications", size, Weight::Bold);
+                ui.paint.text(Rect::new(title.x + on, title.y, 80.0, title.h), &words, 13.0, Weight::Bold, Side::Left, faded(ui.ink.second, early));
+            }
+            if let Some(at) = all {
+                ui.paint.text(at, "Show all", 13.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9 * early));
+            }
+        }
+        ui.paint.plate(clear, 13.0, faded(ui.ink.hover, t.wash));
+        ui.paint.text(clear, "Clear", 13.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9));
+        if t.clicked {
+            ask = Some(Ask::Drop(None));
+        }
+        self.view = Rect::new(left, r.y + mix(from + HEAD, FIRST), wide, 0.0);
+        self.view.h = (r.bottom() - 4.0 - self.view.y).max(0.0);
+        let more = (self.tall + 6.0 - self.view.h).max(0.0);
+        self.scroll = self.scroll.clamp(0.0, more);
+        let off = ui.length(id("notes scroll"), 0, self.scroll, 0.22, 1.0) * turned;
+        let (day, mut end) = (self.places(), 0.0);
+        // The day finds its heading and its notifications where they are, and does not let them come in anew.
+        ui.put(id("notes head"), 0, 1.0);
+        for p in day.iter().filter(|p| p.count > 0) {
+            ui.put(id(("note", self.notes[p.note].id)), 0, 1.0);
+            ui.put(id(("note", self.notes[p.note].id)), 1, p.y);
+        }
+        ui.paint.clipped(self.view, || {
+            if early > 0.0
+                && let Some(p) = day.iter().find(|p| p.first)
+            {
+                let asleep = ui.asleep.replace(true);
+                self.open_bar(ui, Rect::new(left, self.view.y - off + p.y - 26.0 - HEAD, wide, 24.0), &self.notes[p.note], early);
+                ui.asleep.set(asleep);
+            }
+            for (k, n) in self.read().enumerate() {
+                let high = self.high(n);
+                let y = ui.spring(id(("note", self.notes[n].id)), 3, end, 0.28, 1.0);
+                let p = day.iter().find(|p| p.note == n);
+                let from = p.map_or(NOTE * k as f32, |p| p.y - HEAD);
+                let to = Rect { y: self.view.y - off + mix(from, y), h: mix(NOTE - 6.0, high), ..self.view };
+                end += high + 6.0;
+                if to.bottom() > self.view.y && to.y < self.view.bottom() {
+                    // Those that were not told before come in, a stack's from under its top card.
+                    let count = p.map_or(0, |p| p.count);
+                    if count > 1 && early > 0.0 {
+                        behind(ui, Rect { h: NOTE - 6.0, ..to }, count, early);
+                    }
+                    ask = self.note(ui, to, n, if count > 0 { 1.0 } else { late }, (count, if count > 1 { early } else { 0.0 })).or(ask);
+                }
+            }
+        });
+        ask
+    }
+
+    /// The page of the day. `notes`: with its notifications.
+    fn today(&mut self, ui: &Ui, r: Rect, day: (&str, &str), s: &State, notes: bool) -> Option<Ask> {
+        let row = |y: f32, h: f32| Rect::new(r.x + PAD, r.y + y, r.w - 2.0 * PAD, h);
+        self.more.drawn_at(r.origin());
+        let at = self.layout();
+        if at.month.is_none() {
+            // Nothing picked there, and nothing for the wheel to turn.
+            self.month = Default::default();
+        }
+        // A day picked in the calendar is told of up here.
+        let picked = self.month.told();
+        let day = picked.as_ref().map_or(day, |(a, b)| (a.as_str(), b.as_str()));
+        let (title_y, date_y) = if at.day < DAY { (14.0, 42.0) } else { (20.0, 51.0) };
+        ui.paint.text(row(title_y, 32.0), day.0, 27.0, Weight::Bold, Side::Left, ui.ink.text);
+        ui.paint.text(row(date_y, 21.0), day.1, 15.0, Weight::Medium, Side::Left, ui.ink.second);
+        // Optional laptop battery and input language chips on the right of the date.
+        let mut rx = r.right() - PAD;
+        if let Some((pct, charging)) = s.battery {
+            let txt = format!("{pct}%");
+            let tw = ui.paint.width(&txt, 12.0, Weight::Medium);
+            let pill = Rect::new(rx - tw - 30.0, r.y + 24.0, tw + 30.0, 24.0);
+            tile(ui, pill, 12.0, ui.ink.fill, 1.0);
+            let bat = Rect::new(pill.x + 8.0, pill.center().y - 5.0, 15.0, 10.0);
+            let col = if charging { ui.ink.green } else if pct <= 15 { ui.ink.red } else { ui.ink.text };
+            ui.paint.ring(bat, 2.5, 1.0, faded(ui.ink.text, 0.7));
+            ui.paint.plate(Rect::new(bat.right() + 0.5, bat.center().y - 2.0, 2.0, 4.0), 1.0, faded(ui.ink.text, 0.7));
+            ui.paint.plate(Rect::new(bat.x + 1.5, bat.y + 1.5, ((bat.w - 3.0) * pct as f32 / 100.0).max(1.5), bat.h - 3.0), 1.0, col);
+            ui.paint.text(Rect::new(bat.right() + 5.0, pill.y, tw + 2.0, pill.h), &txt, 12.0, Weight::Medium, Side::Left, ui.ink.text);
+            rx = pill.x - 6.0;
+        }
+        if let Some(code) = s.lang {
+            let txt: String = code.into_iter().collect();
+            let pill = Rect::new(rx - 30.0, r.y + 24.0, 30.0, 24.0);
+            tile(ui, pill, 12.0, ui.ink.fill, 1.0);
+            ui.paint.text(pill, &txt, 11.5, Weight::Bold, Side::Middle, ui.ink.text);
+        }
+        // What is under an open list does not answer.
+        let asleep = ui.asleep.get();
+        ui.asleep.set(asleep || self.more.open.is_some());
+        let mut ask = at.toggles.and_then(|y| self.toggles(ui, row(y, TOGGLES), s));
+        let (loud, muted) = s.sound.unwrap_or((0.0, true));
+        let shown = if muted { 0.0 } else { loud };
+        if let Some(y) = at.sound {
+            let mut track = row(y, at.loud);
+            if s.sound.is_some() {
+                let button = Rect::new(track.right() - at.loud, track.y, at.loud, at.loud);
+                track.w -= at.loud + 10.0;
+                self.opener(ui, Which::Sound, button, Icon::Headphones, "Speakers and apps");
+            }
+            if let Some(v) = level(ui, id("sound"), track, if shown > 0.005 { Icon::Sound } else { Icon::Mute }, s.sound.map(|_| shown))
+                && (v - shown).abs() > 0.002
+            {
+                ask = Some(Ask::Level(v));
+            }
+        }
+        if let Some(y) = at.light {
+            self.brightness(ui, row(y, at.loud));
+        }
+        // The card and the notifications grow out of the space they take.
+        let grown = if notes { (r.h - at.bare).clamp(0.0, at.high - at.bare) } else { at.high - at.bare };
+        let card_h = self.card_h();
+        if let Some(y) = at.card
+            && grown > card_h * 0.5
+            && let Some(what) = self.card(ui, row(y, card_h - 12.0))
+        {
+            ask = Some(Ask::Media(what));
+        }
+        let (more, y) = (at.card.or(at.notes).unwrap_or_default(), at.notes.unwrap_or_default());
+        let groups: Vec<(String, Vec<usize>)> = grouped(&self.notes).into_iter().map(|(k, v)| (k.to_string(), v)).collect();
+        let shown_groups = if notes { self.told().min(groups.len()) } else { 0 };
+        if shown_groups > 0 {
+            let seen_h = ui.spring_from(id("notes head"), 0, 0.0, if more + grown >= y + HEAD { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
+            ask = self.heading(ui, row(y, HEAD), seen_h).or(ask);
+        }
+        let mut cur_y = HEAD;
+        let mut expand_to: Option<Option<String>> = None;
+        for (app_key, ids) in groups.into_iter().take(shown_groups) {
+            let count = ids.len();
+            let is_open = count >= 2 && self.expanded.as_deref() == Some(app_key.as_str());
+            if count >= 2 && !is_open {
+                let extra = stack_extra(count);
+                let there = more + grown >= y + cur_y + NOTE * 0.8;
+                let top_id = self.notes[ids[0]].id;
+                let key = id(("note", top_id));
+                let seen = ui.spring_from(key, 0, 0.0, if there { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
+                let yy = ui.spring(key, 1, cur_y, 0.28, 1.0);
+                let base_r = row(y + yy, NOTE - 6.0);
+                behind(ui, base_r, count, seen);
+                match self.note(ui, base_r, ids[0], seen, (count, 1.0)) {
+                    Some(Ask::Note(_)) => expand_to = Some(Some(app_key.clone())),
+                    Some(Ask::Drop(Some(n))) => ask = Some(Ask::DropStack(n)),
+                    other => ask = other.or(ask),
+                }
+                cur_y += NOTE + extra;
+            } else {
+                if is_open {
+                    let first = &self.notes[ids[0]];
+                    let (less, clear) = self.open_bar(ui, row(y + cur_y, 24.0), first, 1.0);
+                    if less {
+                        expand_to = Some(None);
+                    }
+                    if clear {
+                        ask = Some(Ask::DropStack(first.id));
+                    }
+                    cur_y += 26.0;
+                }
+                for n in ids {
+                    let there = more + grown >= y + cur_y + NOTE * 0.8;
+                    let key = id(("note", self.notes[n].id));
+                    let seen = ui.spring_from(key, 0, 0.0, if there { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
+                    let yy = ui.spring(key, 1, cur_y, 0.28, 1.0);
+                    ask = self.note(ui, row(y + yy, NOTE - 6.0), n, seen, (1, 0.0)).or(ask);
+                    cur_y += NOTE;
+                }
+            }
+        }
+        if let Some(next) = expand_to {
+            self.expanded = next;
+            ui.go_on(true);
+        }
+        if let Some(y) = at.month {
+            self.month.draw(ui, row(y - (at.high - at.bare) + grown, at.cal));
+        }
+        // Last: its thumb is glass in the hand, over all the rest.
+        if let Some(y) = at.theme
+            && let Some(i) = segmented(ui, id("theme"), row(y, THEMES), &["Light", "Dark", "System"], s.theme)
+        {
+            ask = Some(Ask::Theme(i));
+        }
+        ui.asleep.set(asleep);
+        ask
+    }
+
+    /// The brightness of the screen the panel is on; with several, the list of them behind a button.
+    fn brightness(&mut self, ui: &Ui, mut track: Rect) {
+        let here = self.more.here();
+        let h = track.h;
+        if self.more.screens.len() > 1 {
+            let button = Rect::new(track.right() - h, track.y, h, h);
+            track.w -= h + 10.0;
+            self.opener(ui, Which::Light, button, Icon::List, "All screens");
+        }
+        let value = here.map(|i| self.more.screens[i].level);
+        if let (Some(v), Some(i)) = (level(ui, id("light"), track, Icon::Sun, value), here) {
+            self.more.lit(i, v);
+        }
+    }
+
+    /// How many more there are, in words, and where "Show all" stands, if there is more to see.
+    fn beside(&self, ui: &Ui, r: Rect) -> (Option<String>, Option<Rect>) {
+        let shown: usize = grouped(&self.notes).into_iter().take(self.told()).map(|(_, ids)| ids.len()).sum();
+        let more = self.notes.len().saturating_sub(shown);
+        let cut = |n: &Note| ui.paint.width(&n.body, 13.0, Weight::Regular) > r.w - 110.0;
+        let all = more > 0 || self.notes.iter().take(shown).any(cut);
+        ((more > 0).then(|| format!("  +{more}")), all.then(|| Rect::new(r.right() - 142.0, r.y + 1.0, 78.0, 26.0)))
+    }
+
+    fn heading(&self, ui: &Ui, r: Rect, seen: f32) -> Option<Ask> {
+        let (more, all) = self.beside(ui, r);
+        let words = format!("Notifications{}", more.unwrap_or_default());
+        ui.paint.text(Rect::new(r.x + 4.0, r.y, r.w - 80.0, r.h - 6.0), &words, 13.0, Weight::Bold, Side::Left, faded(ui.ink.second, seen));
+        let at = Rect::new(r.right() - 60.0, r.y + 1.0, 60.0, 26.0);
+        let touch = ui.touch(id("notes gone"), at);
+        ui.paint.plate(at, 13.0, faded(ui.ink.hover, touch.wash * seen));
+        ui.paint.text(at, "Clear", 13.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9 * seen));
+        if let Some(at) = all {
+            let touch = ui.touch(id("notes all"), at);
+            ui.paint.plate(at, 13.0, faded(ui.ink.hover, touch.wash * seen));
+            ui.paint.text(at, "Show all", 13.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9 * seen));
+            if touch.clicked {
+                return Some(Ask::All(true));
+            }
+        }
+        touch.clicked.then_some(Ask::Drop(None))
+    }
+
+    /// Where the day has the notifications it shows. Those inside a closed stack have no count.
+    fn places(&self) -> Vec<Place> {
+        let (mut out, mut y) = (Vec::new(), HEAD);
+        for (key, ids) in grouped(&self.notes).into_iter().take(self.told()) {
+            let stack = ids.len() >= 2;
+            let open = stack && self.expanded.as_deref() == Some(key);
+            if open {
+                y += 26.0;
+            }
+            for (k, note) in ids.iter().copied().enumerate() {
+                let count = if open || !stack { 1 } else if k == 0 { ids.len() } else { 0 };
+                out.push(Place { note, y, count, first: open && k == 0 });
+                if open || !stack {
+                    y += NOTE;
+                }
+            }
+            if stack && !open {
+                y += NOTE + stack_extra(ids.len());
+            }
+        }
+        out
+    }
+
+    /// The line over an open stack. Whether it was closed, and whether it was cleared.
+    fn open_bar(&self, ui: &Ui, bar: Rect, of: &Note, seen: f32) -> (bool, bool) {
+        let key = if of.from.is_empty() { &of.app } else { &of.from };
+        ui.paint.text(Rect::new(bar.x + 4.0, bar.y, bar.w - 150.0, bar.h), &of.app, 12.5, Weight::Bold, Side::Left, faded(ui.ink.second, seen));
+        let button = |what: &str, r: Rect, words: &str| {
+            let t = ui.touch(id((what, key)), r);
+            ui.paint.plate(r, 11.0, faded(ui.ink.hover, t.wash * seen));
+            ui.paint.text(r, words, 12.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9 * seen));
+            t.clicked
+        };
+        let less = button("stack less", Rect::new(bar.right() - 134.0, bar.y, 74.0, 22.0), "Show less");
+        (less, button("stack clear", Rect::new(bar.right() - 56.0, bar.y, 56.0, 22.0), "Clear"))
+    }
+
+    /// One of them. `stack`: how many it stands for, and how far it is the top of a stack: that has their
+    /// number in place of its age.
+    fn note(&self, ui: &Ui, r: Rect, n: usize, seen: f32, (count, stack): (usize, f32)) -> Option<Ask> {
+        let note = &self.notes[n];
+        let key = id(("note", note.id));
+        // What is scrolled away is not under the pointer.
+        let on = !self.all || ui.over(self.view);
+        let line = r.y + (NOTE - 6.0) / 2.0;
+        let gone = Rect::around(point(r.right() - 22.0, line), 28.0, 28.0);
+        let over = on && ui.over(r);
+        let near = ui.spring(key, 2, if over { 1.0 } else { 0.0 }, 0.16, 1.0).clamp(0.0, 1.0);
+        let none = ui::Touch::default();
+        let close = if on { ui.touch(id(("note gone", note.id)), gone) } else { none };
+        let whole = if on { ui.touch(key, Rect { w: r.w - 40.0, ..r }) } else { none };
+        tile(ui, r, 20.0, ui.ink.fill, seen);
+        ui.paint.plate(r, 20.0, faded(ui.ink.hover, near * seen));
+        let art = Rect::around(point(r.x + 28.0, line), 32.0, 32.0);
+        match self.faces.get(&note.from) {
+            Some(pic) => ui.paint.image(art, pic, seen),
+            None => {
+                ui.paint.plate(art, 9.0, faded(ui.ink.hover, seen));
+                ui.paint.icon(art.center(), Icon::Dots, 16.0, faded(ui.ink.second, seen), 0.0);
+            }
+        }
+        let words = Rect::new(art.right() + 12.0, r.y + 9.0, r.right() - art.right() - 12.0 - 66.0 - 16.0 * stack, 19.0);
+        let body = if note.body.is_empty() { &note.app } else { &note.body };
+        ui.paint.text(words, &note.title, 14.0, Weight::Bold, Side::Left, faded(ui.ink.text, seen));
+        if r.h > NOTE - 5.0 {
+            let room = Rect::new(words.x, words.y + 20.0, r.w - 100.0, r.bottom() - words.y - 26.0);
+            ui.paint.lines(room, body, 13.0, Weight::Regular, faded(ui.ink.second, seen));
+        } else {
+            ui.paint.text(Rect { w: words.w + 20.0 + 10.0 * stack, ..words.shifted(0.0, 19.0) }, body, 13.0, Weight::Regular, Side::Left, faded(ui.ink.second, seen));
+        }
+        // The age makes way for the button.
+        let age = Rect::new(r.right() - 70.0, words.y, 56.0, 19.0);
+        ui.paint.text(age, &notes::ago(note.at, notes::now()), 12.0, Weight::Medium, Side::Right, faded(ui.ink.third, seen * (1.0 - near) * (1.0 - stack)));
+        if stack > 0.0 {
+            let badge = Rect::new(r.right() - 40.0, r.y + 11.0, 26.0, 19.0);
+            ui.paint.plate(badge, 9.5, faded(ui.ink.pick, seen * (1.0 - near) * stack));
+            ui.paint.text(badge, &count.to_string(), 11.5, Weight::Bold, Side::Middle, faded(ui.ink.text, seen * (1.0 - near) * stack));
+        }
+        ui.paint.disc(gone.center(), 13.0 + close.flex(), faded(ui.ink.pick, close.wash * seen));
+        ui.paint.icon(gone.center(), Icon::Close, 11.0, faded(ui.ink.text, near * seen), 0.0);
+        if close.clicked {
+            Some(Ask::Drop(Some(note.id)))
+        } else {
+            whole.clicked.then_some(Ask::Note(note.id))
+        }
+    }
+
+    fn card(&mut self, ui: &Ui, r: Rect) -> Option<media::Do> {
+        let p = self.plays.as_ref()?.clone();
+        let has_bar = p.end.is_some_and(|e| e > 0.0);
+        let art_sz = if has_bar { 56.0 } else { r.h - 24.0 };
+        tile(ui, r, 24.0, ui.ink.fill, 1.0);
+        let art = Rect::new(r.x + 12.0, r.y + 12.0, art_sz, art_sz);
+        match &self.cover {
+            Some(c) => ui.paint.rounded(art, 13.0, 1.0, || ui.paint.image(art, c, 1.0)),
+            None => {
+                ui.paint.plate(art, 13.0, ui.ink.hover);
+                ui.paint.icon(art.center(), Icon::Music, 22.0, ui.ink.second, 0.0);
+            }
+        }
+        let keys = [
+            (Icon::Prev, media::Do::Prev),
+            (if p.on { Icon::Pause } else { Icon::Play }, media::Do::Toggle),
+            (Icon::Next, media::Do::Next),
+        ];
+        let ctrl_w = 112.0;
+        let words = Rect::new(art.right() + 12.0, r.y + 16.0, (r.right() - art.right() - 12.0 - ctrl_w).max(40.0), 20.0);
+        for (n, (text, size, weight, ink)) in [(&p.title, 14.5, Weight::Bold, ui.ink.text), (&p.artist, 12.5, Weight::Regular, ui.ink.second)].into_iter().enumerate() {
+            let line = words.shifted(0.0, 20.0 * n as f32);
+            if !crate::menu::slide(ui, id(("plays", n, text)), line, text, size, weight, ink, ui.over(r)) {
+                ui.paint.text(line, text, size, weight, Side::Left, ink);
+            }
+        }
+        let mut did = None;
+        let cy = r.y + 12.0 + art_sz / 2.0;
+        for (n, (icon, what)) in keys.into_iter().enumerate() {
+            let at = point(r.right() - 94.0 + 36.0 * n as f32, cy);
+            let touch = ui.touch(id(("media", n)), Rect::around(at, 34.0, 34.0));
+            ui.paint.disc(at, 16.0 + touch.flex() * 2.0, faded(ui.ink.hover, touch.wash * 1.5));
+            ui.paint.icon(at, icon, 17.0, ui.ink.text, touch.t);
+            if touch.clicked {
+                did = Some(what);
+            }
+        }
+        // Session switcher arrows when more than one player is active.
+        if p.count > 1 {
+            let pill = Rect::new(r.x + 12.0, r.bottom() - 34.0, art_sz, 20.0);
+            ui.paint.text(pill, &format!("{}/{}", p.index + 1, p.count), 10.5, Weight::Medium, Side::Middle, ui.ink.third);
+            for (n, (icon, delta)) in [(Icon::Left, -1isize), (Icon::Right, 1)].into_iter().enumerate() {
+                let at = point(if n == 0 { pill.x + 6.0 } else { pill.right() - 6.0 }, pill.center().y);
+                let t = ui.touch(id(("media-sess", n)), Rect::around(at, 20.0, 20.0));
+                ui.paint.icon(at, icon, 10.0, faded(ui.ink.second, 0.7 + 0.3 * t.wash), t.t);
+                if t.clicked {
+                    did = Some(media::Do::Session(delta));
+                }
+            }
+        }
+        // Seek bar, counted locally while playing (no polling).
+        let mut on_bar = false;
+        if let Some(end) = p.end.filter(|e| *e > 0.0) {
+            // The times stand at its two ends, all of it on one line with the players.
+            let time = ui.paint.width(&media::time_text(end), 11.0, Weight::Medium).ceil() + 2.0;
+            let line = Rect::new(if p.count > 1 { art.right() + 12.0 } else { r.x + 14.0 }, r.bottom() - 34.0, 0.0, 20.0);
+            let bar = Rect::new(line.x + time + 8.0, line.center().y - 3.0, r.right() - 14.0 - line.x - 2.0 * (time + 8.0), 6.0);
+            let hit = bar.grown(10.0);
+            on_bar = ui.over(hit) || self.seeking.is_some();
+            if p.can_seek && ui.pointer.pressed && ui.over(hit) {
+                self.seeking = ui.pointer.at.map(|a| ((a.x - bar.x) / bar.w).clamp(0.0, 1.0));
+            }
+            if let Some(s) = &mut self.seeking {
+                if ui.pointer.down {
+                    if let Some(a) = ui.pointer.at {
+                        *s = ((a.x - bar.x) / bar.w).clamp(0.0, 1.0);
+                    }
+                } else {
+                    did = Some(media::Do::Seek(*s as f64 * end));
+                    self.seeking = None;
+                }
+            }
+            let cur = self.seeking.map_or_else(|| p.elapsed().unwrap_or(0.0), |f| f as f64 * end);
+            let frac = (cur / end).clamp(0.0, 1.0) as f32;
+            ui.paint.plate(bar, 3.0, ui.ink.groove);
+            if frac > 0.002 {
+                ui.paint.plate(Rect { w: (bar.w * frac).max(6.0), ..bar }, 3.0, ui.ink.text);
+            }
+            if p.can_seek && (on_bar || self.seeking.is_some()) {
+                ui.paint.disc(point(bar.x + bar.w * frac, bar.center().y), 6.0, ui.ink.text);
+            }
+            ui.paint.text(Rect { w: time, ..line }, &media::time_text(cur), 11.0, Weight::Medium, Side::Left, ui.ink.second);
+            ui.paint.text(Rect { x: bar.right() + 8.0, w: time, ..line }, &media::time_text(end), 11.0, Weight::Medium, Side::Right, ui.ink.second);
+        }
+        // Horizontal swipe across the card switches between players.
+        if p.count > 1 && !on_bar {
+            if ui.pointer.pressed && ui.over(r) {
+                self.swipe_from = ui.pointer.at.map(|a| a.x);
+            } else if !ui.pointer.down
+                && let Some(from) = self.swipe_from.take()
+                && let Some(to) = ui.pointer.at.map(|a| a.x)
+                && (to - from).abs() > 48.0
+            {
+                did = Some(media::Do::Session(if to < from { 1 } else { -1 }));
+            }
+        }
+        did
+    }
+
+    /// The small round arrow on Wi-Fi or Bluetooth: a click on it, or a long look at the button, opens
+    /// its list.
+    fn arrow(&mut self, ui: &Ui, middle: ui::Point, which: Which) -> ui::Touch {
+        let at = Arrow::place(middle);
+        let button = Rect::around(middle, 62.0, 62.0);
+        self.more.beside(which, at, Rect::around(middle, 56.0, 56.0));
+        let touch = ui.touch(id(("more arrow", which as usize)), at);
+        let key = id(("more look", which as usize));
+        let looked = if ui.over(button) && !ui.pointer.down && !ui.asleep.get() { ui.spring_now(key, 9) } else { -ui.dt() };
+        // Once for each look: it has to leave before it counts again.
+        let now = looked + ui.dt();
+        ui.put(key, 9, now);
+        ui.go_on((0.0..LOOK).contains(&now) && ui.over(button));
+        if touch.clicked || looked < LOOK && now >= LOOK && self.more.open.is_none() {
+            self.more.toggle(which);
+        }
+        touch
+    }
+
+    fn toggles(&mut self, ui: &Ui, r: Rect, s: &State) -> Option<Ask> {
+        let muted = s.sound.is_none_or(|v| v.1);
+        let all = [
+            (Icon::Wifi, "Wi-Fi", s.radios[0], Ask::Radio(0, s.radios[0] != Some(true))),
+            (Icon::Bluetooth, "Bluetooth", s.radios[1], Ask::Radio(1, s.radios[1] != Some(true))),
+            (Icon::Mute, "Mute", s.sound.map(|_| muted), Ask::Mute),
+            (Icon::Gear, "Settings", Some(false), Ask::Settings),
+        ];
+        let mut shown: Vec<_> = all.into_iter().enumerate().filter(|(i, _)| self.shows[*i]).collect();
+        shown.push((4, (Icon::Moon, "Focus", Some(s.dnd), Ask::Dnd(Quiet::Toggle))));
+        // Those that are left share the width.
+        let count = shown.len().max(1);
+        let step = r.w / count as f32;
+        let radius_base = if count >= 5 { 26.0 } else { 28.0 };
+        let mut ask = None;
+        for (n, (i, (icon, name, state, what))) in shown.into_iter().enumerate() {
+            let middle = point(r.x + step * (n as f32 + 0.5), r.y + 29.0);
+            if i == 0 {
+                self.more.button(Which::Wifi, Rect::around(middle, 56.0, 56.0));
+            } else if i == 1 {
+                self.more.button(Which::Bluetooth, Rect::around(middle, 56.0, 56.0));
+            }
+            let key = id(("toggle", i));
+            let there = state.is_some();
+            // The arrow has its own say before the button it sits on.
+            let arrow = if i == 0 && state == Some(true) && crate::wifi::there() {
+                Some((self.arrow(ui, middle, Which::Wifi), "Networks"))
+            } else if i == 1 && state == Some(true) && crate::bt::there() {
+                Some((self.arrow(ui, middle, Which::Bluetooth), "Devices"))
+            } else if i == 4 {
+                Some((self.arrow(ui, middle, Which::Quiet), "For how long"))
+            } else {
+                None
+            };
+            let touch = if there { ui.touch(key, Rect::around(middle, 58.0, 58.0)) } else { Default::default() };
+            if i == 4 && ui.pointer.menu && ui.over(Rect::around(middle, 58.0, 58.0)) {
+                self.more.toggle(Which::Quiet);
+            } else if touch.clicked {
+                ask = Some(what);
+            }
+            let on = ui.spring(key, 0, if state == Some(true) { 1.0 } else { 0.0 }, 0.34, 0.7);
+            // It fills from its middle, like a drop that spreads.
+            let radius = radius_base + 3.0 * touch.flex();
+            tile(ui, Rect::around(middle, 2.0 * radius, 2.0 * radius), radius, ui.ink.fill, 1.0);
+            ui.paint.disc(middle, radius * on.max(0.0), faded(ui.ink.lit, on * 2.0));
+            ui.paint.disc(middle, radius, faded(ui.ink.hover, touch.wash));
+            let ink = if there { mixed(ui.ink.text, ui.ink.on_lit, on) } else { ui.ink.third };
+            ui.paint.icon(middle, icon, if count >= 5 { 22.0 } else { 24.0 }, ink, touch.t);
+            let words = Rect::new(middle.x - step / 2.0, r.y + 64.0, step, 18.0);
+            // Do not disturb says until when.
+            let quiet = (i == 4 && s.dnd).then(|| crate::quiet::words().unwrap_or_else(|| "On".into()));
+            let (name, ink) = quiet.as_deref().map_or((name, if there { ui.ink.second } else { ui.ink.third }), |q| (q, ui.ink.text));
+            ui.paint.text(words, name, 12.0, Weight::Medium, Side::Middle, ink);
+            if let Some((touch, hint)) = arrow {
+                self.lay_arrow(ui, Arrow::place(middle), touch, hint);
+            }
+        }
+        ask
+    }
+
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_part_lies_on_another() {
+        let mixes: [[bool; 10]; 6] = [
+            [true; 10],
+            [false; 10],
+            [true, false, false, true, false, false, true, true, true, false],
+            [false, false, false, false, true, true, true, true, false, false],
+            [false, false, false, false, false, false, false, false, true, true],
+            [true, true, true, true, false, true, false, true, false, true],
+        ];
+        for shows in mixes {
+            for (plays, told) in [(false, 0), (true, 0), (false, 2), (true, MOST)] {
+                let at = Layout::of(&shows, if plays { CARD } else { 0.0 }, NOTE * told as f32);
+                let told = if shows[NOTES] { told } else { 0 };
+                let parts = [(at.toggles, TOGGLES), (at.sound, LOUD), (at.light, LOUD), (at.theme, THEMES), (at.card, CARD - 12.0), (at.notes, HEAD + NOTE * told as f32 - 6.0), (at.month, CALENDAR)];
+                let mut end = DAY;
+                for (y, high) in parts.into_iter().filter_map(|(y, h)| Some((y?, h))) {
+                    assert!(y >= end + 10.0, "{shows:?} {plays} {told}: {y} over {end}");
+                    end = y + high;
+                }
+                assert!((end + 12.0..=end + 20.0).contains(&at.high), "{shows:?} {plays} {told}: {end} in {}", at.high);
+            }
+        }
+        // All of it stands where it always stood.
+        let all = Layout::of(&[true; 10], 0.0, 0.0);
+        assert_eq!((all.toggles, all.sound, all.light, all.theme, all.month, all.high), (Some(88.0), Some(190.0), Some(250.0), Some(320.0), Some(376.0), 688.0));
+    }
+
+    #[test]
+    fn notes_group_by_app_newest_first() {
+        let n = |id, from: &str| Note { id, app: from.into(), from: from.into(), title: "t".into(), body: "b".into(), at: 0 };
+        let notes = [n(1, "Mail"), n(2, "Chat"), n(3, "Mail"), n(4, "Mail")];
+        let g = grouped(&notes);
+        assert_eq!(g, vec![("Mail", vec![0, 2, 3]), ("Chat", vec![1])]);
+    }
+
+    /// From all notifications back to the day: nothing of the heading or the cards may jump, neither on the
+    /// way nor when the day takes over.
+    #[test]
+    fn the_day_comes_back_without_a_flash() {
+        let mut ui = Ui::new(&render::Device::new().unwrap(), (420, 1000), 1.0, true).unwrap();
+        let note = |id, from: &str| Note { id, app: from.into(), from: from.into(), title: format!("Title {id}"), body: "Some words".into(), at: notes::now() };
+        let state = State::default();
+        for open in [None, Some("Chat".to_string())] {
+            let mut now = Now { room: 1000.0, shows: [true; 10], notes: vec![note(1, "Mail"), note(2, "Chat"), note(3, "Chat"), note(4, "Chat")], expanded: open.clone(), ..Default::default() };
+            let mut frame = |now: &mut Now| {
+                ui.advance(1.0 / 120.0);
+                ui.begin();
+                now.draw(&ui, Rect::new(10.0, 10.0, W, 960.0), ("Thursday", "December 24"), &state);
+                ui.end().unwrap();
+                ui.board.read().unwrap()
+            };
+            let mut rest = |now: &mut Now| (0..300).map(|_| frame(now)).last().unwrap();
+            let apart = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(a, b)| a.abs_diff(*b)).max().unwrap_or(0);
+            let day = rest(&mut now);
+            (now.all, now.scroll) = (true, 0.0);
+            assert!(apart(&rest(&mut now), &day) > 40, "all of them look otherwise");
+            now.all = false;
+            let all: Vec<_> = (0..300).map(|_| frame(&mut now)).collect();
+            // Past the quick part of the way each frame is close to the one before.
+            // Words that move by a last pixel are no jump: what counts is how much there is around a place.
+            let around = |p: &[u8]| -> Vec<f32> {
+                let light = |x: usize, y: usize| p[(y * 420 + x) * 4..][..4].iter().map(|c| f32::from(*c)).sum::<f32>();
+                (0..1000 / 14).flat_map(|b| (0..420 / 14).map(move |a| (a * 14, b * 14))).map(|(x, y)| (0..196).map(|i| light(x + i % 14, y + i / 14)).sum::<f32>() / 784.0).collect()
+            };
+            let seen: Vec<_> = all.iter().map(|p| around(p)).collect();
+            let jumps: Vec<f32> = seen.windows(2).map(|w| w[0].iter().zip(&w[1]).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max)).collect();
+            println!("open {open:?}: {:.1?}", &jumps[20..70]);
+            let most = jumps[45..].iter().copied().fold(0.0, f32::max);
+            assert!(most <= 12.0, "a jump of {most}, open: {open:?}");
+            assert_eq!(apart(all.last().unwrap(), &day), 0, "open: {open:?}");
+        }
+    }
+}
