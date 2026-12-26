@@ -11,6 +11,12 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
+/// The same step in the same place, `soft` times as wide: 1 is as the small sizes need it, less is crisper.
+fn edge(soft: f32, edge0: f32, edge1: f32, x: f32) -> f32 {
+    let (mid, half) = ((edge0 + edge1) / 2.0, (edge1 - edge0) / 2.0 * soft);
+    smoothstep(mid - half, mid + half, x)
+}
+
 /// Signed distance to a rounded square centered at (0, 0) with half-size `h` and corner radius `r`.
 fn sd_super_round_rect(x: f32, y: f32, h: f32, r: f32) -> f32 {
     let qx = x.abs() - (h - r);
@@ -23,12 +29,14 @@ fn sd_super_round_rect(x: f32, y: f32, h: f32, r: f32) -> f32 {
 }
 
 /// Renders one pixel (straight RGBA, 0..1) of Meniscus' icon at normalized coords (-1..1).
-fn shade(nx: f32, ny: f32) -> [f32; 4] {
+fn shade(nx: f32, ny: f32, soft: f32) -> [f32; 4] {
     let tile_d = sd_super_round_rect(nx, ny, 0.90, 0.34);
     if tile_d > 0.04 {
         return [0.0; 4];
     }
-    let tile_a = 1.0 - smoothstep(-0.015, 0.015, tile_d);
+    // What fades out on both sides is a finer line where it is crisp.
+    let thin = 0.45 + 0.55 * soft;
+    let tile_a = 1.0 - edge(soft, -0.015, 0.015, tile_d);
 
     // Soft blue-to-violet gradient background with subtle top glow.
     let g = clamp01((nx * 0.45 + ny * 0.72 + 0.58) / 1.35);
@@ -43,7 +51,7 @@ fn shade(nx: f32, ny: f32) -> [f32; 4] {
     b += 0.05 * glow;
 
     // Subtle bright inner rim along the rounded square border.
-    let rim = (1.0 - smoothstep(0.0, 0.045, (tile_d + 0.025).abs())) * 0.24;
+    let rim = (1.0 - edge(soft, 0.0, 0.045 * thin, (tile_d + 0.045 * thin - 0.02).abs())) * 0.24;
     r += rim;
     gr += rim;
     b += rim;
@@ -54,7 +62,7 @@ fn shade(nx: f32, ny: f32) -> [f32; 4] {
     let rad = 0.56;
     let d_lens = lx.hypot(ly) - rad;
     if d_lens < 0.05 {
-        let lens_a = 1.0 - smoothstep(-0.012, 0.012, d_lens);
+        let lens_a = 1.0 - edge(soft, -0.012, 0.012, d_lens);
         // Dark translucent glass depth inside the lens so the bright meniscus pops clearly at 16 px.
         let inner = clamp01(1.0 - (lx.hypot(ly) / rad).powi(2));
         let lr = r * 0.76 + 0.16 * inner;
@@ -67,7 +75,7 @@ fn shade(nx: f32, ny: f32) -> [f32; 4] {
         // Curved liquid meniscus surface filling the lower half of the lens.
         let tx = clamp01(lx / rad * 0.5 + 0.5) * 2.0 - 1.0;
         let surf_y = 0.07 + 0.15 * (1.0 - tx * tx).max(0.0).powf(0.85);
-        let below = smoothstep(-0.015, 0.015, ly - surf_y) * lens_a;
+        let below = edge(soft, -0.015, 0.015, ly - surf_y) * lens_a;
         let depth = clamp01((ly - surf_y) / (rad - 0.05));
         let wr = 0.28 + 0.52 * (1.0 - depth);
         let wg = 0.74 + 0.24 * (1.0 - depth);
@@ -78,20 +86,20 @@ fn shade(nx: f32, ny: f32) -> [f32; 4] {
 
         // Bright curved meniscus line right along the liquid surface.
         let line_d = (ly - surf_y).abs();
-        let men = (1.0 - smoothstep(0.016, 0.055, line_d)) * lens_a * 0.92;
+        let men = (1.0 - edge(soft, 0.016, 0.055, line_d)) * lens_a * 0.92;
         r = r + (1.0 - r) * men;
         gr = gr + (1.0 - gr) * men;
         b = b + (1.0 - b) * men;
 
         // Upper-left specular highlight crescent inside the lens.
         let spec_c = ((nx + 0.20).hypot(ny + 0.24) - 0.14).abs();
-        let spec = (1.0 - smoothstep(0.0, 0.09, spec_c)) * lens_a * smoothstep(0.12, -0.22, nx + ny) * 0.45;
+        let spec = (1.0 - edge(soft, 0.0, 0.09 * thin, spec_c)) * lens_a * smoothstep(0.12, -0.22, nx + ny) * 0.45;
         r = r + (1.0 - r) * spec;
         gr = gr + (1.0 - gr) * spec;
         b = b + (1.0 - b) * spec;
 
         // Crisp white outer rim around the glass lens.
-        let ring = (1.0 - smoothstep(0.022, 0.068, d_lens.abs())) * 0.88;
+        let ring = (1.0 - edge(soft, 0.022, 0.068, d_lens.abs())) * 0.88;
         r = r + (1.0 - r) * ring;
         gr = gr + (1.0 - gr) * ring;
         b = b + (1.0 - b) * ring;
@@ -122,7 +130,7 @@ fn render_dib(size: u32) -> Vec<u8> {
                 for sx in 0..ss {
                     let nx = ((px as f32 + (sx as f32 + 0.5) / ss as f32) / size as f32) * 2.0 - 1.0;
                     let ny = ((py as f32 + (sy as f32 + 0.5) / ss as f32) / size as f32) * 2.0 - 1.0;
-                    let p = shade(nx, ny);
+                    let p = shade(nx, ny, 1.0);
                     let a = p[3];
                     sum[0] += p[0] * a;
                     sum[1] += p[1] * a;
