@@ -17,7 +17,7 @@ Dock, Start, control center, files, tasks and more, in one small Rust program.</
 <!-- measured: stats -->
 <picture><source media="(prefers-color-scheme: dark)" srcset="media/figures-dark.svg"><img src="media/figures-light.svg" alt="14,000× as fast as dir /s at finding a file by its name; 12× as fast as Windows at copying 5,000 small files; 45× as fast as PowerShell at packing them into a ZIP; 0 % of the processor while nothing moves" width="100%"></picture>
 
-<p align="center"><sub>Measured on one PC with 2.5 million files and folders. Our ZIP is 9 % larger. <a href="BENCHMARKS.md">All figures, and where we are slower</a></sub></p>
+<p align="center"><sub>Measured on one PC with 2.5 million files and folders. Our ZIP is 9 % larger, but 45× quicker to make. <a href="BENCHMARKS.md">All figures, and where we are slower</a></sub></p>
 <!-- /measured -->
 
 <br>

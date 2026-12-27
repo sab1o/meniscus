@@ -61,7 +61,7 @@ const sized = (x) => `, ${mb(x.out_bytes)}${x.ms.runs === 1 ? ", 1 run" : ""}`;
 const windows = [
   { what: "Copy 5,000 small files", under: "32 KB each, on one drive", bars: of(bar("Meniscus", copy.ours), bar("robocopy /MT:16", copy.robo), bar("Windows' engine", copy.shell)) },
   { what: "Copy one file of 1 GB", under: "On one drive", bars: of(bar("Meniscus", one.ours), bar("robocopy /MT:16", one.robo), bar("Windows' engine", one.shell)) },
-  { what: "Pack 5,000 files into a ZIP", under: `Ours is quicker, and ${larger(zip.ours, zip.ps)} larger`, said: 130, bars: of(bar("Meniscus", zip.ours, sized(zip.ours)), bar("tar", zip.tar, sized(zip.tar)), bar("Compress-Archive", zip.ps, sized(zip.ps))) },
+  { what: "Pack 5,000 files into a ZIP", under: `Ours is ${larger(zip.ours, zip.ps)} larger, but ${times(zip.ps, zip.ours)} quicker than PowerShell`, said: 130, bars: of(bar("Meniscus", zip.ours, sized(zip.ours)), bar("tar", zip.tar, sized(zip.tar)), bar("Compress-Archive", zip.ps, sized(zip.ps))) },
   { what: "Unpack 5,000 files", under: "Out of the same ZIP", bars: of(bar("Meniscus", out.ours), bar("tar", out.tar), bar("Expand-Archive", out.ps), bar("Windows' ZIP folder", out.shell)) },
 ];
 const say = (cards) => cards.map((c) => `${c.what}: ${c.bars.map((b) => `${b[0]} ${b[2]}`).join("; ")}.`).join(" ");
@@ -107,7 +107,7 @@ const drawn = {
 // The page takes the one that goes with it.
 const both = (name, label) => `<picture><source media="(prefers-color-scheme: dark)" srcset="media/${name}-dark.svg"><img src="media/${name}-light.svg" alt="${safe(label)}" width="100%"></picture>`;
 const parts = {
-  stats: `${both("figures", figuresLabel)}\n\n<p align="center"><sub>Measured on one PC with ${names} files and folders. Our ZIP is ${larger(zip.ours, zip.ps)} larger. <a href="BENCHMARKS.md">All figures, and where we are slower</a></sub></p>`,
+  stats: `${both("figures", figuresLabel)}\n\n<p align="center"><sub>Measured on one PC with ${names} files and folders. Our ZIP is ${larger(zip.ours, zip.ps)} larger, but ${times(zip.ps, zip.ours)} quicker to make. <a href="BENCHMARKS.md">All figures, and where we are slower</a></sub></p>`,
   folder: `Opening a folder of 1,000 files: its names and pictures are there after ${opened(1000)}. Of 100,000 files: after ${opened(100000)}.`,
   windows: both("windows", windowsLabel),
   ahead: both("ahead", aheadLabel),
