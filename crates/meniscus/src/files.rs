@@ -630,7 +630,7 @@ pub fn drag(hwnd: HWND, files: &[String]) {
 fn held_over(_: HWND, at: Option<POINT>, files: &[String]) -> Option<String> {
     with(|w| {
         let s = w.files.ui.board.scale;
-        let into = at.and_then(|p| w.files.drag_over(point(p.x as f32 / s, p.y as f32 / s), files));
+        let into = at.and_then(|p| w.files.drag_over(point(w.files.ui.across(p.x as f32 / s), p.y as f32 / s), files));
         if at.is_none() {
             w.files.drag_gone();
         }
@@ -694,7 +694,7 @@ impl Window {
         let scale = self.files.ui.board.scale;
         let at = |v: isize| f32::from(v as i16) / scale;
         self.files.held = held();
-        let to = Some(point(at(lparam.0), at(lparam.0 >> 16)));
+        let to = Some(point(self.files.ui.across(at(lparam.0)), at(lparam.0 >> 16)));
         let felt = down.is_some() || self.last.is_some() || self.files.ui.pointer.menu || self.files.ui.stirs(to);
         let p = &mut self.files.ui.pointer;
         p.at = to;
@@ -860,7 +860,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let _ = ScreenToClient(hwnd, &mut p);
                 let drags = with(|w| {
                     let s = w.files.ui.board.scale;
-                    w.files.handle(p.x as f32 / s, p.y as f32 / s)
+                    w.files.handle(w.files.ui.across(p.x as f32 / s), p.y as f32 / s)
                 });
                 return LRESULT(if drags == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
             }

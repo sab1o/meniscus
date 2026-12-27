@@ -69,9 +69,19 @@ pub(crate) fn in_tongue(s: &str, tongue: usize) -> Cow<'_, str> {
     }
 }
 
+/// Whether the language in use runs from the right. Its windows are mirrored: see [`crate::Ui::mirror`].
+pub fn from_the_right() -> bool {
+    matches!(code(), "ar" | "fa" | "he" | "ur")
+}
+
+/// A letter of one of their scripts.
+pub fn runs_from_the_right(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}')
+}
+
 /// Words that run from the right are laid out so, and stand where the others would.
 pub(crate) fn direct(line: &IDWriteTextLayout, s: &str, side: Side) -> Result<()> {
-    if !matches!(code(), "ar" | "fa" | "he" | "ur") || !s.chars().any(|c| matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{feff}')) {
+    if !from_the_right() || !s.chars().any(runs_from_the_right) {
         return Ok(());
     }
     // SAFETY: a layout that nobody has drawn yet.

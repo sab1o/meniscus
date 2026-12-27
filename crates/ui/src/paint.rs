@@ -16,7 +16,7 @@ use windows::Win32::Graphics::Direct2D::*;
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows_core::{HSTRING, Interface, Result, w};
-use windows_numerics::Vector2;
+use windows_numerics::{Matrix3x2, Vector2};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Weight {
@@ -30,6 +30,16 @@ pub enum Side {
     Left,
     Middle,
     Right,
+}
+
+impl Side {
+    fn other(self) -> Self {
+        match self {
+            Self::Left => Self::Right,
+            Self::Middle => Self::Middle,
+            Self::Right => Self::Left,
+        }
+    }
 }
 
 pub struct Paint {
@@ -58,6 +68,8 @@ pub struct Paint {
     mono: std::cell::OnceCell<HSTRING>,
     /// An icon was drawn in the middle of its hover animation.
     plays: Cell<bool>,
+    /// The board is a mirror: see [`Paint::upright`].
+    mirrored: Cell<bool>,
 }
 
 /// The words, their size, weight and side, the room they have, and whether they may take more than one line.
@@ -261,7 +273,38 @@ impl Paint {
                 stamps: Stamps::default(),
                 mono: Default::default(),
                 plays: Cell::new(false),
+                mirrored: Cell::new(false),
             })
+        }
+    }
+
+    pub(crate) fn mirror(&self, on: bool) {
+        self.mirrored.set(on);
+    }
+
+    /// Whether what is drawn now comes out as in a mirror.
+    fn flipped(&self) -> bool {
+        self.mirrored.get() && {
+            let mut way = Matrix3x2::default();
+            // SAFETY: a plain query.
+            unsafe { self.ctx.GetTransform(&mut way) };
+            way.M11 < 0.0
+        }
+    }
+
+    /// Draws what has to be read where the mirror has `r`, but as it is: words, icons, pictures.
+    pub fn upright<R>(&self, r: Rect, draw: impl FnOnce() -> R) -> R {
+        if !self.flipped() {
+            return draw();
+        }
+        // SAFETY: the way things are laid out is put back.
+        unsafe {
+            let mut was = Matrix3x2::default();
+            self.ctx.GetTransform(&mut was);
+            self.ctx.SetTransform(&(Matrix3x2 { M11: -1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: 2.0 * r.center().x, M32: 0.0 } * was));
+            let drawn = draw();
+            self.ctx.SetTransform(&was);
+            drawn
         }
     }
 
@@ -510,7 +553,9 @@ impl Paint {
             self.plays.set(true);
         }
         let ink = self.ink(c);
-        pen::draw(&self.nibs, &self.ctx, ink, (at.x, at.y), icon, size, t);
+        let draw = || pen::draw(&self.nibs, &self.ctx, ink, (at.x, at.y), icon, size, t);
+        // These say where something is, and turn with it.
+        if matches!(icon, Icon::Left | Icon::Right | Icon::Rail | Icon::Beside | Icon::List) { draw() } else { self.upright(Rect::around(at, size, size), draw) }
     }
 
     fn format(&self, size: f32, weight: Weight, side: Side) -> Result<IDWriteTextFormat> {
@@ -551,6 +596,7 @@ impl Paint {
     }
 
     fn put(&self, r: Rect, s: &str, (size, weight, side): (f32, Weight, Side), c: Rgba, tongue: usize) {
+        let side = if self.flipped() { side.other() } else { side };
         let key = (sum(s) ^ say::mark(tongue), size.to_bits(), weight, side, r.w.to_bits(), r.h.to_bits(), false);
         let line = self.kept(key, || {
             let format = self.format(size, weight, side).ok()?;
@@ -570,7 +616,7 @@ impl Paint {
             Some((Line::of(&self.write, line, &s), r.h))
         });
         if let Some((line, _)) = line {
-            line.draw(&self.ctx, Vector2 { X: r.x, Y: r.y }, self.ink(c));
+            self.upright(r, || line.draw(&self.ctx, Vector2 { X: r.x, Y: r.y }, self.ink(c)));
         }
     }
 
@@ -595,9 +641,10 @@ impl Paint {
     /// Words over as many lines as fit in `r`, from its top. Gives their height.
     pub fn lines(&self, r: Rect, s: &str, size: f32, weight: Weight, c: Rgba) -> f32 {
         let _part = render::meter::part("text");
-        let key = (sum(s) ^ say::mark(say::now()), size.to_bits(), weight, Side::Left, r.w.to_bits(), r.h.to_bits(), true);
+        let side = if self.flipped() { Side::Right } else { Side::Left };
+        let key = (sum(s) ^ say::mark(say::now()), size.to_bits(), weight, side, r.w.to_bits(), r.h.to_bits(), true);
         let words = self.kept(key, || {
-            let format = self.format(size, weight, Side::Left).ok()?;
+            let format = self.format(size, weight, side).ok()?;
             let said = say::say(s);
             let s: Vec<u16> = said.encode_utf16().collect();
             let mut m = DWRITE_TEXT_METRICS::default();
@@ -606,7 +653,7 @@ impl Paint {
                 let l = self.write.CreateTextLayout(&s, &format, r.w, r.h).ok()?;
                 l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP).ok()?;
                 l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR).ok()?;
-                say::direct(&l, &said, Side::Left).ok()?;
+                say::direct(&l, &said, side).ok()?;
                 l.GetMetrics(&mut m).ok()?;
                 l
             };
@@ -616,7 +663,7 @@ impl Paint {
             // Nothing shows outside the room, smoothed along its edge as DirectWrite's own cut is.
             // SAFETY: popped below, in the same frame.
             unsafe { self.ctx.PushAxisAlignedClip(&corners(r), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
-            line.draw(&self.ctx, Vector2 { X: r.x, Y: r.y }, self.ink(c));
+            self.upright(r, || line.draw(&self.ctx, Vector2 { X: r.x, Y: r.y }, self.ink(c)));
             // SAFETY: the clip pushed above.
             unsafe { self.ctx.PopAxisAlignedClip() };
             high
@@ -704,13 +751,13 @@ impl Paint {
             return;
         }
         // SAFETY: as above.
-        unsafe { self.ctx.DrawBitmap(picture, Some(&corners(r)), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) };
+        self.upright(r, || unsafe { self.ctx.DrawBitmap(picture, Some(&corners(r)), opacity, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, None, None) });
     }
 
     /// As [`Paint::image`], for a picture that never changes and is drawn small, an app's icon: see `stamps`.
     pub fn small_image(&self, r: Rect, picture: &ID2D1Bitmap1) {
         let _part = render::meter::part("pictures");
-        if r.w < 1.0 || r.h < 1.0 || !self.stamps.lay(&self.ctx, corners(r), picture, self.frame.get()) {
+        if r.w < 1.0 || r.h < 1.0 || !self.upright(r, || self.stamps.lay(&self.ctx, corners(r), picture, self.frame.get())) {
             self.image(r, picture, 1.0);
         }
     }
@@ -718,7 +765,7 @@ impl Paint {
     /// As [`Paint::small_image`] while it changes its size, `most` at the largest.
     pub fn growing_image(&self, r: Rect, picture: &ID2D1Bitmap1, most: f32) {
         let _part = render::meter::part("pictures");
-        if r.w < 1.0 || r.h < 1.0 || !self.stamps.grow(&self.ctx, corners(r), picture, most, self.frame.get()) {
+        if r.w < 1.0 || r.h < 1.0 || !self.upright(r, || self.stamps.grow(&self.ctx, corners(r), picture, most, self.frame.get())) {
             self.image(r, picture, 1.0);
         }
     }
@@ -732,7 +779,7 @@ impl Paint {
         let r = D2D_RECT_F { left: at.x - w / 2.0, top: at.y - h / 2.0, right: at.x + w / 2.0, bottom: at.y + h / 2.0 };
         let how = if sharp { D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR } else { D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC };
         // SAFETY: as above; the way things are laid out is put back.
-        unsafe {
+        self.upright(Rect::around(at, w, h), || unsafe {
             let mut was = windows_numerics::Matrix3x2::default();
             self.ctx.GetTransform(&mut was);
             if angle != 0.0 {
@@ -741,7 +788,7 @@ impl Paint {
             }
             self.ctx.DrawBitmap(picture, Some(&r), 1.0, how, None, None);
             self.ctx.SetTransform(&was);
-        }
+        });
     }
 
     /// The part `from` of a picture, in its own pixels, over `r`.
@@ -751,7 +798,7 @@ impl Paint {
             return;
         }
         // SAFETY: as above.
-        unsafe { self.ctx.DrawBitmap(picture, Some(&corners(r)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, Some(&corners(from)), None) };
+        self.upright(r, || unsafe { self.ctx.DrawBitmap(picture, Some(&corners(r)), 1.0, D2D1_INTERPOLATION_MODE_HIGH_QUALITY_CUBIC, Some(&corners(from)), None) });
     }
 
     /// Nothing painted from here to [`Paint::whole`] shows outside `r`.

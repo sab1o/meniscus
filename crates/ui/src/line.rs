@@ -142,8 +142,9 @@ impl Line {
 
     pub fn draw(&self, ctx: &ID2D1DeviceContext, at: Vector2, ink: &ID2D1Brush) {
         let runs = match &self.0 {
+            // Older Windows would move it to a whole pixel, and the letters beside it are not moved.
             // SAFETY: a layout of our own.
-            Of::Whole(layout) => return unsafe { ctx.DrawTextLayout(at, layout, ink, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) },
+            Of::Whole(layout) => return unsafe { ctx.DrawTextLayout(at, layout, ink, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT) },
             Of::Runs(runs) => runs,
         };
         for run in runs {

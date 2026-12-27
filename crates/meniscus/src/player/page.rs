@@ -1009,7 +1009,8 @@ mod tests {
         let at = point(500.0, 250.0);
         assert!(matches!(click(&mut p, at)[..], [Do::Ask(Ask::Pause)]));
         assert!(!p.plays);
-        p.click = Some(Instant::now());
+        // In time however long a frame takes: drawn by the processor, one can take longer than the two may lie apart.
+        p.click = Some(Instant::now() + Duration::from_secs(60));
         assert!(matches!(click(&mut p, at)[..], [Do::Ask(Ask::Play), Do::Win(Win::Full)]), "and it plays on");
         // Dragged somewhere it is no click.
         hand(&mut p, at, true);

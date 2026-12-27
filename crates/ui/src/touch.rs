@@ -12,6 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LEFT, VK_RIGHT};
 use windows_core::Result;
 
 /// A control's name, the same from one frame to the next.
@@ -209,6 +210,27 @@ impl Ui {
         self.asked.get_mut().clear();
         self.lit.get_mut().clear();
         self.paint.turn();
+    }
+
+    /// What is on the left stands on the right from the next frame on. Everything is still laid out from the left: only
+    /// where the pointer is has to be turned, with [`Ui::across`]. Not between `begin` and `end`.
+    pub fn mirror(&self, on: bool) {
+        self.board.mirror(on);
+        self.paint.mirror(on);
+    }
+
+    /// A place across the window as it is laid out, from where it is seen, and back.
+    pub fn across(&self, x: f32) -> f32 {
+        if self.board.mirrored() { self.board.bounds().w - x } else { x }
+    }
+
+    /// The arrow key as the window is laid out: in a mirrored one the left one goes on.
+    pub fn arrow(&self, k: VIRTUAL_KEY) -> VIRTUAL_KEY {
+        match k {
+            VK_LEFT if self.board.mirrored() => VK_RIGHT,
+            VK_RIGHT if self.board.mirrored() => VK_LEFT,
+            k => k,
+        }
     }
 
     /// Starts drawing the frame.
@@ -894,5 +916,50 @@ mod tests {
         assert!(ui.rests(|| {}).1);
         // What came before is not forgotten.
         assert!(ui.end().unwrap());
+    }
+
+    /// In a mirror a plate changes sides, words and pictures change sides and stay readable, glass goes along, and what
+    /// was kept of a frame or drawn into a picture comes out where it was.
+    #[test]
+    fn a_mirrored_window_is_turned_but_can_be_read() {
+        const W: usize = 400;
+        let mut ui = Ui::new(&Device::new().unwrap(), (W as u32, 80), 1.0, true).unwrap();
+        let red: Vec<u8> = (0..32 * 32).flat_map(|i| if i % 32 < 16 { [0, 0, 255, 255] } else { [255, 0, 0, 255] }).collect();
+        let picture = ui.paint.picture(32, 32, &red).unwrap();
+        let mut shot = |on: bool, draw: &dyn Fn(&Ui)| {
+            ui.mirror(on);
+            ui.advance(0.01);
+            ui.begin();
+            draw(&ui);
+            ui.end().unwrap();
+            ui.board.read().unwrap()
+        };
+        let sum = |px: &[u8], x: usize, y: usize| px[(y * W + x) * 4..][..4].to_vec();
+        let turned = |a: &[u8], b: &[u8]| {
+            let off = (0..80).flat_map(|y| (0..W).map(move |x| (x, y))).map(|(x, y)| sum(a, x, y).iter().zip(sum(b, W - 1 - x, y)).map(|(a, b)| a.abs_diff(b)).max().unwrap()).max().unwrap();
+            println!("off by {off}");
+            off <= 2
+        };
+        let plate = |ui: &Ui| ui.paint.plate(Rect::new(20.0, 10.0, 90.0, 40.0), 0.0, [1.0, 0.4, 0.2, 1.0]);
+        assert!(turned(&shot(false, &plate), &shot(true, &plate)));
+        // Words in a room of 100 at the left are at the right end of the window, letter for letter.
+        let words = |x: f32, side: Side| move |ui: &Ui| ui.paint.own(Rect::new(x, 10.0, 100.0, 30.0), "Files 27", 14.0, Weight::Medium, side, [1.0; 4]);
+        assert!(shot(true, &words(20.0, Side::Left)) == shot(false, &words(280.0, Side::Right)));
+        let image = |x: f32| {
+            let picture = picture.clone();
+            move |ui: &Ui| ui.paint.image(Rect::new(x, 10.0, 32.0, 32.0), &picture, 1.0)
+        };
+        assert!(shot(true, &image(20.0)) == shot(false, &image(348.0)));
+        let kept = |ui: &Ui| {
+            plate(ui);
+            let print = ui.board.keep(Rect::new(10.0, 0.0, 110.0, 60.0)).unwrap();
+            ui.paint.plate(ui.board.bounds(), 0.0, [0.0, 0.0, 0.0, 1.0]);
+            ui.board.again(&print);
+        };
+        assert!(turned(&shot(false, &kept), &shot(true, &kept)));
+        ui.mirror(true);
+        assert_eq!((ui.across(20.0), ui.across(ui.across(20.0))), (380.0, 20.0));
+        ui.mirror(false);
+        assert_eq!(ui.across(20.0), 20.0);
     }
 }

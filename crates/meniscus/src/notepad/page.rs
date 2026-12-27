@@ -607,11 +607,12 @@ impl Page {
 
     fn hit(&self, p: Point) -> Pos {
         let a = self.area();
+        let x = if self.ui.board.mirrored() { 2.0 * a.center().x - p.x } else { p.x };
         let i = self.seen.partition_point(|s| s.1 <= p.y).saturating_sub(1);
         let Some(&(u, y)) = self.seen.get(i) else { return (0, 0) };
         let l = &self.tab().text.lines[u.0];
         let (from, to) = span(l, u.1);
-        let n = self.block(u).at(p.x - a.x + self.tab().left, p.y - y);
+        let n = self.block(u).at(x - a.x + self.tab().left, p.y - y);
         (u.0, from + byte(&l[from..to], n))
     }
 
@@ -1090,6 +1091,7 @@ impl Page {
     // ---- drawing
 
     pub fn frame(&mut self, dt: f32) -> Result<(bool, Vec<Do>)> {
+        self.ui.mirror(ui::say::from_the_right());
         self.ui.advance(dt);
         self.frame += 1;
         self.menu.step(&mut self.ui, &|p| behind(p, &self.recent));
@@ -1214,7 +1216,8 @@ impl Page {
         let s = ui.board.scale;
         let lit = self.focused && self.typing == Typing::Text;
         let mut seen = Vec::new();
-        ui.paint.clipped(Rect::new(0.0, 0.0, b.w, b.h), || {
+        // What is written is the user's, and runs as it does everywhere.
+        ui.paint.clipped(Rect::new(0.0, 0.0, b.w, b.h), || ui.paint.upright(a, || {
             loop {
                 let block = self.block(u);
                 let l = &t.text.lines[u.0];
@@ -1264,7 +1267,7 @@ impl Page {
                     _ => break,
                 }
             }
-        });
+        }));
         if t.loading {
             let wait = ui::controls::wait_seen(ui, id("note-wait"));
             if wait > 0.01 {

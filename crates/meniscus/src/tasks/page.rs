@@ -566,7 +566,7 @@ impl Page {
             VK_RETURN | VK_SPACE if self.ring.is_some() => self.tap = self.ring.and_then(|i| self.stops.get(i)).map(|r| r.center()),
             VK_F5 => self.act.push(Do::Refresh),
             VK_RETURN if !self.asks || matches!(self.tab, Tab::Processes) && self.chosen.is_some() => self.enter(),
-            VK_LEFT | VK_RIGHT if !self.asks && self.tab == Tab::Processes => self.folding(k == VK_RIGHT),
+            VK_LEFT | VK_RIGHT if !self.asks && self.tab == Tab::Processes => self.folding(self.ui.arrow(k) == VK_RIGHT),
             VK_HOME | VK_END if !self.asks => self.step(if k == VK_HOME { To::First } else { To::Last }, shift),
             VK_N if ctrl => self.act.push(Do::NewTask(Rect::default())),
             VK_ESCAPE if self.close_affinity() => {}
@@ -725,6 +725,7 @@ impl Page {
     // ---- drawing
 
     pub fn frame(&mut self, dt: f32) -> Result<(bool, Vec<Do>)> {
+        self.ui.mirror(ui::say::from_the_right());
         // A press for the keyboard, made as the pointer would.
         let pointer = self.tap.take().map(|at| {
             let was = self.ui.pointer;

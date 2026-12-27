@@ -136,7 +136,7 @@ To get plain Windows back, uninstall it in Windows' Settings, Apps. The taskbar 
 ## Not there yet
 
 - No support for screen readers.
-- In Arabic, Hebrew, Persian and Urdu the text runs from the right, but the windows are not mirrored.
+- In Arabic, Hebrew, Persian and Urdu the windows are mirrored, but the dock, the launcher and the control center are not.
 - No Windows certificate, so SmartScreen warns.
 - Built and tested on one PC. If it looks wrong on yours, [tell us](https://github.com/sab1o/meniscus/issues/new/choose).
 - The file search knows NTFS drives only.

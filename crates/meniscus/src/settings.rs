@@ -789,6 +789,7 @@ impl Settings {
 
     /// One frame. True while another one is needed, and what the window has to do.
     pub fn frame(&mut self, dt: f32) -> Result<(bool, Option<Do>)> {
+        self.ui.mirror(ui::say::from_the_right());
         self.ui.advance(dt);
         self.menu.step(&mut self.ui, &|_| None);
         self.ui.begin();
@@ -1318,7 +1319,9 @@ impl Tab {
             }
             Tab::Dock => {
                 if f.whole() {
-                    preview(f.ui, Rect::new(f.x, f.y, f.w, 132.0), c, pc.battery);
+                    // The dock itself is not mirrored.
+                    let r = Rect::new(f.x, f.y, f.w, 132.0);
+                    f.ui.paint.upright(r, || preview(f.ui, r, c, pc.battery));
                     f.y += 132.0 + 26.0;
                 }
                 // Not shown while the dock stays, yet the search knows of them.
@@ -2035,7 +2038,7 @@ impl Window {
     fn pointer(&mut self, lparam: LPARAM, down: Option<bool>) {
         let scale = self.settings.ui.board.scale;
         let at = |v: isize| f32::from(v as i16) / scale;
-        let to = Some(point(at(lparam.0), at(lparam.0 >> 16)));
+        let to = Some(point(self.settings.ui.across(at(lparam.0)), at(lparam.0 >> 16)));
         let felt = down.is_some() || self.last.is_some() || self.settings.ui.stirs(to);
         let p = &mut self.settings.ui.pointer;
         p.at = to;
@@ -2121,7 +2124,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let _ = ScreenToClient(hwnd, &mut p);
                 let drags = with(|w| {
                     let s = w.settings.ui.board.scale;
-                    w.settings.handle(p.x as f32 / s, p.y as f32 / s)
+                    w.settings.handle(w.settings.ui.across(p.x as f32 / s), p.y as f32 / s)
                 });
                 return LRESULT(if drags == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
             }

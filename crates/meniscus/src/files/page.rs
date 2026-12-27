@@ -2202,6 +2202,8 @@ impl Files {
             }
             return;
         }
+        // The arrows go where they point, also in a mirrored window.
+        let vk = self.ui.arrow(vk);
         let cols = if self.tiles() { self.cols as isize } else { 1 };
         if self.peek.as_ref().is_some_and(|p| p.open) {
             // The look goes along with the arrows.
@@ -2533,6 +2535,7 @@ impl Files {
     }
 
     pub fn frame(&mut self, dt: f32) -> Result<(bool, Vec<Do>)> {
+        self.ui.mirror(ui::say::from_the_right());
         self.ui.advance(dt);
         self.frame += 1;
         if self.faces.len() > FACES {

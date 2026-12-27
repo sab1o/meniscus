@@ -231,6 +231,11 @@ impl Field {
     /// A key that is no letter. Whether it was one for a text box.
     pub fn key(&mut self, k: VIRTUAL_KEY, ctrl: bool, shift: bool) -> bool {
         let (a, b) = self.part();
+        let k = match k {
+            VK_LEFT if ui::say::from_the_right() && self.from_the_right() => VK_RIGHT,
+            VK_RIGHT if ui::say::from_the_right() && self.from_the_right() => VK_LEFT,
+            k => k,
+        };
         match k {
             VK_LEFT if a < b && !shift && !ctrl => self.put(a, false),
             VK_RIGHT if a < b && !shift && !ctrl => self.put(b, false),
@@ -282,7 +287,7 @@ impl Field {
         if new && !ui.over(area) || !new && !self.held {
             return;
         }
-        let x = p.x - self.left(ui, r, size, side);
+        let x = if ui.board.mirrored() && !self.from_the_right() { 2.0 * r.center().x - p.x } else { p.x } - self.left(ui, r, size, side);
         let mut n = 0;
         let mut was = 0.0;
         while n < self.text.len() {
@@ -337,6 +342,16 @@ impl Field {
 
     /// `none`: what it says while it is empty.
     pub fn draw(&self, ui: &Ui, r: Rect, size: f32, side: Side, none: &str) {
+        // In a mirrored window what runs from the left still does.
+        if self.from_the_right() { self.laid(ui, r, size, side, none) } else { ui.paint.upright(r, || self.laid(ui, r, size, side, none)) }
+    }
+
+    /// Whether it begins with a letter that runs from the right, or is yet to begin.
+    fn from_the_right(&self) -> bool {
+        self.text.iter().find(|c| c.is_alphabetic()).map_or(self.text.is_empty(), |c| ui::say::runs_from_the_right(*c))
+    }
+
+    fn laid(&self, ui: &Ui, r: Rect, size: f32, side: Side, none: &str) {
         let words = self.shown(self.text.len());
         if words.is_empty() {
             ui.paint.text(r, none, size, Weight::Regular, side, ui.ink.second);

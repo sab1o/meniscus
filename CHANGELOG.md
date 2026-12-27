@@ -4,6 +4,7 @@
 
 - Undo brings a deleted file back also when its folder was opened by a short name, such as `C:\Users\RUNNER~1`
 - The setup speaks the language of Windows, or the one chosen in Meniscus: all 51 of them
+- Files, Tasks, Settings and Notepad are mirrored in Arabic, Hebrew, Persian and Urdu
 
 ## [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0), 27 December 2026
 

@@ -118,6 +118,8 @@ pub struct Board {
     under: RefCell<Option<Copy>>,
     /// What glass stood on last, where that was a picture without its smaller sizes.
     part: RefCell<Option<Part>>,
+    /// Left is right: see [`Board::mirror`].
+    mirrored: Cell<bool>,
 }
 
 /// A part of an earlier frame, and where it was.
@@ -128,7 +130,7 @@ impl Board {
         let ctx = dev.create_context()?;
         // SAFETY: plain state of a context made here.
         unsafe { ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
-        let board = Self { gpu: Gpu::new(dev)?, ctx, scale, size, stage: RefCell::default(), top: Cell::new(0), under: RefCell::default(), part: RefCell::default() };
+        let board = Self { gpu: Gpu::new(dev)?, ctx, scale, size, stage: RefCell::default(), top: Cell::new(0), under: RefCell::default(), part: RefCell::default(), mirrored: Cell::new(false) };
         board.aim();
         Ok(board)
     }
@@ -183,6 +185,26 @@ impl Board {
         self.top.set(top.min(self.size.1.saturating_sub(1)));
     }
 
+    /// Everything is drawn as in a mirror from the next frame on, for languages that run from the right. Whoever draws
+    /// goes on counting from the left; what has to be read is turned back by who draws it. Not between `begin` and `end`.
+    pub fn mirror(&self, on: bool) {
+        self.mirrored.set(on);
+    }
+
+    pub fn mirrored(&self) -> bool {
+        self.mirrored.get()
+    }
+
+    /// How a picture `wide` DIPs wide is drawn into.
+    fn way(&self, wide: f32) -> Matrix3x2 {
+        if self.mirrored.get() { Matrix3x2 { M11: -1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: wide, M32: 0.0 } } else { Matrix3x2::identity() }
+    }
+
+    /// `r` as it lies on the surface, and back.
+    fn seen(&self, r: Rect) -> Rect {
+        if self.mirrored.get() { Rect { x: self.size.0 as f32 / self.scale - r.right(), ..r } } else { r }
+    }
+
     pub fn begin(&self) {
         let (want, has) = (self.top.get(), self.stage.borrow().as_ref().map(|s| s.top));
         if has.is_none_or(|has| has > want) {
@@ -197,9 +219,10 @@ impl Board {
         }
         self.clear();
         let top = self.first();
-        if top > 0 {
+        if top > 0 || self.mirrored.get() {
+            let way = Matrix3x2 { M32: -(top as f32) / self.scale, ..self.way(self.size.0 as f32 / self.scale) };
             // SAFETY: our own context; `end` puts it back.
-            unsafe { self.ctx.SetTransform(&Matrix3x2::translation(0.0, -(top as f32) / self.scale)) };
+            unsafe { self.ctx.SetTransform(&way) };
         }
     }
 
@@ -263,7 +286,9 @@ impl Board {
     /// A picture of `w` by `h` DIPs drawn with the board's context. Not between `begin` and `end`.
     pub fn canvas(&self, w: f32, h: f32, draw: impl FnOnce()) -> Result<Canvas> {
         let px = |v: f32| (v * self.scale).ceil().max(1.0) as u32;
-        let drawn = Canvas::draw(&self.gpu.dev, &self.ctx, px(w), px(h), |_| {
+        let drawn = Canvas::draw(&self.gpu.dev, &self.ctx, px(w), px(h), |ctx| {
+            // SAFETY: our own context, put back when it is drawn.
+            unsafe { ctx.SetTransform(&self.way(px(w) as f32 / self.scale)) };
             draw();
             Ok(())
         });
@@ -289,6 +314,7 @@ impl Board {
         let drawn = unsafe {
             self.ctx.SetTarget(&stage.bitmap);
             self.clear();
+            self.ctx.SetTransform(&self.way(px(w) as f32 / self.scale));
             draw();
             self.end()
         };
@@ -313,6 +339,7 @@ impl Board {
 
     fn printed(&self, area: Rect) -> Result<Print> {
         let s = self.scale;
+        let area = self.seen(area);
         let r = self.cut(Rect::new(area.x * s, area.y * s, area.w * s, area.h * s)).unwrap_or(Rect::new(0.0, self.first() as f32, 1.0, 1.0));
         let props = D2D1_BITMAP_PROPERTIES1 {
             pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
@@ -396,13 +423,33 @@ impl Board {
         let _part = crate::meter::part("kept pictures");
         let r = print.1;
         let to = D2D_RECT_F { left: r.x, top: r.y, right: r.right(), bottom: r.bottom() };
-        // SAFETY: a bitmap of this device, pixel on pixel.
-        unsafe { self.ctx.DrawBitmap(&print.0, Some(&to), opacity, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None) };
+        // SAFETY: a bitmap of this device, pixel on pixel; the way things are laid out is put back.
+        unsafe {
+            let mut was = Matrix3x2::default();
+            if self.mirrored.get() {
+                self.ctx.GetTransform(&mut was);
+                self.ctx.SetTransform(&Matrix3x2::translation(0.0, was.M32));
+            }
+            self.ctx.DrawBitmap(&print.0, Some(&to), opacity, D2D1_INTERPOLATION_MODE_NEAREST_NEIGHBOR, None, None);
+            if self.mirrored.get() {
+                self.ctx.SetTransform(&was);
+            }
+        }
     }
 
     /// Lays a pane over what was drawn so far. Between `begin` and `end`, outside any clip or layer.
     pub fn pane(&self, pane: &Pane) -> Result<()> {
         let s = self.scale;
+        let turned = self.mirrored.get().then(|| {
+            let wide = self.size.0 as f32 / s;
+            let mut p = *pane;
+            p.rect = self.seen(p.rect);
+            p.other = p.other.map(|(r, round)| (self.seen(r), round));
+            p.light = p.light.map(|l| Light { at: Point { x: wide - l.at.x, y: l.at.y }, ..l });
+            p.faces = p.faces.map(|f| f.map(|(c, l)| (c, Layer { origin: Point { x: wide - l.origin.x - c.shown.size.0 as f32 / s * l.scale.x, y: l.origin.y }, ..l })));
+            p
+        });
+        let pane = turned.as_ref().unwrap_or(pane);
         let px = |r: Rect| Rect::new(r.x * s, r.y * s, r.w * s, r.h * s);
         let mut whole = pane.rect;
         if let Some((other, _)) = pane.other {

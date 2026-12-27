@@ -50,8 +50,8 @@ fn pixels(ctx: &ID2D1DeviceContext, r: D2D_RECT_F) -> Option<([f32; 4], f32)> {
         ctx.GetDpi(&mut dpi.0, &mut dpi.1);
     }
     let s = dpi.0 / 96.0;
-    let (down, straight) = (turn.M32 * s, Matrix3x2 { M32: 0.0, ..turn } == Matrix3x2::identity());
-    (straight && (down - down.round()).abs() < 0.002).then_some(([r.left * s, r.top * s, (r.right - r.left) * s, (r.bottom - r.top) * s], s))
+    let straight = Matrix3x2 { M31: 0.0, M32: 0.0, ..turn } == Matrix3x2::identity();
+    (straight && [turn.M31 * s, turn.M32 * s].iter().all(|by| (by - by.round()).abs() < 0.002)).then_some(([r.left * s, r.top * s, (r.right - r.left) * s, (r.bottom - r.top) * s], s))
 }
 
 impl Stamps {

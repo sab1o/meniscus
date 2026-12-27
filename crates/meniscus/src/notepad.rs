@@ -280,7 +280,7 @@ impl Window {
     fn pointer(&mut self, lparam: LPARAM, down: Option<bool>) {
         let scale = self.page.ui.board.scale;
         let at = |v: isize| f32::from(v as i16) / scale;
-        let to = Some(point(at(lparam.0), at(lparam.0 >> 16)));
+        let to = Some(point(self.page.ui.across(at(lparam.0)), at(lparam.0 >> 16)));
         let felt = down.is_some() || self.last.is_some() || self.page.ui.pointer.menu || self.page.ui.stirs(to);
         let p = &mut self.page.ui.pointer;
         p.at = to;
@@ -440,7 +440,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let _ = ScreenToClient(hwnd, &mut p);
                 let drags = with(|w| {
                     let s = w.page.ui.board.scale;
-                    w.page.handle(p.x as f32 / s, p.y as f32 / s)
+                    w.page.handle(w.page.ui.across(p.x as f32 / s), p.y as f32 / s)
                 });
                 return LRESULT(if drags == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
             }

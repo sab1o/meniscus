@@ -327,7 +327,7 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
         let list = on.as_ref().unwrap_or(&self.rows);
         let all: Vec<T> = list.acts().filter(|a| a.on).map(|a| a.what).collect();
         let at = self.keys.and_then(|k| all.iter().position(|a| *a == k.0));
-        match vk {
+        match ui.arrow(vk) {
             VK_UP | VK_DOWN if !all.is_empty() => {
                 let to = match (at, vk == VK_UP) {
                     (None, false) => 0,
