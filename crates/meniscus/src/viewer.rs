@@ -303,7 +303,7 @@ pub fn read_whole(path: &str) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 /// The words in a picture, where they stand in it.
-fn words_of(path: &str) -> crate::ocr::Read {
+pub fn words_of(path: &str) -> crate::ocr::Read {
     let Some(mut p) = photo::read(path, crate::ocr::most().min(4096)) else { return Default::default() };
     let (w, h) = (p.image.width, p.image.height);
     if p.clear {

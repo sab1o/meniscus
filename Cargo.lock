@@ -180,6 +180,7 @@ name = "setup"
 version = "1.0.0"
 dependencies = [
  "flate2",
+ "serde_json",
  "windows",
  "windows-core",
 ]

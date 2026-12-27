@@ -8,11 +8,11 @@ use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
-use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_core::w;
 
-include!("languages.rs");
+pub use crate::spoken::LANGUAGES;
+use crate::spoken::{like, windows_languages};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Theme {
@@ -195,39 +195,6 @@ pub fn language() -> usize {
         0 => *WINDOWS.get_or_init(|| windows_languages().iter().find_map(|w| like(w)).unwrap_or(0)),
         n => n as usize - 1,
     }
-}
-
-/// The language of ours for one of Windows, such as `de-AT`.
-fn like(windows: &str) -> Option<usize> {
-    let low = windows.to_lowercase();
-    let first = low.split('-').next().unwrap_or_default();
-    let code = match first {
-        "zh" if ["hant", "tw", "hk", "mo"].iter().any(|p| low.split('-').any(|l| l == *p)) => "zh-Hant",
-        "zh" => "zh-Hans",
-        "pt" if low == "pt-br" || low == "pt" => "pt-BR",
-        "pt" => "pt-PT",
-        "no" | "nn" => "nb",
-        "tl" => "fil",
-        "iw" => "he",
-        other => other,
-    };
-    LANGUAGES.iter().position(|l| l.0 == code)
-}
-
-/// The languages Windows shows itself in, the most wanted first.
-fn windows_languages() -> Vec<String> {
-    let (mut n, mut long, mut names) = (0, 0, Vec::new());
-    // SAFETY: first asks how long the list is, then fills that much.
-    unsafe {
-        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut n, None, &mut long).is_err() {
-            return Vec::new();
-        }
-        names.resize(long as usize, 0u16);
-        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut n, Some(windows_core::PWSTR(names.as_mut_ptr())), &mut long).is_err() {
-            return Vec::new();
-        }
-    }
-    names.split(|c| *c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
 }
 
 /// How many times as fast as usual everything moves.

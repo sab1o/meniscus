@@ -44,6 +44,12 @@ Wi-Fi, Bluetooth, sound, the brightness of every screen, music, focus, notificat
 <img src="media/clipboard.webp" alt="The clipboard history with texts, a picture, a link and a colour" width="40%">
 </p>
 
+## Copy the text out of a photo
+
+As on your phone: drag over the words in any photo or screenshot and copy them. Read on your PC, nothing is sent anywhere.
+
+<img src="media/words.webp" alt="A photo of a sign in a café: the Wi-Fi password on it is selected and copied, then all of its text lights up" width="100%">
+
 ## Files
 
 Tabs, two panes, a preview, and archives that open like folders. Other apps can open and save with it too.
@@ -130,7 +136,7 @@ To get plain Windows back, uninstall it in Windows' Settings, Apps. The taskbar 
 ## Not there yet
 
 - No support for screen readers.
-- In Arabic, Hebrew, Persian and Urdu the text runs from the right, but the windows are not mirrored. The setup speaks English.
+- In Arabic, Hebrew, Persian and Urdu the text runs from the right, but the windows are not mirrored.
 - No Windows certificate, so SmartScreen warns.
 - Built and tested on one PC. If it looks wrong on yours, [tell us](https://github.com/sab1o/meniscus/issues/new/choose).
 - The file search knows NTFS drives only.

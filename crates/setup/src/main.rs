@@ -10,6 +10,11 @@ mod listed;
 #[cfg(windows)]
 mod running;
 #[cfg(windows)]
+mod says;
+#[cfg(windows)]
+#[path = "../../render/src/spoken.rs"]
+mod spoken;
+#[cfg(windows)]
 mod swap;
 
 include!(concat!(env!("OUT_DIR"), "/payload.rs"));
@@ -25,14 +30,14 @@ fn main() {}
 #[cfg(windows)]
 mod setup {
     use super::PAYLOAD;
-    use super::{listed, running, swap};
+    use super::{listed, running, says, swap};
     use std::path::{Path, PathBuf};
     use std::time::Duration;
     use swap::Swap;
     use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
     use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
     use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
-    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW};
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_RIGHT, MB_RTLREADING, MB_SETFOREGROUND, MessageBoxW};
     use windows_core::{HSTRING, w};
 
     const EXE: &str = "Meniscus.exe";
@@ -133,8 +138,14 @@ mod setup {
         let Err(why) = done else { return 0 };
         if !asked.quiet && asked.test.is_none() {
             let title = if matches!(asked.what, What::Remove | What::RemoveNow) { "Meniscus was not removed" } else { "Meniscus was not installed" };
+            let tongue = says::tongue(Pc::of(None).ok().map(|pc| pc.home).as_deref());
+            let [why, title] = [&why, title].map(|s| HSTRING::from(says::say(s, tongue)));
+            let mut how = MB_OK | MB_ICONERROR | MB_SETFOREGROUND;
+            if says::from_the_right(tongue) {
+                how |= MB_RIGHT | MB_RTLREADING;
+            }
             // SAFETY: strings that live through the call.
-            unsafe { MessageBoxW(None, &HSTRING::from(&why), &HSTRING::from(title), MB_OK | MB_ICONERROR | MB_SETFOREGROUND) };
+            unsafe { MessageBoxW(None, &why, &title, how) };
         }
         1
     }
@@ -163,7 +174,7 @@ mod setup {
             let _ = std::fs::create_dir_all(&self.home);
             if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(self.home.join("meniscus.log")) {
                 let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                let _ = writeln!(f, "{secs} setup {} {what:?}: {}", env!("CARGO_PKG_VERSION"), done.as_ref().map_or_else(|e| e.as_str(), |()| "done"));
+                let _ = writeln!(f, "{secs} setup {} {what:?}: {}", env!("CARGO_PKG_VERSION"), done.as_ref().map_or_else(|e| e.replace('\n', " "), |()| "done".into()));
             }
         }
 
@@ -221,7 +232,7 @@ mod setup {
                 return Err(match back {
                     Ok(()) if first => why,
                     Ok(()) => format!("{why} The one you had is back."),
-                    Err(e) => format!("{why} {e}"),
+                    Err(e) => format!("{why}\n{e}"),
                 });
             }
             swap.done();

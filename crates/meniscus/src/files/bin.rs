@@ -182,6 +182,8 @@ mod tests {
     fn out_of_a_bin_and_gone() {
         let dir = std::env::temp_dir().join(format!("meniscus-thrown-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
+        // As Windows writes it down, also where the folder for temporary files has a short name.
+        let dir = PathBuf::from(whole(&dir.join("x").to_string_lossy())).parent().unwrap().to_path_buf();
         let thrown = |n: &str, date: u64, text: &str| {
             let was = dir.join("was.txt");
             let name: Vec<u16> = was.to_string_lossy().encode_utf16().chain([0]).collect();

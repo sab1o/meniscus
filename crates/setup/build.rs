@@ -5,13 +5,33 @@
 use std::{env, fs, io::Write, path::Path, path::PathBuf, process::Command};
 
 include!("../meniscus/icon.rs");
+include!("../render/src/languages.rs");
+
+/// The texts of `lang/` that are the setup's: the English, and the same in each of the other languages.
+fn says() -> String {
+    let read = |name: &str| -> serde_json::Value {
+        let text = fs::read_to_string(format!("../../lang/{name}.json")).unwrap_or_else(|e| panic!("lang/{name}.json: {e}"));
+        serde_json::from_str(&text).unwrap_or_else(|e| panic!("lang/{name}.json: {e}"))
+    };
+    let texts = read("texts");
+    let own = |t: &&serde_json::Value| t["where"].as_str().is_some_and(|w| w.starts_with("crates/setup/"));
+    let english: Vec<&str> = texts.as_array().expect("a list of texts").iter().filter(own).map(|t| t["text"].as_str().expect("a text")).collect();
+    let mut out = format!("const ENGLISH: &[&str] = &{english:?};\nconst SAYS: &[&[&str]] = &[\n");
+    for (code, _) in &LANGUAGES[1..] {
+        let all = read(code);
+        let said: Vec<&str> = english.iter().map(|k| all[*k].as_str().unwrap_or_else(|| panic!("lang/{code}.json lacks {k}"))).collect();
+        out += &format!("    &{said:?},\n");
+    }
+    out + "];\n"
+}
 
 fn main() {
     println!("cargo:rerun-if-env-changed=MENISCUS_PAYLOAD");
-    for f in ["build.rs", "setup.manifest", "../meniscus/icon.rs"] {
+    for f in ["build.rs", "setup.manifest", "../meniscus/icon.rs", "../render/src/languages.rs", "../../lang"] {
         println!("cargo:rerun-if-changed={f}");
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
+    fs::write(out.join("says.rs"), says()).expect("write what it says");
     let mut all = String::new();
     if let Some(from) = env::var_os("MENISCUS_PAYLOAD").map(PathBuf::from) {
         let mut add = |name: &str, at: &Path| {

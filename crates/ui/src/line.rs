@@ -166,8 +166,19 @@ mod tests {
     use crate::paint::{Side, Weight, faces, format};
     use windows_numerics::Matrix3x2;
 
+    /// How far the rows of one picture have to go down to be nearest to the other, and what is off then.
+    fn lower(theirs: &[u8], ours: &[u8], wide: usize) -> String {
+        let row = wide * 4;
+        let off = |d: isize| {
+            let (a, b) = if d < 0 { (&theirs[..theirs.len() - d.unsigned_abs() * row], &ours[d.unsigned_abs() * row..]) } else { (&theirs[d as usize * row..], &ours[..ours.len() - d as usize * row]) };
+            a.iter().zip(b).map(|(a, b)| u64::from(a.abs_diff(*b))).sum::<u64>()
+        };
+        (-2..=2).map(|d| format!("{d}: {}", off(d))).collect::<Vec<_>>().join(", ")
+    }
+
     /// Drawn from what is kept, a line has the very pixels DirectWrite gives it: words that fit and words that are cut,
-    /// letters of other fonts, on whole pixels and between them, larger and smaller.
+    /// letters of other fonts, on whole pixels and between them, larger and smaller. Older Windows moves the base line of
+    /// a layout to a whole pixel unless told not to; ours is never moved.
     #[test]
     fn a_kept_line_looks_as_a_laid_out_one() {
         let Ok(dev) = render::Device::new() else { return };
@@ -201,11 +212,11 @@ mod tests {
                                 ui.end().unwrap();
                                 ui.board.read().unwrap()
                             };
-                            let theirs = shot(&|at| ctx.DrawTextLayout(at, &lay(), &ink, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT));
+                            let theirs = shot(&|at| ctx.DrawTextLayout(at, &lay(), &ink, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT));
                             let ours = shot(&|at| line.draw(&ctx, at, &ink));
                             assert!(theirs.iter().any(|b| *b > 100), "{words}: nothing drawn");
                             let off = theirs.iter().zip(&ours).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
-                            assert!(off <= 1, "{words} at {at:?}, dpi {dpi}, times {by}: off by {off}");
+                            assert!(off <= 1, "{words} at {at:?}, dpi {dpi}, times {by}: off by {off}; by rows {}", lower(&theirs, &ours, 320));
                             n += 1;
                         }
                     }
@@ -247,7 +258,7 @@ mod tests {
                     if kept {
                         assert_eq!(ui.paint.lines(r, words, 14.0, Weight::Regular, [1.0, 1.0, 1.0, 0.9]), m.height.min(r.h));
                     } else {
-                        ctx.DrawTextLayout(Vector2 { X: r.x, Y: r.y }, &lay(), &ink, D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+                        ctx.DrawTextLayout(Vector2 { X: r.x, Y: r.y }, &lay(), &ink, D2D1_DRAW_TEXT_OPTIONS_NO_SNAP | D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
                     }
                     ui.end().unwrap();
                     ui.board.read().unwrap()
@@ -257,7 +268,7 @@ mod tests {
                 for _ in 0..2 {
                     let ours = shot(&mut ui, true);
                     let off = theirs.iter().zip(&ours).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
-                    assert!(off <= 1, "{w} by {h}: off by {off}");
+                    assert!(off <= 1, "{w} by {h}: off by {off}; by rows {}", lower(&theirs, &ours, 320));
                 }
             }
         }

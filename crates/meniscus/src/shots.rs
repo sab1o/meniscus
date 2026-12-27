@@ -211,6 +211,9 @@ pub fn run(folder: &Path, dark: bool) -> Result<()> {
         crate::busy::film(&dev, film.scene.ui.dark(), &px, (w, h), &|name, ui| write(&to.join(format!("{name}.png")), ui.board.size(), &ui.board.read()?))?;
         return crate::toast::film(&film.scene.ui.board.device().clone(), film.scene.ui.dark(), &px, (w, h), &|name, ui| write(&to.join(format!("{name}.png")), ui.board.size(), &ui.board.read()?));
     }
+    if folder.ends_with("lifts") {
+        return lifts(&film);
+    }
     if folder.ends_with("viewer") {
         return viewer(&mut film);
     }
@@ -1376,6 +1379,53 @@ fn words_on(film: &Film, path: &Path, (w, h): (u32, u32), lines: &[&str]) -> Res
     ui.end()?;
     write(path, (w, h), &ui.board.read()?)?;
     Ok(crate::ocr::Read::of(read))
+}
+
+/// A film for the README: the last words of the photo MENISCUS_WORDS, read by Windows, are selected and copied, then all are lit.
+/// Every picture of it, 60 a second, one after the other in `lifts.bgra`.
+fn lifts(film: &Film) -> Result<()> {
+    use std::io::Write;
+    use windows::Win32::UI::Input::KeyboardAndMouse::*;
+    const ROOM: (u32, u32) = (1200, 800);
+    const BEAT: f32 = 1.0 / 60.0;
+    let path = std::env::var("MENISCUS_WORDS").unwrap_or_default();
+    let read = crate::viewer::words_of(&path);
+    let Some(last) = read.words.last() else { return Ok(()) };
+    println!("{}", read.all());
+    let mut v = crate::viewer::Film::new(film.scene.ui.board.device(), ROOM, film.scene.ui.dark(), &path)?;
+    v.run(0.3, BEAT)?;
+    v.page.words(&v.page.path().to_string(), read.clone());
+    v.run(1.7, BEAT)?;
+    let whole = crate::viewer::read_whole(&path).map_or(1.0, |p| p.1 as f32);
+    let k = (ROOM.0 as f32 / whole).min(1.0);
+    let (from, to) = (last.at.x * k + 2.0, last.at.right() * k - 2.0);
+    let y = last.at.center().y * k;
+    let mut out = std::fs::File::create(film.folder.join("lifts.bgra")).map_err(|_| windows_core::Error::empty())?;
+    let mut roll = |v: &mut crate::viewer::Film, seconds: f32, hand: &dyn Fn(f32) -> Option<f32>| -> Result<()> {
+        let n = (seconds / BEAT) as usize;
+        for i in 0..n {
+            if let Some(x) = hand(i as f32 / n as f32) {
+                v.page.ui.pointer.at = Some(point(x, y));
+            }
+            v.run(BEAT, BEAT)?;
+            let _ = out.write_all(&v.page.ui.board.read()?);
+        }
+        Ok(())
+    };
+    roll(&mut v, 0.7, &|_| None)?;
+    roll(&mut v, 0.5, &|_| Some(from))?;
+    (v.page.ui.pointer.down, v.page.ui.pointer.pressed) = (true, true);
+    roll(&mut v, 0.6, &|t| Some(from + (to - from) * t * t * (3.0 - 2.0 * t)))?;
+    roll(&mut v, 0.05, &|_| Some(to))?;
+    (v.page.ui.pointer.down, v.page.ui.pointer.released) = (false, true);
+    roll(&mut v, 0.9, &|_| Some(to))?;
+    v.page.key(VK_C, true, false);
+    roll(&mut v, 1.5, &|_| Some(to))?;
+    v.page.key(VK_ESCAPE, false, false);
+    v.page.key(VK_T, false, false);
+    roll(&mut v, 1.6, &|_| Some(4.0))?;
+    v.page.key(VK_T, false, false);
+    roll(&mut v, 0.8, &|_| Some(4.0))
 }
 
 /// The words of a picture under the hand, and the window at its smallest.
