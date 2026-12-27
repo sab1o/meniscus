@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "dialog"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "windows",
  "windows-core",
@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "meniscus"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "flate2",
  "menu",
@@ -68,7 +68,7 @@ dependencies = [
 
 [[package]]
 name = "menu"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "shelldata",
  "windows",
@@ -77,7 +77,7 @@ dependencies = [
 
 [[package]]
 name = "notify"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "shelldata",
  "windows",
@@ -87,7 +87,7 @@ dependencies = [
 
 [[package]]
 name = "panels"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "shelldata",
  "windows",
@@ -115,7 +115,7 @@ dependencies = [
 
 [[package]]
 name = "render"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "serde_json",
  "windows",
@@ -125,7 +125,7 @@ dependencies = [
 
 [[package]]
 name = "seek"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "memchr",
  "memmap2",
@@ -177,7 +177,7 @@ dependencies = [
 
 [[package]]
 name = "setup"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "flate2",
  "serde_json",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "shelldata"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "windows",
  "windows-core",
@@ -195,7 +195,7 @@ dependencies = [
 
 [[package]]
 name = "start"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "seek",
  "shelldata",
@@ -206,7 +206,7 @@ dependencies = [
 
 [[package]]
 name = "switcher"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "shelldata",
  "windows",
@@ -238,7 +238,7 @@ dependencies = [
 
 [[package]]
 name = "taskbar"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "shelldata",
  "windows",
@@ -249,7 +249,7 @@ dependencies = [
 
 [[package]]
 name = "ui"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "flate2",
  "render",

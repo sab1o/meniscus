@@ -18,6 +18,7 @@ Get-FileHash "$HOME\Downloads\Meniscus-Setup.exe"
 
 | Version | Size | SHA-256 of `Meniscus-Setup.exe` |
 |---|--:|---|
+| [1.0.1](https://github.com/sab1o/meniscus/releases/tag/v1.0.1) | 6,221,312 bytes | `6d27f0348382234f019ea9d8364babfba69c9d718b33db832776e86fe49e7663` |
 | [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0) | 6,118,912 bytes | `37c5ed1eb92d42962c3738a1b42a82374913a164d7e7a902f72c573b2faef354` |
 
 GitHub shows the same sum beside each file of a release. If yours differs, do not open it. The sum says that the file is the one from here. It does

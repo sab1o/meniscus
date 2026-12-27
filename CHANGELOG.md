@@ -1,10 +1,14 @@
 # Changes
 
-## Next
+## [1.0.1](https://github.com/sab1o/meniscus/releases/tag/v1.0.1), 27 December 2026
+
+An installed 1.0.0 updates to it by itself.
 
 - Undo brings a deleted file back also when its folder was opened by a short name, such as `C:\Users\RUNNER~1`
 - The setup speaks the language of Windows, or the one chosen in Meniscus: all 51 of them
 - Files, Tasks, Settings and Notepad are mirrored in Arabic, Hebrew, Persian and Urdu
+
+`Meniscus-Setup.exe`: 6,221,312 bytes, SHA-256 `6d27f0348382234f019ea9d8364babfba69c9d718b33db832776e86fe49e7663`
 
 ## [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0), 27 December 2026
 

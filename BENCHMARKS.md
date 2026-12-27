@@ -171,5 +171,5 @@ What can be compared, and what cannot:
 | Instant Replay | ✓ | – |
 | Weather, to-do list, timer, AI plan limits on the bar | – | ✓ |
 | Screen readers | – | ✓ |
-| Download | 6.1 MB setup | **3.6 MB**, one file |
+| Download | 6.2 MB setup | **3.6 MB**, one file |
 | Languages | English | English, Polish |
