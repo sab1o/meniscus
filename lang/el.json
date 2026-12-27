@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Θα απενεργοποιηθούν: {0}.",
   "To be turned on: {0}.": "Θα ενεργοποιηθούν: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Όλα μπορούν να ενεργοποιηθούν ξανά: το Meniscus θυμάται πώς ήταν και τα επαναφέρει όταν το απεγκαταστήσετε.",
-  "Not all of it could be changed. The switches show how it is now.": "Δεν ήταν δυνατό να αλλάξουν όλα. Οι διακόπτες δείχνουν πώς είναι τώρα."
+  "Not all of it could be changed. The switches show how it is now.": "Δεν ήταν δυνατό να αλλάξουν όλα. Οι διακόπτες δείχνουν πώς είναι τώρα.",
+  "Language": "Γλώσσα",
+  "Open file location": "Άνοιγμα θέσης αρχείου",
+  "Start button together with the apps": "Κουμπί Έναρξης μαζί με τις εφαρμογές",
+  "All settings": "Όλες οι ρυθμίσεις",
+  "Total": "Σύνολο",
+  "IPv{0} address": "Διεύθυνση IPv{0}",
+  "Answers to sums, units and currencies": "Απαντήσεις σε πράξεις, μονάδες και νομίσματα",
+  "Messages and questions of other apps": "Μηνύματα και ερωτήσεις άλλων εφαρμογών",
+  "Clear\u0004glass": "Διάφανο"
 }

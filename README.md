@@ -72,6 +72,7 @@ Processes, services, startup and users, and a chart for every core, disk and gra
 - **Notepad** has tabs and keeps what you did not save. Win+. brings every emoji, there and everywhere.
 - **The player** and **the viewer** open your films and photos.
 - **Screenshots** can be drawn on, and the text in them copied.
+- **51 languages**, the one of your Windows at first. Change it in Settings, under Look.
 - **Instant Replay** keeps the last moments of your screen, and a key saves them. It is off until you want it.
 
 <br>
@@ -128,7 +129,8 @@ To get plain Windows back, uninstall it in Windows' Settings, Apps. The taskbar 
 
 ## Not there yet
 
-- English only, and no support for screen readers.
+- No support for screen readers.
+- In Arabic, Hebrew, Persian and Urdu the text runs from the right, but the windows are not mirrored. The setup speaks English.
 - No Windows certificate, so SmartScreen warns.
 - Built and tested on one PC. If it looks wrong on yours, [tell us](https://github.com/sab1o/meniscus/issues/new/choose).
 - The file search knows NTFS drives only.

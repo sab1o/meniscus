@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Буде вимкнено: {0}.",
   "To be turned on: {0}.": "Буде ввімкнено: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Усе можна ввімкнути знову: Meniscus пам’ятає, як було, і повертає все на місце під час видалення.",
-  "Not all of it could be changed. The switches show how it is now.": "Не все вдалося змінити. Перемикачі показують, як є зараз."
+  "Not all of it could be changed. The switches show how it is now.": "Не все вдалося змінити. Перемикачі показують, як є зараз.",
+  "Language": "Мова",
+  "Open file location": "Відкрити розташування файлу",
+  "Start button together with the apps": "Кнопка «Пуск» разом із програмами",
+  "All settings": "Усі налаштування",
+  "Total": "Усього",
+  "IPv{0} address": "Адреса IPv{0}",
+  "Answers to sums, units and currencies": "Відповіді на обчислення, одиниці й валюти",
+  "Messages and questions of other apps": "Повідомлення та запитання інших програм",
+  "Clear\u0004glass": "Чисте"
 }

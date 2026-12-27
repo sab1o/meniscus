@@ -255,7 +255,7 @@ impl Field {
     }
 
     fn wide(&self, ui: &Ui, n: usize, size: f32) -> f32 {
-        ui.paint.width(&self.shown(n), size, Weight::Medium)
+        ui.paint.own_width(&self.shown(n), size, Weight::Medium)
     }
 
     /// Where its first letter stands. The caret stays in sight.
@@ -349,7 +349,7 @@ impl Field {
                 let (from, till) = (to(a), to(b));
                 ui.paint.plate(Rect::new(x + from - 1.0, r.center().y - size * 0.72, till - from + 2.0, size * 1.44), 4.0, faded(ui.ink.lit, 0.35));
             }
-            ui.paint.text(Rect::new(x, r.y, to(self.text.len()) + 20.0, r.h), &words, size, Weight::Medium, Side::Left, ui.ink.text);
+            ui.paint.own(Rect::new(x, r.y, to(self.text.len()) + 20.0, r.h), &words, size, Weight::Medium, Side::Left, ui.ink.text);
             let since = self.since.get().unwrap_or_else(|| {
                 self.since.set(Some(Instant::now()));
                 Instant::now()

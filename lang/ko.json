@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "끌 항목: {0}.",
   "To be turned on: {0}.": "켤 항목: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "모두 다시 켤 수 있습니다. Meniscus가 원래 상태를 기억했다가 제거할 때 되돌려 놓습니다.",
-  "Not all of it could be changed. The switches show how it is now.": "일부는 변경할 수 없었습니다. 스위치는 현재 상태를 보여 줍니다."
+  "Not all of it could be changed. The switches show how it is now.": "일부는 변경할 수 없었습니다. 스위치는 현재 상태를 보여 줍니다.",
+  "Language": "언어",
+  "Open file location": "파일 위치 열기",
+  "Start button together with the apps": "시작 버튼을 앱과 함께 표시",
+  "All settings": "모든 설정",
+  "Total": "합계",
+  "IPv{0} address": "IPv{0} 주소",
+  "Answers to sums, units and currencies": "계산, 단위, 통화 결과",
+  "Messages and questions of other apps": "다른 앱의 메시지와 질문",
+  "Clear\u0004glass": "투명"
 }

@@ -89,6 +89,7 @@ impl Sketch {
     }
 
     fn line(&self, s: &str, size: f32, weight: Weight, side: Side, w: f32, h: f32) -> Result<IDWriteTextLayout> {
+        let s = crate::say::say(s);
         let s: Vec<u16> = s.encode_utf16().collect();
         // SAFETY: a layout of our own.
         unsafe { self.write.CreateTextLayout(&s, &format(&self.write, &self.faces, size, weight, side)?, w.max(0.0), h.max(0.0)) }

@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Биће искључено: {0}.",
   "To be turned on: {0}.": "Биће укључено: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Све може поново да се укључи: Meniscus памти како је било и враћа све кад га деинсталирате.",
-  "Not all of it could be changed. The switches show how it is now.": "Није све могло да се промени. Прекидачи показују како је сада."
+  "Not all of it could be changed. The switches show how it is now.": "Није све могло да се промени. Прекидачи показују како је сада.",
+  "Language": "Језик",
+  "Open file location": "Отвори локацију датотеке",
+  "Start button together with the apps": "Дугме Старт заједно са апликацијама",
+  "All settings": "Сва подешавања",
+  "Total": "Укупно",
+  "IPv{0} address": "IPv{0} адреса",
+  "Answers to sums, units and currencies": "Одговори на рачуне, јединице и валуте",
+  "Messages and questions of other apps": "Поруке и питања других апликација",
+  "Clear\u0004glass": "Провидно"
 }

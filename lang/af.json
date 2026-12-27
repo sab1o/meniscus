@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Word afgeskakel: {0}.",
   "To be turned on: {0}.": "Word aangeskakel: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Alles kan weer aangeskakel word: Meniscus onthou hoe dit was, en sit dit terug wanneer jy dit deïnstalleer.",
-  "Not all of it could be changed. The switches show how it is now.": "Nie alles kon verander word nie. Die skakelaars wys hoe dit nou is."
+  "Not all of it could be changed. The switches show how it is now.": "Nie alles kon verander word nie. Die skakelaars wys hoe dit nou is.",
+  "Language": "Taal",
+  "Open file location": "Maak lêerligging oop",
+  "Start button together with the apps": "Beginknoppie saam met die toeps",
+  "All settings": "Alle instellings",
+  "Total": "Totaal",
+  "IPv{0} address": "IPv{0}-adres",
+  "Answers to sums, units and currencies": "Antwoorde op somme, eenhede en geldeenhede",
+  "Messages and questions of other apps": "Boodskappe en vrae van ander toeps",
+  "Clear\u0004glass": "Helder"
 }

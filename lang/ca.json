@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Es desactivarà: {0}.",
   "To be turned on: {0}.": "S’activarà: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Tot es pot tornar a activar: el Meniscus recorda com estava i ho deixa igual quan el desinstal·les.",
-  "Not all of it could be changed. The switches show how it is now.": "No s’ha pogut canviar tot. Els interruptors mostren com està ara."
+  "Not all of it could be changed. The switches show how it is now.": "No s’ha pogut canviar tot. Els interruptors mostren com està ara.",
+  "Language": "Idioma",
+  "Open file location": "Obre la ubicació del fitxer",
+  "Start button together with the apps": "Botó Inicia juntament amb les apps",
+  "All settings": "Tota la configuració",
+  "Total": "Total",
+  "IPv{0} address": "Adreça IPv{0}",
+  "Answers to sums, units and currencies": "Respostes a càlculs, unitats i monedes",
+  "Messages and questions of other apps": "Missatges i preguntes d’altres apps",
+  "Clear\u0004glass": "Clar"
 }

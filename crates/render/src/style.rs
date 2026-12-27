@@ -8,8 +8,11 @@ use std::io::{Error, ErrorKind, Read, Result, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU32, Ordering};
+use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows_core::w;
+
+include!("languages.rs");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Theme {
@@ -42,11 +45,13 @@ pub struct Look {
     pub quick: bool,
     /// From 0, frosted, to 100, clear.
     pub glass: u32,
+    /// One more than its place in [`LANGUAGES`]. 0: that of Windows.
+    pub language: u8,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { theme: Theme::System, reduce_motion: false, calm_icons: false, quick: false, glass: MIDDLE }
+        Self { theme: Theme::System, reduce_motion: false, calm_icons: false, quick: false, glass: MIDDLE, language: 0 }
     }
 }
 
@@ -62,6 +67,7 @@ impl Look {
             calm_icons: on("calm_icons"),
             quick: on("quick"),
             glass: kept.get("glass").and_then(Value::as_u64).filter(|&g| g <= 100).map_or(MIDDLE, |g| g as u32),
+            language: kept.get("language").and_then(Value::as_str).and_then(|c| LANGUAGES.iter().position(|l| l.0 == c)).map_or(0, |n| n as u8 + 1),
         }
     }
 
@@ -74,6 +80,10 @@ impl Look {
             if on || kept.contains_key(name) {
                 kept.insert(name.into(), on.into());
             }
+        }
+        match self.language {
+            0 => _ = kept.remove("language"),
+            n => _ = kept.insert("language".into(), LANGUAGES[n as usize - 1].0.into()),
         }
         if self.glass != MIDDLE || kept.contains_key("glass") {
             kept.insert("glass".into(), self.glass.into());
@@ -94,12 +104,12 @@ const QUICK: u32 = 1 << 27;
 
 fn packed(look: Look, windows_dark: bool) -> u32 {
     let bit = |on: bool, bit: u32| if on { bit } else { 0 };
-    READ | bit(windows_dark, WINDOWS_DARK) | bit(look.reduce_motion, STILL) | bit(look.calm_icons, CALM) | bit(look.quick, QUICK) | (look.theme as u32) << 8 | look.glass
+    READ | bit(windows_dark, WINDOWS_DARK) | bit(look.reduce_motion, STILL) | bit(look.calm_icons, CALM) | bit(look.quick, QUICK) | u32::from(look.language) << 10 | (look.theme as u32) << 8 | look.glass
 }
 
 fn unpacked(known: u32) -> (Look, bool) {
     let theme = Theme::ALL[(known >> 8 & 3) as usize];
-    (Look { theme, reduce_motion: known & STILL != 0, calm_icons: known & CALM != 0, quick: known & QUICK != 0, glass: known & 0xff }, known & WINDOWS_DARK != 0)
+    (Look { theme, reduce_motion: known & STILL != 0, calm_icons: known & CALM != 0, quick: known & QUICK != 0, glass: known & 0xff, language: (known >> 10 & 0x3f) as u8 }, known & WINDOWS_DARK != 0)
 }
 
 fn known() -> (Look, bool) {
@@ -172,6 +182,52 @@ pub fn motion() -> bool {
 /// Whether an icon acts out what it stands for when the pointer comes to it.
 pub fn icons_act() -> bool {
     !look().calm_icons
+}
+
+/// The place in [`LANGUAGES`] of the one that is spoken. `MENISCUS_LANGUAGE` names another, to see how that looks.
+pub fn language() -> usize {
+    static ASKED: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    static WINDOWS: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    if let Some(n) = ASKED.get_or_init(|| std::env::var("MENISCUS_LANGUAGE").ok().and_then(|c| LANGUAGES.iter().position(|l| l.0 == c))) {
+        return *n;
+    }
+    match look().language {
+        0 => *WINDOWS.get_or_init(|| windows_languages().iter().find_map(|w| like(w)).unwrap_or(0)),
+        n => n as usize - 1,
+    }
+}
+
+/// The language of ours for one of Windows, such as `de-AT`.
+fn like(windows: &str) -> Option<usize> {
+    let low = windows.to_lowercase();
+    let first = low.split('-').next().unwrap_or_default();
+    let code = match first {
+        "zh" if ["hant", "tw", "hk", "mo"].iter().any(|p| low.split('-').any(|l| l == *p)) => "zh-Hant",
+        "zh" => "zh-Hans",
+        "pt" if low == "pt-br" || low == "pt" => "pt-BR",
+        "pt" => "pt-PT",
+        "no" | "nn" => "nb",
+        "tl" => "fil",
+        "iw" => "he",
+        other => other,
+    };
+    LANGUAGES.iter().position(|l| l.0 == code)
+}
+
+/// The languages Windows shows itself in, the most wanted first.
+fn windows_languages() -> Vec<String> {
+    let (mut n, mut long, mut names) = (0, 0, Vec::new());
+    // SAFETY: first asks how long the list is, then fills that much.
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut n, None, &mut long).is_err() {
+            return Vec::new();
+        }
+        names.resize(long as usize, 0u16);
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut n, Some(windows_core::PWSTR(names.as_mut_ptr())), &mut long).is_err() {
+            return Vec::new();
+        }
+    }
+    names.split(|c| *c == 0).filter(|s| !s.is_empty()).map(String::from_utf16_lossy).collect()
 }
 
 /// How many times as fast as usual everything moves.
@@ -316,11 +372,21 @@ mod tests {
     }
 
     #[test]
+    fn the_language_of_windows_finds_ours() {
+        let of = |w: &str| like(w).map(|n| LANGUAGES[n].0);
+        for (windows, ours) in [("en-US", "en"), ("de-AT", "de"), ("zh-CN", "zh-Hans"), ("zh-Hant-HK", "zh-Hant"), ("zh-TW", "zh-Hant"), ("pt-BR", "pt-BR"), ("pt-AO", "pt-PT"), ("nn-NO", "nb"), ("sr-Cyrl-RS", "sr"), ("fil-PH", "fil")] {
+            assert_eq!(of(windows), Some(ours));
+        }
+        assert_eq!(of("mt-MT"), None);
+        assert!(LANGUAGES.len() < 63, "they fit in their bits");
+    }
+
+    #[test]
     fn every_look_is_read_as_it_was_written() {
         let folder = Folder::new();
         for theme in Theme::ALL {
             for (glass, reduce_motion) in [(0, false), (50, true), (100, false), (0, true), (50, false), (100, true)] {
-                let new = Look { theme, reduce_motion, calm_icons: glass == 0, quick: glass > 50, glass };
+                let new = Look { theme, reduce_motion, calm_icons: glass == 0, quick: glass > 50, glass, language: if glass == 0 { 0 } else { LANGUAGES.len() as u8 } };
                 assert_eq!(edit(&folder.file(), |l| *l = new).unwrap(), new);
                 assert_eq!(folder.look(), new);
                 for windows in [false, true] {

@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "I-o-off: {0}.",
   "To be turned on: {0}.": "I-o-on: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Maaaring i-on ulit ang lahat: tinatandaan ng Meniscus ang dating ayos, at ibinabalik ito kapag in-uninstall mo ito.",
-  "Not all of it could be changed. The switches show how it is now.": "Hindi nabago ang lahat. Ipinapakita ng mga switch kung ano ang ayos ngayon."
+  "Not all of it could be changed. The switches show how it is now.": "Hindi nabago ang lahat. Ipinapakita ng mga switch kung ano ang ayos ngayon.",
+  "Language": "Wika",
+  "Open file location": "Buksan ang lokasyon ng file",
+  "Start button together with the apps": "Start button kasama ng mga app",
+  "All settings": "Lahat ng setting",
+  "Total": "Kabuuan",
+  "IPv{0} address": "IPv{0} address",
+  "Answers to sums, units and currencies": "Mga sagot sa kuwenta, yunit, at pera",
+  "Messages and questions of other apps": "Mga mensahe at tanong ng ibang app",
+  "Clear\u0004glass": "Malinaw"
 }

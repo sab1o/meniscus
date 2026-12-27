@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "יכובו: {0}.",
   "To be turned on: {0}.": "יופעלו: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "אפשר להפעיל הכול מחדש: Meniscus זוכרת איך זה היה ומחזירה את המצב כשמסירים את ההתקנה שלה.",
-  "Not all of it could be changed. The switches show how it is now.": "לא ניתן היה לשנות הכול. המתגים מראים מה המצב עכשיו."
+  "Not all of it could be changed. The switches show how it is now.": "לא ניתן היה לשנות הכול. המתגים מראים מה המצב עכשיו.",
+  "Language": "שפה",
+  "Open file location": "פתיחת מיקום הקובץ",
+  "Start button together with the apps": "לחצן התחל יחד עם האפליקציות",
+  "All settings": "כל ההגדרות",
+  "Total": "סה״כ",
+  "IPv{0} address": "כתובת IPv{0}",
+  "Answers to sums, units and currencies": "תשובות לחישובים, יחידות ומטבעות",
+  "Messages and questions of other apps": "הודעות ושאלות של אפליקציות אחרות",
+  "Clear\u0004glass": "שקוף"
 }

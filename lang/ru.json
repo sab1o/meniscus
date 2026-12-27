@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Будет выключено: {0}.",
   "To be turned on: {0}.": "Будет включено: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Всё можно включить снова: Meniscus помнит, как было, и вернёт всё на место при удалении.",
-  "Not all of it could be changed. The switches show how it is now.": "Не всё удалось изменить. Переключатели показывают, как обстоит дело сейчас."
+  "Not all of it could be changed. The switches show how it is now.": "Не всё удалось изменить. Переключатели показывают, как обстоит дело сейчас.",
+  "Language": "Язык",
+  "Open file location": "Открыть расположение файла",
+  "Start button together with the apps": "Кнопка «Пуск» вместе с приложениями",
+  "All settings": "Все параметры",
+  "Total": "Всего",
+  "IPv{0} address": "Адрес IPv{0}",
+  "Answers to sums, units and currencies": "Ответы на вычисления, единицы и валюты",
+  "Messages and questions of other apps": "Сообщения и вопросы других приложений",
+  "Clear\u0004glass": "Чистое"
 }

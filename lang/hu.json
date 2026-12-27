@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Kikapcsolásra kerül: {0}.",
   "To be turned on: {0}.": "Bekapcsolásra kerül: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Minden visszakapcsolható: a Meniscus megjegyzi, hogyan volt, és eltávolításkor visszaállítja.",
-  "Not all of it could be changed. The switches show how it is now.": "Nem sikerült mindent módosítani. A kapcsolók a jelenlegi állapotot mutatják."
+  "Not all of it could be changed. The switches show how it is now.": "Nem sikerült mindent módosítani. A kapcsolók a jelenlegi állapotot mutatják.",
+  "Language": "Nyelv",
+  "Open file location": "Fájl helyének megnyitása",
+  "Start button together with the apps": "Start gomb az appokkal együtt",
+  "All settings": "Minden beállítás",
+  "Total": "Összesen",
+  "IPv{0} address": "IPv{0}-cím",
+  "Answers to sums, units and currencies": "Számítások, mértékegységek és pénznemek",
+  "Messages and questions of other apps": "Más appok üzenetei és kérdései",
+  "Clear\u0004glass": "Tiszta"
 }

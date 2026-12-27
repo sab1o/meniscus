@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Välja lülitatakse: {0}.",
   "To be turned on: {0}.": "Sisse lülitatakse: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Kõike saab uuesti sisse lülitada: Meniscus mäletab, kuidas oli, ja taastab selle, kui ta desinstallite.",
-  "Not all of it could be changed. The switches show how it is now.": "Kõike ei saanud muuta. Lülitid näitavad, kuidas praegu on."
+  "Not all of it could be changed. The switches show how it is now.": "Kõike ei saanud muuta. Lülitid näitavad, kuidas praegu on.",
+  "Language": "Keel",
+  "Open file location": "Ava faili asukoht",
+  "Start button together with the apps": "Stardinupp koos rakendustega",
+  "All settings": "Kõik sätted",
+  "Total": "Kokku",
+  "IPv{0} address": "IPv{0}-aadress",
+  "Answers to sums, units and currencies": "Arvutuste, ühikute ja valuutade vastused",
+  "Messages and questions of other apps": "Teiste rakenduste teated ja küsimused",
+  "Clear\u0004glass": "Selge"
 }

@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Le cur as: {0}.",
   "To be turned on: {0}.": "Le cur ar siúl: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Is féidir gach rud a chur ar siúl arís: cuimhníonn Meniscus ar conas a bhí sé, agus cuireann sé ar ais é nuair a dhíshuiteálann tú é.",
-  "Not all of it could be changed. The switches show how it is now.": "Níorbh fhéidir gach rud a athrú. Taispeánann na lasca mar atá sé anois."
+  "Not all of it could be changed. The switches show how it is now.": "Níorbh fhéidir gach rud a athrú. Taispeánann na lasca mar atá sé anois.",
+  "Language": "Teanga",
+  "Open file location": "Oscail suíomh an chomhaid",
+  "Start button together with the apps": "Cnaipe Tosaigh leis na haipeanna",
+  "All settings": "Gach socrú",
+  "Total": "Iomlán",
+  "IPv{0} address": "Seoladh IPv{0}",
+  "Answers to sums, units and currencies": "Freagraí ar shuimeanna, aonaid agus airgeadraí",
+  "Messages and questions of other apps": "Teachtaireachtaí agus ceisteanna ó aipeanna eile",
+  "Clear\u0004glass": "Soiléir"
 }

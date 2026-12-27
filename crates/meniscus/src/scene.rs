@@ -1996,7 +1996,11 @@ impl Scene {
                 (dock.launcher, panel(x, w, h))
             }
             Open::Tools => (dock.launcher, panel(dock.launcher.x, menu::ITEM_W, menu::tools_height())),
-            Open::Run => (dock.launcher, panel(dock.launcher.x, runbox::WIDTH, self.runbox.height())),
+            // Over the middle of the dock, as the launcher is.
+            Open::Run => {
+                let x = if self.config.left { dock.launcher.x.min(dock.apps.x) } else { (self.ui.board.bounds().w - runbox::WIDTH) / 2.0 };
+                (dock.launcher, panel(x, runbox::WIDTH, self.runbox.height()))
+            }
             // Without a corner it comes out of the place where that was.
             Open::Now if !dock.cornered() => (Rect::around(dock.now.center(), 28.0, 28.0), panel(dock.now.right() + dock.apps.h / 2.0 - now::W, now::W, self.now.height())),
             Open::Now => (dock.now, panel(dock.now.right() - now::W, now::W, self.now.height())),
@@ -2773,13 +2777,25 @@ fn inside(p: Point, r: Rect) -> bool {
 fn clock() -> [String; 5] {
     use windows::Win32::Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx};
     use windows_core::{HSTRING, PCWSTR};
+    // Where Windows speaks the same language, dates are as it is set there.
+    // The month beside it is the one of January to December: where Windows would count in another
+    // calendar, the English date is put into the language when it is drawn.
+    let other = matches!(ui::say::code(), "ar" | "fa" | "th");
+    let own = HSTRING::from(if other { "en-US" } else { ui::say::code() });
+    let tongue = if ui::say::now() == 0 { PCWSTR::null() } else { PCWSTR(own.as_ptr()) };
+    let [short, day, long] = match ui::say::code() {
+        "ja" | "zh-Hans" | "zh-Hant" => ["M月d日 ddd", "M月d日", "yyyy年M月d日 dddd"],
+        "ko" => ["M월 d일 ddd", "M월 d일", "yyyy년 M월 d일 dddd"],
+        _ if other => ["dddd d MMM", "d MMMM", "dddd d MMMM yyyy"],
+        _ => ["ddd d MMM", "d MMMM", "dddd d MMMM yyyy"],
+    };
     let date = |format: &str| {
         let mut out = [0u16; 80];
         // SAFETY: the user's own language, and a buffer with its length.
-        let n = unsafe { GetDateFormatEx(PCWSTR::null(), ENUM_DATE_FORMATS_FLAGS(0), None, &HSTRING::from(format), Some(&mut out), PCWSTR::null()) };
+        let n = unsafe { GetDateFormatEx(tongue, ENUM_DATE_FORMATS_FLAGS(0), None, &HSTRING::from(format), Some(&mut out), PCWSTR::null()) };
         String::from_utf16_lossy(&out[..(n.max(1) - 1) as usize])
     };
-    [shelldata::clock::now().0, date("ddd d MMM"), date("dddd"), date("d MMMM"), date("dddd d MMMM yyyy")]
+    [shelldata::clock::now().0, date(short), date("dddd"), date(day), date(long)]
 }
 
 /// How large an icon is drawn in a place of `room` DIPs: a small one is not blown up to mush.

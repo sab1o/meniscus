@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Da disattivare: {0}.",
   "To be turned on: {0}.": "Da attivare: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Tutto si può riattivare: Meniscus ricorda com’era e lo ripristina quando lo disinstalli.",
-  "Not all of it could be changed. The switches show how it is now.": "Non è stato possibile modificare tutto. Gli interruttori mostrano la situazione attuale."
+  "Not all of it could be changed. The switches show how it is now.": "Non è stato possibile modificare tutto. Gli interruttori mostrano la situazione attuale.",
+  "Language": "Lingua",
+  "Open file location": "Apri percorso file",
+  "Start button together with the apps": "Pulsante Start insieme alle app",
+  "All settings": "Tutte le impostazioni",
+  "Total": "Totale",
+  "IPv{0} address": "Indirizzo IPv{0}",
+  "Answers to sums, units and currencies": "Risposte a calcoli, unità e valute",
+  "Messages and questions of other apps": "Messaggi e domande di altre app",
+  "Clear\u0004glass": "Chiaro"
 }

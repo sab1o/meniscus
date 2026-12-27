@@ -1139,8 +1139,8 @@ impl Launcher {
         if named {
             let words = Rect::new(area.x + 4.0, top + icon / 2.0 + 5.0, area.w - 8.0, 20.0);
             if let Some((one, two)) = ui.paint.halves(&app.name, words.w, 13.0, Weight::Medium) {
-                ui.paint.text(words, one, 13.0, Weight::Medium, Side::Middle, ui.ink.text);
-                ui.paint.text(words.shifted(0.0, 16.0), two, 13.0, Weight::Medium, Side::Middle, ui.ink.text);
+                ui.paint.own(words, one, 13.0, Weight::Medium, Side::Middle, ui.ink.text);
+                ui.paint.own(words.shifted(0.0, 16.0), two, 13.0, Weight::Medium, Side::Middle, ui.ink.text);
                 if ui.paint.width(two, 13.0, Weight::Medium) > words.w {
                     ui.hint(&touch, &app.name, area);
                 }

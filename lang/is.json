@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Slökkt verður á: {0}.",
   "To be turned on: {0}.": "Kveikt verður á: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Hægt er að kveikja aftur á öllu: Meniscus man hvernig það var og færir það í fyrra horf þegar þú fjarlægir forritið.",
-  "Not all of it could be changed. The switches show how it is now.": "Ekki tókst að breyta öllu. Rofarnir sýna hvernig staðan er núna."
+  "Not all of it could be changed. The switches show how it is now.": "Ekki tókst að breyta öllu. Rofarnir sýna hvernig staðan er núna.",
+  "Language": "Tungumál",
+  "Open file location": "Opna staðsetningu skráar",
+  "Start button together with the apps": "Starthnappur með forritunum",
+  "All settings": "Allar stillingar",
+  "Total": "Samtals",
+  "IPv{0} address": "IPv{0}-vistfang",
+  "Answers to sums, units and currencies": "Svör við reikningi, einingum og gjaldmiðlum",
+  "Messages and questions of other apps": "Skilaboð og spurningar annarra forrita",
+  "Clear\u0004glass": "Tært"
 }

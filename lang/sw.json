@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Vitakavyozimwa: {0}.",
   "To be turned on: {0}.": "Vitakavyowashwa: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Kila kitu kinaweza kuwashwa tena: Meniscus hukumbuka hali ilivyokuwa, na huirudisha unapoisanidua.",
-  "Not all of it could be changed. The switches show how it is now.": "Si vyote vilivyoweza kubadilishwa. Swichi zinaonyesha hali ilivyo sasa."
+  "Not all of it could be changed. The switches show how it is now.": "Si vyote vilivyoweza kubadilishwa. Swichi zinaonyesha hali ilivyo sasa.",
+  "Language": "Lugha",
+  "Open file location": "Fungua mahali pa faili",
+  "Start button together with the apps": "Kitufe cha Anza pamoja na programu",
+  "All settings": "Mipangilio yote",
+  "Total": "Jumla",
+  "IPv{0} address": "Anwani ya IPv{0}",
+  "Answers to sums, units and currencies": "Majibu ya hesabu, vipimo na sarafu",
+  "Messages and questions of other apps": "Ujumbe na maswali ya programu nyingine",
+  "Clear\u0004glass": "Angavu"
 }

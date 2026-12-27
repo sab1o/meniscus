@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Izklopljeno bo: {0}.",
   "To be turned on: {0}.": "Vklopljeno bo: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Vse je mogoče znova vklopiti: Meniscus si zapomni, kako je bilo, in to povrne, ko ga odstranite.",
-  "Not all of it could be changed. The switches show how it is now.": "Vsega ni bilo mogoče spremeniti. Stikala kažejo, kako je zdaj."
+  "Not all of it could be changed. The switches show how it is now.": "Vsega ni bilo mogoče spremeniti. Stikala kažejo, kako je zdaj.",
+  "Language": "Jezik",
+  "Open file location": "Odpri mesto datoteke",
+  "Start button together with the apps": "Gumb Start skupaj z aplikacijami",
+  "All settings": "Vse nastavitve",
+  "Total": "Skupaj",
+  "IPv{0} address": "Naslov IPv{0}",
+  "Answers to sums, units and currencies": "Odgovori na račune, enote in valute",
+  "Messages and questions of other apps": "Sporočila in vprašanja drugih aplikacij",
+  "Clear\u0004glass": "Prozorno"
 }

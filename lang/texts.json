@@ -1450,5 +1450,14 @@
 {"text":"To be turned off: {0}.","where":"crates/meniscus/src/settings.rs","note":"{0} is a list"},
 {"text":"To be turned on: {0}.","where":"crates/meniscus/src/settings.rs","note":"{0} is a list"},
 {"text":"Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.","where":"crates/meniscus/src/settings.rs"},
-{"text":"Not all of it could be changed. The switches show how it is now.","where":"crates/meniscus/src/settings.rs"}
+{"text":"Not all of it could be changed. The switches show how it is now.","where":"crates/meniscus/src/settings.rs"},
+{"text":"Language","where":"crates/meniscus/src/settings.rs"},
+{"text":"Open file location","where":"crates/meniscus/src"},
+{"text":"Start button together with the apps","where":"crates/meniscus/src"},
+{"text":"All settings","where":"crates/meniscus/src"},
+{"text":"Total","where":"crates/meniscus/src"},
+{"text":"IPv{0} address","where":"crates/meniscus/src"},
+{"text":"Answers to sums, units and currencies","where":"crates/meniscus/src"},
+{"text":"Messages and questions of other apps","where":"crates/meniscus/src"},
+{"text":"Clear","where":"crates/meniscus/src/settings.rs","context":"glass","note":"end of the glass transparency slider: clear glass, not frosted"}
 ]

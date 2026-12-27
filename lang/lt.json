@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Bus išjungta: {0}.",
   "To be turned on: {0}.": "Bus įjungta: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Viską galima vėl įjungti: „Meniscus“ prisimena, kaip buvo, ir grąžina tai ją pašalinus.",
-  "Not all of it could be changed. The switches show how it is now.": "Ne viską pavyko pakeisti. Jungikliai rodo, kaip yra dabar."
+  "Not all of it could be changed. The switches show how it is now.": "Ne viską pavyko pakeisti. Jungikliai rodo, kaip yra dabar.",
+  "Language": "Kalba",
+  "Open file location": "Atidaryti failo vietą",
+  "Start button together with the apps": "Mygtukas „Pradėti“ kartu su programomis",
+  "All settings": "Visi nustatymai",
+  "Total": "Iš viso",
+  "IPv{0} address": "IPv{0} adresas",
+  "Answers to sums, units and currencies": "Skaičiavimų, vienetų ir valiutų atsakymai",
+  "Messages and questions of other apps": "Kitų programų pranešimai ir klausimai",
+  "Clear\u0004glass": "Skaidrus"
 }

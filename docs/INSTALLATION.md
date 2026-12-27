@@ -18,7 +18,7 @@ Get-FileHash "$HOME\Downloads\Meniscus-Setup.exe"
 
 | Version | Size | SHA-256 of `Meniscus-Setup.exe` |
 |---|--:|---|
-| [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0) | 5,425,664 bytes | `f21dd11eb118407951d04794a9e54a3107cdeabb98048bd5cb23b81962b79454` |
+| [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0) | 6,118,912 bytes | `37c5ed1eb92d42962c3738a1b42a82374913a164d7e7a902f72c573b2faef354` |
 
 GitHub shows the same sum beside each file of a release. If yours differs, do not open it. The sum says that the file is the one from here. It does
 not say who made it, which only a certificate could.

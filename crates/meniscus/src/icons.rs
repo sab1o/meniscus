@@ -156,8 +156,8 @@ fn label(ui: &Ui, item: &Item, r: Rect, opacity: f32) {
     let (one, two) = ui.paint.halves(name, words.w, 12.5, Weight::Medium).map_or((name.as_str(), ""), |h| h);
     let rim = black(0.3);
     for (dx, dy, c) in [(-1.0, 0.0, rim), (1.0, 0.0, rim), (0.0, -1.0, rim), (0.0, 1.5, black(0.5)), (0.0, 0.75, black(0.4)), (0.0, 0.0, WHITE)] {
-        ui.paint.text(words.shifted(dx, dy), one, 12.5, Weight::Medium, Side::Middle, faded(c, opacity));
-        ui.paint.text(words.shifted(dx, dy + LINE), two, 12.5, Weight::Medium, Side::Middle, faded(c, opacity));
+        ui.paint.own(words.shifted(dx, dy), one, 12.5, Weight::Medium, Side::Middle, faded(c, opacity));
+        ui.paint.own(words.shifted(dx, dy + LINE), two, 12.5, Weight::Medium, Side::Middle, faded(c, opacity));
     }
 }
 

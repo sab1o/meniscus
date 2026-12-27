@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Poistetaan käytöstä: {0}.",
   "To be turned on: {0}.": "Otetaan käyttöön: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Kaiken voi ottaa taas käyttöön: Meniscus muistaa, miten asiat olivat, ja palauttaa ne, kun poistat asennuksen.",
-  "Not all of it could be changed. The switches show how it is now.": "Kaikkea ei voitu muuttaa. Kytkimet näyttävät nykyisen tilanteen."
+  "Not all of it could be changed. The switches show how it is now.": "Kaikkea ei voitu muuttaa. Kytkimet näyttävät nykyisen tilanteen.",
+  "Language": "Kieli",
+  "Open file location": "Avaa tiedoston sijainti",
+  "Start button together with the apps": "Aloituspainike yhdessä sovellusten kanssa",
+  "All settings": "Kaikki asetukset",
+  "Total": "Yhteensä",
+  "IPv{0} address": "IPv{0}-osoite",
+  "Answers to sums, units and currencies": "Vastaukset laskuihin, yksiköihin ja valuuttoihin",
+  "Messages and questions of other apps": "Muiden sovellusten viestit ja kysymykset",
+  "Clear\u0004glass": "Kirkas"
 }

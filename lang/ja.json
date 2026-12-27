@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "オフにする項目: {0}。",
   "To be turned on: {0}.": "オンにする項目: {0}。",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "すべて元のオンに戻せます。Meniscus は元の状態を記憶し、アンインストール時に元に戻します。",
-  "Not all of it could be changed. The switches show how it is now.": "一部を変更できませんでした。スイッチは現在の状態を示しています。"
+  "Not all of it could be changed. The switches show how it is now.": "一部を変更できませんでした。スイッチは現在の状態を示しています。",
+  "Language": "言語",
+  "Open file location": "ファイルの場所を開く",
+  "Start button together with the apps": "スタートボタンをアプリと一緒に表示",
+  "All settings": "すべての設定",
+  "Total": "合計",
+  "IPv{0} address": "IPv{0} アドレス",
+  "Answers to sums, units and currencies": "計算、単位、通貨の答え",
+  "Messages and questions of other apps": "他のアプリのメッセージと確認",
+  "Clear\u0004glass": "クリア"
 }

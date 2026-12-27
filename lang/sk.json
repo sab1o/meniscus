@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Vypne sa: {0}.",
   "To be turned on: {0}.": "Zapne sa: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Všetko sa dá znova zapnúť: Meniscus si pamätá, ako to bolo, a pri odinštalovaní to vráti.",
-  "Not all of it could be changed. The switches show how it is now.": "Nepodarilo sa zmeniť všetko. Prepínače ukazujú súčasný stav."
+  "Not all of it could be changed. The switches show how it is now.": "Nepodarilo sa zmeniť všetko. Prepínače ukazujú súčasný stav.",
+  "Language": "Jazyk",
+  "Open file location": "Otvoriť umiestnenie súboru",
+  "Start button together with the apps": "Tlačidlo Štart spolu s aplikáciami",
+  "All settings": "Všetky nastavenia",
+  "Total": "Spolu",
+  "IPv{0} address": "Adresa IPv{0}",
+  "Answers to sums, units and currencies": "Výsledky výpočtov, jednotiek a mien",
+  "Messages and questions of other apps": "Správy a otázky iných aplikácií",
+  "Clear\u0004glass": "Číre"
 }

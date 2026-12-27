@@ -265,7 +265,7 @@ impl Peek {
                 let picture = Rect::new(card.x + RIM, card.y + RIM, card.w - 2.0 * RIM, card.h - 2.0 * RIM - FOOT + 4.0);
                 photo(ui, win.shot.as_ref(), None, picture.grown(-2.0 * touch.flex()), key);
                 let words = Rect::new(card.x + RIM + 3.0, card.bottom() - RIM - FOOT + 9.0, card.w - 2.0 * RIM - 6.0, FOOT - 6.0);
-                ui.paint.text(words, &win.title, 13.0, Weight::Medium, Side::Middle, ui.ink.text);
+                ui.paint.own(words, &win.title, 13.0, Weight::Medium, Side::Middle, ui.ink.text);
                 let shut = point(card.right() - RIM - 13.0, card.y + RIM + 13.0);
                 let over = ui.over(Rect::around(shut, 26.0, 26.0));
                 if over {

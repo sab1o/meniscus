@@ -187,12 +187,12 @@ impl Sheet {
                     if row.bottom() < list.y || row.y > list.bottom() {
                         continue;
                     }
-                    ui.paint.text(row, &p.old_name, 13.5, Weight::Regular, Side::Left, ui.ink.second);
+                    ui.paint.own(row, &p.old_name, 13.5, Weight::Regular, Side::Left, ui.ink.second);
                     ui.paint.icon(point(row.right() + 12.0, row.center().y), Icon::Right, 11.0, ui.ink.third, 0.0);
                     let new = Rect::new(row.right() + 26.0, row.y, half, LINE);
                     match p.error {
                         Some(why) => ui.paint.text(new, &format!("{} \u{b7} {why}", p.new_name), 13.5, Weight::Medium, Side::Left, ui.ink.warn),
-                        None => ui.paint.text(new, &p.new_name, 13.5, Weight::Medium, Side::Left, if p.old_name == p.new_name { ui.ink.second } else { ui.ink.text }),
+                        None => ui.paint.own(new, &p.new_name, 13.5, Weight::Medium, Side::Left, if p.old_name == p.new_name { ui.ink.second } else { ui.ink.text }),
                     }
                 }
             });

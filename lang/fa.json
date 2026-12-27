@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "خاموش می‌شود: {0}.",
   "To be turned on: {0}.": "روشن می‌شود: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "همه چیز را می‌توان دوباره روشن کرد: Meniscus وضعیت قبلی را به یاد دارد و هنگام حذف نصب آن را برمی‌گرداند.",
-  "Not all of it could be changed. The switches show how it is now.": "همه موارد تغییر نکرد. کلیدها وضعیت کنونی را نشان می‌دهند."
+  "Not all of it could be changed. The switches show how it is now.": "همه موارد تغییر نکرد. کلیدها وضعیت کنونی را نشان می‌دهند.",
+  "Language": "زبان",
+  "Open file location": "باز کردن محل فایل",
+  "Start button together with the apps": "دکمه شروع کنار برنامه‌ها",
+  "All settings": "همه تنظیمات",
+  "Total": "مجموع",
+  "IPv{0} address": "نشانی IPv{0}",
+  "Answers to sums, units and currencies": "پاسخ محاسبه‌ها، واحدها و ارزها",
+  "Messages and questions of other apps": "پیام‌ها و پرسش‌های برنامه‌های دیگر",
+  "Clear\u0004glass": "شفاف"
 }

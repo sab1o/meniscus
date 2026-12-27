@@ -1,5 +1,6 @@
 //! Shapes, text and pictures, in DIPs.
 
+use crate::say;
 use crate::ink::Rgba;
 use crate::line::Line;
 use crate::pen::{self, Icon, Nibs};
@@ -525,10 +526,10 @@ impl Paint {
     /// Where a name too long for one line breaks into two: at its last space that leaves a first
     /// line which fits. None when it fits as it is, or has no such space.
     pub fn halves<'a>(&self, s: &'a str, wide: f32, size: f32, weight: Weight) -> Option<(&'a str, &'a str)> {
-        if self.width(s, size, weight) <= wide {
+        if self.own_width(s, size, weight) <= wide {
             return None;
         }
-        let at = s.match_indices(' ').map(|m| m.0).take_while(|i| self.width(&s[..*i], size, weight) <= wide).last()?;
+        let at = s.match_indices(' ').map(|m| m.0).take_while(|i| self.own_width(&s[..*i], size, weight) <= wide).last()?;
         Some((&s[..at], &s[at + 1..]))
     }
 
@@ -538,12 +539,34 @@ impl Paint {
         if s.is_empty() || c[3] <= 0.0 {
             return;
         }
-        let key = (sum(s), size.to_bits(), weight, side, r.w.to_bits(), r.h.to_bits(), false);
+        self.put(r, s, (size, weight, side), c, say::now());
+    }
+
+    /// As [`Paint::text`], for what is the user's own, such as the name of a file: it stays as it is in every language.
+    pub fn own(&self, r: Rect, s: &str, size: f32, weight: Weight, side: Side, c: Rgba) {
+        let _part = render::meter::part("text");
+        if !s.is_empty() && c[3] > 0.0 {
+            self.put(r, s, (size, weight, side), c, 0);
+        }
+    }
+
+    fn put(&self, r: Rect, s: &str, (size, weight, side): (f32, Weight, Side), c: Rgba, tongue: usize) {
+        let key = (sum(s) ^ say::mark(tongue), size.to_bits(), weight, side, r.w.to_bits(), r.h.to_bits(), false);
         let line = self.kept(key, || {
             let format = self.format(size, weight, side).ok()?;
-            let s: Vec<u16> = s.encode_utf16().collect();
+            let said = say::in_tongue(s, tongue);
+            let s: Vec<u16> = said.encode_utf16().collect();
             // SAFETY: a layout of our own.
             let line = unsafe { self.write.CreateTextLayout(&s, &format, r.w.max(0.0), r.h.max(0.0)) }.ok()?;
+            if tongue != 0 {
+                // What is longer than the English gets a little smaller before it is cut.
+                let wide = self.measure(&said, size, weight, None, |m| m.widthIncludingTrailingWhitespace);
+                if wide > r.w && r.w > 0.0 {
+                    // SAFETY: over all of the layout's own words.
+                    unsafe { line.SetFontSize(size * ((r.w - 0.5) / wide).max(0.78), DWRITE_TEXT_RANGE { startPosition: 0, length: s.len() as u32 }) }.ok()?;
+                }
+            }
+            say::direct(&line, &said, side).ok()?;
             Some((Line::of(&self.write, line, &s), r.h))
         });
         if let Some((line, _)) = line {
@@ -572,16 +595,18 @@ impl Paint {
     /// Words over as many lines as fit in `r`, from its top. Gives their height.
     pub fn lines(&self, r: Rect, s: &str, size: f32, weight: Weight, c: Rgba) -> f32 {
         let _part = render::meter::part("text");
-        let key = (sum(s), size.to_bits(), weight, Side::Left, r.w.to_bits(), r.h.to_bits(), true);
+        let key = (sum(s) ^ say::mark(say::now()), size.to_bits(), weight, Side::Left, r.w.to_bits(), r.h.to_bits(), true);
         let words = self.kept(key, || {
             let format = self.format(size, weight, Side::Left).ok()?;
-            let s: Vec<u16> = s.encode_utf16().collect();
+            let said = say::say(s);
+            let s: Vec<u16> = said.encode_utf16().collect();
             let mut m = DWRITE_TEXT_METRICS::default();
             // SAFETY: a layout of our own, set up and measured here.
             let layout = unsafe {
                 let l = self.write.CreateTextLayout(&s, &format, r.w, r.h).ok()?;
                 l.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP).ok()?;
                 l.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_NEAR).ok()?;
+                say::direct(&l, &said, Side::Left).ok()?;
                 l.GetMetrics(&mut m).ok()?;
                 l
             };
@@ -614,8 +639,28 @@ impl Paint {
         self.size(s, size, weight, None, |m| m.widthIncludingTrailingWhitespace)
     }
 
+    /// As [`Paint::width`], of what [`Paint::own`] draws.
+    pub fn own_width(&self, s: &str, size: f32, weight: Weight) -> f32 {
+        let _part = render::meter::part("text");
+        self.measure(s, size, weight, None, |m| m.widthIncludingTrailingWhitespace)
+    }
+
     /// What `of` reads off words on one line, or wrapped at `wrap`. Most are asked for at every frame.
     fn size(&self, s: &str, size: f32, weight: Weight, wrap: Option<f32>, of: fn(&DWRITE_TEXT_METRICS) -> f32) -> f32 {
+        let tongue = say::now();
+        if tongue == 0 {
+            return self.measure(s, size, weight, wrap, of);
+        }
+        let key = (sum(s) ^ say::mark(tongue), size.to_bits(), weight, wrap.map(f32::to_bits));
+        if let Some(n) = self.sizes.borrow().get(&key) {
+            return *n;
+        }
+        let n = self.measure(&say::in_tongue(s, tongue), size, weight, wrap, of);
+        self.sizes.borrow_mut().insert(key, n);
+        n
+    }
+
+    fn measure(&self, s: &str, size: f32, weight: Weight, wrap: Option<f32>, of: fn(&DWRITE_TEXT_METRICS) -> f32) -> f32 {
         let key = (sum(s), size.to_bits(), weight, wrap.map(f32::to_bits));
         if let Some(n) = self.sizes.borrow().get(&key) {
             return *n;

@@ -11,11 +11,13 @@ if you have that one, download the setup again, as it does not see this one as n
 - Screenshots with text recognition, clipboard history, run box, emoji and Instant Replay
 - A setup without an administrator, updates that are signed, and a watchdog
 
-`Meniscus-Setup.exe`: 5,425,664 bytes, SHA-256 `f21dd11eb118407951d04794a9e54a3107cdeabb98048bd5cb23b81962b79454`. It has no Windows certificate, so Windows warns of an
+`Meniscus-Setup.exe`: 6,118,912 bytes, SHA-256 `37c5ed1eb92d42962c3738a1b42a82374913a164d7e7a902f72c573b2faef354`. It has no Windows certificate, so Windows warns of an
 unknown publisher.
 
 ### New since the one of 26 December
 
+- It speaks 51 languages: that of your Windows at first, or the one you choose in Settings, Look
+- The run box opens over the middle of the dock
 - Everything is drawn anew: clearer glass that bends more, menus and panels that flow out of the button you clicked and back into it, and a light mode of its own
 - Messages and questions of other apps can be shown in glass as well. Off until you switch it on in Settings, Setup
 - The brightness of every screen moves in even steps, together or one by one

@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Se va dezactiva: {0}.",
   "To be turned on: {0}.": "Se va activa: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Totul poate fi activat din nou: Meniscus ține minte cum era și pune totul la loc când îl dezinstalezi.",
-  "Not all of it could be changed. The switches show how it is now.": "Nu s-a putut modifica totul. Comutatoarele arată cum este acum."
+  "Not all of it could be changed. The switches show how it is now.": "Nu s-a putut modifica totul. Comutatoarele arată cum este acum.",
+  "Language": "Limbă",
+  "Open file location": "Deschide locația fișierului",
+  "Start button together with the apps": "Butonul Start împreună cu aplicațiile",
+  "All settings": "Toate setările",
+  "Total": "Total",
+  "IPv{0} address": "Adresă IPv{0}",
+  "Answers to sums, units and currencies": "Răspunsuri la calcule, unități și valute",
+  "Messages and questions of other apps": "Mesaje și întrebări ale altor aplicații",
+  "Clear\u0004glass": "Clar"
 }

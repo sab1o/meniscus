@@ -52,6 +52,13 @@ const TIDIED: u32 = WM_APP + 12;
 const SURE: Duration = Duration::from_secs(3);
 /// The microphone that is taken where none was chosen.
 const USUAL: &str = "Same as Windows";
+/// In the menu of the settings, languages are counted from here, microphones from 0.
+const TONGUES: usize = 1000;
+
+/// What a row is found by beside its name: its choices, and all of it in the language in use.
+fn in_both(name: &str, choices: &str) -> String {
+    if ui::say::now() == 0 { choices.into() } else { format!("{choices} {}", ui::say::say(name)) }
+}
 const MIN: (f32, f32) = (760.0, 520.0);
 const WM_MOUSELEAVE: u32 = 0x02A3;
 
@@ -201,6 +208,8 @@ struct Pc {
     mic_blocked: bool,
     /// The list of them is asked for, from here.
     mics_from: Option<Rect>,
+    /// The row of the language, once it was clicked.
+    tongues_from: Option<Rect>,
     /// Whether this Meniscus updates at all, what is known of a newer one, and what was just asked for:
     /// true to have it installed.
     updates: bool,
@@ -414,7 +423,7 @@ impl<'a> Form<'a> {
         match &mut self.how {
             How::Draw => {}
             How::Note(all) => {
-                all.push(Spot { tab, page: tab.name(), card: card.clone(), name: name.into(), choices: choices.into(), note: String::new() });
+                all.push(Spot { tab, page: tab.name(), card: card.clone(), name: name.into(), choices: in_both(name, choices), note: String::new() });
                 return None;
             }
             How::Found(all) => {
@@ -720,6 +729,7 @@ impl Settings {
                 tidy: Tidy::default(),
                 mic_blocked: false,
                 mics_from: None,
+                tongues_from: None,
                 updates: demo || update::there(),
                 found: if demo { Found::Unknown } else { Found::before() },
                 asks: None,
@@ -822,8 +832,27 @@ impl Settings {
             self.pc.listen();
             self.menu.open(&self.ui, from, self.mic_rows(), 260.0);
         }
+        if let Some(from) = self.pc.tongues_from.take() {
+            let now = self.look.language as usize;
+            // By their names, as one looks for them.
+            let mut all: Vec<_> = style::LANGUAGES.iter().enumerate().map(|(i, l)| (l.1, i + 1)).collect();
+            all.sort_by_key(|l| l.0.to_lowercase());
+            let rows = std::iter::once((USUAL, 0)).chain(all).map(|(name, i)| choice(name, i == now, TONGUES + i));
+            self.menu.open(&self.ui, from, List::default().and(rows), 260.0);
+        }
         let Some(n) = self.menu.draw(&self.ui, &|_| None) else { return };
         self.menu.close();
+        if let Some(n) = n.checked_sub(TONGUES) {
+            self.look.language = n as u8;
+            // The search knows the names in the language in use.
+            self.spots.clear();
+            if !self.pc.demo {
+                let _ = Document::edit(|l| l.language = n as u8);
+                style::refresh();
+                config::tell();
+            }
+            return;
+        }
         self.config.replay_ear = n.checked_sub(1).and_then(|i| self.pc.mics.as_ref()?.get(i)).map(|m| m.id.clone()).unwrap_or_default();
         if !self.pc.demo {
             // Over what the file holds now, as every other change.
@@ -1201,7 +1230,7 @@ impl Settings {
 /// All rows of all pages.
 fn spots(ui: &Ui, battery: bool, updates: bool) -> Vec<Spot> {
     let mut f = Form::new(ui, (0.0, 0.0, 0.0), Tab::Look, How::Note(Vec::new()));
-    let mut pc = Pc { starts: false, apps_move: false, battery, demo: true, films: Some(crate::replay::Screen { size: (1920, 1080), rate: 165 }), tidy: Tidy::default(), guarded: Default::default(), refused: "", sure_all: false, clicked_all: false, catching: false, no_keys: "", pressed: 0, settled: None, mics: None, mic_blocked: false, mics_from: None, updates, found: Found::Unknown, asks: None, waits: false };
+    let mut pc = Pc { starts: false, apps_move: false, battery, demo: true, films: Some(crate::replay::Screen { size: (1920, 1080), rate: 165 }), tidy: Tidy::default(), guarded: Default::default(), refused: "", sure_all: false, clicked_all: false, catching: false, no_keys: "", pressed: 0, settled: None, mics: None, mic_blocked: false, mics_from: None, tongues_from: None, updates, found: Found::Unknown, asks: None, waits: false };
     for t in &TABS {
         f.tab = t.3;
         // With the dock hiding, so that the rows about that are there to be found.
@@ -1257,8 +1286,13 @@ impl Tab {
                     look.theme = Theme::ALL[at];
                 }
                 f.colours("Color", &mut c.accent);
-                f.slide("Glass transparency", ["Frosted", "Clear"], &mut look.glass);
+                f.slide("Glass transparency", ["Frosted", &ui::say::with("Clear", "glass")], &mut look.glass);
                 f.note("System follows the light or dark mode of this PC.");
+                f.card("Language", 1);
+                let says = look.language.checked_sub(1).map_or(USUAL, |n| style::LANGUAGES[n as usize].1);
+                if let Some(at) = f.fold("Language", says) {
+                    pc.tongues_from = Some(at);
+                }
                 f.card("Icons", 1);
                 f.switch("Same shape for all apps", &mut c.shape);
                 f.note("In the dock and the launcher. Off shows every icon as its app drew it.");

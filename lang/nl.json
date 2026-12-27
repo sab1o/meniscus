@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Wordt uitgeschakeld: {0}.",
   "To be turned on: {0}.": "Wordt ingeschakeld: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Alles kan weer worden ingeschakeld: Meniscus onthoudt hoe het was en zet het terug als je het verwijdert.",
-  "Not all of it could be changed. The switches show how it is now.": "Niet alles kon worden gewijzigd. De schakelaars tonen hoe het nu is."
+  "Not all of it could be changed. The switches show how it is now.": "Niet alles kon worden gewijzigd. De schakelaars tonen hoe het nu is.",
+  "Language": "Taal",
+  "Open file location": "Bestandslocatie openen",
+  "Start button together with the apps": "Startknop samen met de apps",
+  "All settings": "Alle instellingen",
+  "Total": "Totaal",
+  "IPv{0} address": "IPv{0}-adres",
+  "Answers to sums, units and currencies": "Antwoorden op sommen, eenheden en valuta",
+  "Messages and questions of other apps": "Berichten en vragen van andere apps",
+  "Clear\u0004glass": "Helder"
 }

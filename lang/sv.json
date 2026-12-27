@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Stängs av: {0}.",
   "To be turned on: {0}.": "Slås på: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Allt kan slås på igen: Meniscus minns hur det var och ställer tillbaka det när du avinstallerar.",
-  "Not all of it could be changed. The switches show how it is now.": "Allt kunde inte ändras. Reglagen visar hur det är nu."
+  "Not all of it could be changed. The switches show how it is now.": "Allt kunde inte ändras. Reglagen visar hur det är nu.",
+  "Language": "Språk",
+  "Open file location": "Öppna filplats",
+  "Start button together with the apps": "Startknappen ihop med apparna",
+  "All settings": "Alla inställningar",
+  "Total": "Totalt",
+  "IPv{0} address": "IPv{0}-adress",
+  "Answers to sums, units and currencies": "Svar på uträkningar, enheter och valutor",
+  "Messages and questions of other apps": "Meddelanden och frågor från andra appar",
+  "Clear\u0004glass": "Klart"
 }

@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "ఆఫ్ చేయబడేవి: {0}.",
   "To be turned on: {0}.": "ఆన్ చేయబడేవి: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "అన్నిటినీ మళ్లీ ఆన్ చేయవచ్చు: ముందు ఎలా ఉందో Meniscus గుర్తుంచుకుని, దాన్ని అన్‌ఇన్‌స్టాల్ చేసినప్పుడు అలాగే తిరిగి పెడుతుంది.",
-  "Not all of it could be changed. The switches show how it is now.": "అన్నిటినీ మార్చడం కుదరలేదు. ఇప్పుడు ఎలా ఉందో స్విచ్‌లు చూపుతాయి."
+  "Not all of it could be changed. The switches show how it is now.": "అన్నిటినీ మార్చడం కుదరలేదు. ఇప్పుడు ఎలా ఉందో స్విచ్‌లు చూపుతాయి.",
+  "Language": "భాష",
+  "Open file location": "ఫైల్ స్థానాన్ని తెరవండి",
+  "Start button together with the apps": "యాప్‌లతో పాటు స్టార్ట్ బటన్",
+  "All settings": "అన్ని సెట్టింగ్‌లు",
+  "Total": "మొత్తం",
+  "IPv{0} address": "IPv{0} చిరునామా",
+  "Answers to sums, units and currencies": "లెక్కలు, యూనిట్లు, కరెన్సీల సమాధానాలు",
+  "Messages and questions of other apps": "ఇతర యాప్‌ల సందేశాలు, ప్రశ్నలు",
+  "Clear\u0004glass": "స్పష్టం"
 }

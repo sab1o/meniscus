@@ -300,7 +300,7 @@ impl RunBox {
             let kind = ["Run before", "Program", "Folder", "File", "Windows"][h.kind as usize];
             let wide = ui.paint.width(kind, 12.0, Weight::Regular) + 4.0;
             let text = Rect::new(row.x + 46.0, row.y, row.w - 46.0 - wide - 24.0, row.h);
-            ui.paint.text(text, &h.line, 14.5, Weight::Medium, Side::Left, ui.ink.text);
+            ui.paint.own(text, &h.line, 14.5, Weight::Medium, Side::Left, ui.ink.text);
             ui.paint.text(Rect::new(row.right() - wide - 14.0, row.y, wide, row.h), kind, 12.0, Weight::Regular, Side::Right, ui.ink.second);
             if t.clicked && !self.starting {
                 self.starting = true;

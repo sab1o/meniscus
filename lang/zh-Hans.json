@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "将关闭：{0}。",
   "To be turned on: {0}.": "将开启：{0}。",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "一切都可以重新开启：Meniscus 会记住原来的状态，并在你卸载它时恢复。",
-  "Not all of it could be changed. The switches show how it is now.": "未能全部更改。开关显示的是当前状态。"
+  "Not all of it could be changed. The switches show how it is now.": "未能全部更改。开关显示的是当前状态。",
+  "Language": "语言",
+  "Open file location": "打开文件所在位置",
+  "Start button together with the apps": "开始按钮与应用在一起",
+  "All settings": "所有设置",
+  "Total": "总计",
+  "IPv{0} address": "IPv{0} 地址",
+  "Answers to sums, units and currencies": "计算、单位和货币的结果",
+  "Messages and questions of other apps": "其他应用的消息和询问",
+  "Clear\u0004glass": "清透"
 }

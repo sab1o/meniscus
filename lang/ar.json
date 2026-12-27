@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "سيتم إيقاف: {0}.",
   "To be turned on: {0}.": "سيتم تشغيل: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "يمكن تشغيل كل شيء من جديد: يتذكر Meniscus كيف كان الوضع ويعيده عند إزالة تثبيته.",
-  "Not all of it could be changed. The switches show how it is now.": "تعذّر تغيير كل شيء. تعرض الخيارات الوضع الحالي."
+  "Not all of it could be changed. The switches show how it is now.": "تعذّر تغيير كل شيء. تعرض الخيارات الوضع الحالي.",
+  "Language": "اللغة",
+  "Open file location": "فتح موقع الملف",
+  "Start button together with the apps": "زر البدء مع التطبيقات",
+  "All settings": "كل الإعدادات",
+  "Total": "الإجمالي",
+  "IPv{0} address": "عنوان IPv{0}",
+  "Answers to sums, units and currencies": "إجابات الحسابات والوحدات والعملات",
+  "Messages and questions of other apps": "رسائل وأسئلة التطبيقات الأخرى",
+  "Clear\u0004glass": "شفاف"
 }

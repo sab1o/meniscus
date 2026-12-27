@@ -76,7 +76,8 @@ const SAME: &[&[&str]] = &[
     &["names", "labels", "titles"],
     &["replay", "clip", "clips", "record", "recording", "video", "game", "capture"],
     &["videos", "films", "movies", "player"],
-    &["language", "keyboard", "input", "layout"],
+    &["keyboard", "input", "layout"],
+    &["language", "translation", "translate", "locale"],
     &["sharing", "shares", "share", "discord", "stream", "zoom", "teams", "obs", "record", "recording"],
 ];
 
@@ -254,6 +255,8 @@ mod tests {
             ("calendar", "Dock: Calendar"),
             ("brightness", "Dock: Brightness slider"),
             ("battery", "Dock: Battery"),
+            ("language", "Look: Language"),
+            ("translation", "Look: Language"),
             ("input language", "Dock: Keyboard language"),
             ("keyboard layout", "Dock: Keyboard language"),
             ("trash in the dock", "Dock: Recycle Bin in the dock"),

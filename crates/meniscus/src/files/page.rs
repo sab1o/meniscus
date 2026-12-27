@@ -2027,7 +2027,7 @@ impl Files {
                 }
             }
             let head = Rect::new(r.x + 24.0, r.y + 11.0, r.w - 24.0 - 116.0, 24.0);
-            ui.paint.text(head, row.name(), 17.0, Weight::Bold, Side::Left, ui.ink.text);
+            ui.paint.own(head, row.name(), 17.0, Weight::Bold, Side::Left, ui.ink.text);
             ui.paint.text(Rect { y: head.y + 22.0, h: 20.0, ..head }, &look::facts(&row, p.holds), 13.0, Weight::Regular, Side::Left, ui.ink.second);
             for (n, (icon, name)) in [(Icon::Open, "Open"), (Icon::Close, "Close")].into_iter().enumerate() {
                 let spot = Rect::around(point(r.right() - 74.0 + 42.0 * n as f32, r.y + BAR / 2.0), 36.0, 36.0);
@@ -3061,7 +3061,7 @@ impl Files {
                     typed.mouse(&self.ui, field, words, 15.0, Side::Left);
                     typed.draw(&self.ui, words, 15.0, Side::Left, "Search");
                 }
-                _ => self.ui.paint.text(words, &self.query, 15.0, Weight::Medium, Side::Left, self.ui.ink.text),
+                _ => self.ui.paint.own(words, &self.query, 15.0, Weight::Medium, Side::Left, self.ui.ink.text),
             }
         }
         if find.stop {

@@ -250,7 +250,9 @@ dependencies = [
 name = "ui"
 version = "1.0.0"
 dependencies = [
+ "flate2",
  "render",
+ "serde_json",
  "windows",
  "windows-core",
  "windows-numerics",

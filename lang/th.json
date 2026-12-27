@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "จะปิด: {0}",
   "To be turned on: {0}.": "จะเปิด: {0}",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "ทุกอย่างเปิดกลับได้ Meniscus จำไว้ว่าเดิมเป็นอย่างไร และจะคืนค่าให้เมื่อคุณถอนการติดตั้ง",
-  "Not all of it could be changed. The switches show how it is now.": "เปลี่ยนได้ไม่ครบทั้งหมด สวิตช์จะแสดงสถานะปัจจุบัน"
+  "Not all of it could be changed. The switches show how it is now.": "เปลี่ยนได้ไม่ครบทั้งหมด สวิตช์จะแสดงสถานะปัจจุบัน",
+  "Language": "ภาษา",
+  "Open file location": "เปิดตำแหน่งไฟล์",
+  "Start button together with the apps": "ปุ่มเริ่มอยู่รวมกับแอป",
+  "All settings": "การตั้งค่าทั้งหมด",
+  "Total": "รวม",
+  "IPv{0} address": "ที่อยู่ IPv{0}",
+  "Answers to sums, units and currencies": "คำตอบของการคำนวณ หน่วย และสกุลเงิน",
+  "Messages and questions of other apps": "ข้อความและคำถามจากแอปอื่น",
+  "Clear\u0004glass": "ใส"
 }

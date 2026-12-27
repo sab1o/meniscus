@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "बंद केले जाईल: {0}.",
   "To be turned on: {0}.": "चालू केले जाईल: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "सर्व काही पुन्हा चालू करता येते: आधी कसे होते ते Meniscus लक्षात ठेवते आणि ते अनइंस्टॉल केल्यावर तसेच परत करते.",
-  "Not all of it could be changed. The switches show how it is now.": "सर्व बदलता आले नाही. आता कसे आहे ते स्विच दाखवतात."
+  "Not all of it could be changed. The switches show how it is now.": "सर्व बदलता आले नाही. आता कसे आहे ते स्विच दाखवतात.",
+  "Language": "भाषा",
+  "Open file location": "फाइलचे स्थान उघडा",
+  "Start button together with the apps": "अ‍ॅप्ससोबत स्टार्ट बटण",
+  "All settings": "सर्व सेटिंग्ज",
+  "Total": "एकूण",
+  "IPv{0} address": "IPv{0} पत्ता",
+  "Answers to sums, units and currencies": "गणिते, एकके आणि चलनांची उत्तरे",
+  "Messages and questions of other apps": "इतर अ‍ॅप्सचे संदेश आणि प्रश्न",
+  "Clear\u0004glass": "पारदर्शक"
 }

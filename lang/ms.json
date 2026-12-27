@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Akan dimatikan: {0}.",
   "To be turned on: {0}.": "Akan dihidupkan: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Semuanya boleh dihidupkan semula: Meniscus mengingati keadaan asalnya, dan mengembalikannya apabila anda menyahpasangnya.",
-  "Not all of it could be changed. The switches show how it is now.": "Tidak semuanya dapat diubah. Suis menunjukkan keadaan sekarang."
+  "Not all of it could be changed. The switches show how it is now.": "Tidak semuanya dapat diubah. Suis menunjukkan keadaan sekarang.",
+  "Language": "Bahasa",
+  "Open file location": "Buka lokasi fail",
+  "Start button together with the apps": "Butang Mula bersama apl",
+  "All settings": "Semua tetapan",
+  "Total": "Jumlah",
+  "IPv{0} address": "Alamat IPv{0}",
+  "Answers to sums, units and currencies": "Jawapan kiraan, unit dan mata wang",
+  "Messages and questions of other apps": "Mesej dan soalan apl lain",
+  "Clear\u0004glass": "Jernih"
 }

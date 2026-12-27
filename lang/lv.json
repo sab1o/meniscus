@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Tiks izslēgts: {0}.",
   "To be turned on: {0}.": "Tiks ieslēgts: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Visu var atkal ieslēgt: Meniscus atceras, kā bija, un atliek to atpakaļ, kad to atinstalējat.",
-  "Not all of it could be changed. The switches show how it is now.": "Neizdevās mainīt visu. Slēdži rāda, kā ir tagad."
+  "Not all of it could be changed. The switches show how it is now.": "Neizdevās mainīt visu. Slēdži rāda, kā ir tagad.",
+  "Language": "Valoda",
+  "Open file location": "Atvērt faila atrašanās vietu",
+  "Start button together with the apps": "Poga Sākt kopā ar lietotnēm",
+  "All settings": "Visi iestatījumi",
+  "Total": "Kopā",
+  "IPv{0} address": "IPv{0} adrese",
+  "Answers to sums, units and currencies": "Atbildes uz aprēķiniem, mērvienībām un valūtām",
+  "Messages and questions of other apps": "Citu lietotņu ziņojumi un jautājumi",
+  "Clear\u0004glass": "Dzidrs"
 }

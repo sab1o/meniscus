@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Kapatılacak: {0}.",
   "To be turned on: {0}.": "Açılacak: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Her şey yeniden açılabilir: Meniscus eski durumu hatırlar ve kaldırdığınızda geri getirir.",
-  "Not all of it could be changed. The switches show how it is now.": "Hepsi değiştirilemedi. Anahtarlar şu anki durumu gösterir."
+  "Not all of it could be changed. The switches show how it is now.": "Hepsi değiştirilemedi. Anahtarlar şu anki durumu gösterir.",
+  "Language": "Dil",
+  "Open file location": "Dosya konumunu aç",
+  "Start button together with the apps": "Başlat düğmesi uygulamalarla birlikte",
+  "All settings": "Tüm ayarlar",
+  "Total": "Toplam",
+  "IPv{0} address": "IPv{0} adresi",
+  "Answers to sums, units and currencies": "Hesap, birim ve para birimi yanıtları",
+  "Messages and questions of other apps": "Diğer uygulamaların iletileri ve soruları",
+  "Clear\u0004glass": "Saydam"
 }

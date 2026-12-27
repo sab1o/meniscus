@@ -3,7 +3,7 @@
 What was measured, on which PC, and what it does not say. How: [benchmarks/methodology](benchmarks/methodology/README.md). Every run:
 [benchmarks/results](benchmarks/results). Yourself: [`dev\benchmark.ps1`](benchmarks/README.md#measure-it-yourself).
 
-**Everything here is of the 1.0.0 you download**, measured on 27 December 2026. Five runs of each, every file compared afterwards.
+**Everything here is of 1.0.0**, measured on 27 December 2026 with its build from two hours before the download, which since got its 51 languages. Five runs of each, every file compared afterwards.
 
 One PC: Ryzen 7 9700X, 32 GB, one NVMe SSD with NTFS, Windows 11 build 26340, Defender on, balanced power plan.
 [All of it](benchmarks/results/2026-12-27-release-1.0.0/SUMMARY.md#the-pc).
@@ -171,5 +171,5 @@ What can be compared, and what cannot:
 | Instant Replay | ✓ | – |
 | Weather, to-do list, timer, AI plan limits on the bar | – | ✓ |
 | Screen readers | – | ✓ |
-| Download | 5.4 MB setup | **3.6 MB**, one file |
+| Download | 6.1 MB setup | **3.6 MB**, one file |
 | Languages | English | English, Polish |

@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "বন্ধ করা হবে: {0}।",
   "To be turned on: {0}.": "চালু করা হবে: {0}।",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "সবকিছু আবার চালু করা যায়: আগে কেমন ছিল Meniscus তা মনে রাখে, আর আপনি এটি আনইনস্টল করলে আগের মতো করে দেয়।",
-  "Not all of it could be changed. The switches show how it is now.": "সবটা বদলানো যায়নি। সুইচগুলো দেখায় এখন কেমন আছে।"
+  "Not all of it could be changed. The switches show how it is now.": "সবটা বদলানো যায়নি। সুইচগুলো দেখায় এখন কেমন আছে।",
+  "Language": "ভাষা",
+  "Open file location": "ফাইলের অবস্থান খুলুন",
+  "Start button together with the apps": "অ্যাপগুলোর সঙ্গে স্টার্ট বোতাম",
+  "All settings": "সব সেটিংস",
+  "Total": "মোট",
+  "IPv{0} address": "IPv{0} ঠিকানা",
+  "Answers to sums, units and currencies": "হিসাব, একক ও মুদ্রার উত্তর",
+  "Messages and questions of other apps": "অন্য অ্যাপের বার্তা ও প্রশ্ন",
+  "Clear\u0004glass": "স্বচ্ছ"
 }

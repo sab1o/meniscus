@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "Sẽ tắt: {0}.",
   "To be turned on: {0}.": "Sẽ bật: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "Mọi thứ đều có thể bật lại: Meniscus nhớ trạng thái cũ và khôi phục khi bạn gỡ cài đặt.",
-  "Not all of it could be changed. The switches show how it is now.": "Không thể thay đổi tất cả. Các công tắc cho thấy trạng thái hiện tại."
+  "Not all of it could be changed. The switches show how it is now.": "Không thể thay đổi tất cả. Các công tắc cho thấy trạng thái hiện tại.",
+  "Language": "Ngôn ngữ",
+  "Open file location": "Mở vị trí tệp",
+  "Start button together with the apps": "Nút Start cùng với các ứng dụng",
+  "All settings": "Tất cả cài đặt",
+  "Total": "Tổng",
+  "IPv{0} address": "Địa chỉ IPv{0}",
+  "Answers to sums, units and currencies": "Kết quả phép tính, đơn vị và tiền tệ",
+  "Messages and questions of other apps": "Thông báo và câu hỏi của ứng dụng khác",
+  "Clear\u0004glass": "Trong"
 }

@@ -215,8 +215,9 @@ impl Month {
         let row = ((r.bottom() - 8.0 - top - NAMES) / ((start + n + 6) / 7) as f32).min(44.0);
         let round = (row / 2.0 - 1.0).min(17.0);
         let cell = |i: i32| Rect::new(r.x + 14.0 + step * (i % 7) as f32 + slide, top + NAMES + row * (i / 7) as f32, step, row);
-        for (i, name) in ["M", "T", "W", "T", "F", "S", "S"].into_iter().enumerate() {
-            ui.paint.text(Rect::new(r.x + 14.0 + step * i as f32, top, step, NAMES), name, 12.5, Weight::Medium, Side::Middle, ui.ink.second);
+        for (i, name) in [("M", ""), ("T", ""), ("W", ""), ("T", "Thursday"), ("F", ""), ("S", ""), ("S", "Sunday")].into_iter().enumerate() {
+            let name = &*ui::say::with(name.0, name.1);
+            ui.paint.own(Rect::new(r.x + 14.0 + step * i as f32, top, step, NAMES), name, 12.5, Weight::Medium, Side::Middle, ui.ink.second);
         }
         let p = ui.pointer;
         let range = self.picked.map(|(a, b)| (a.min(b), a.max(b)));

@@ -529,7 +529,7 @@ impl Files {
                 field.draw(ui, words, 15.0, Side::Left, none);
             }
             _ if w.name.is_empty() => ui.paint.text(words, none, 15.0, Weight::Regular, Side::Left, ui.ink.second),
-            _ => ui.paint.text(words, &w.name, 15.0, Weight::Medium, Side::Left, ui.ink.text),
+            _ => ui.paint.own(words, &w.name, 15.0, Weight::Medium, Side::Left, ui.ink.text),
         }
         if t.clicked && !on {
             self.typing = Some((Typing::Wish, Field::new(&w.name, w.name.chars().count())));

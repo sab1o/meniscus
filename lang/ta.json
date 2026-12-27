@@ -1451,5 +1451,14 @@
   "To be turned off: {0}.": "அணைக்கப்படும்: {0}.",
   "To be turned on: {0}.": "இயக்கப்படும்: {0}.",
   "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.": "எல்லாவற்றையும் மீண்டும் இயக்கலாம்: முன்பு எப்படி இருந்தது என்பதை Meniscus நினைவில் வைத்திருக்கும், அதை நிறுவல்நீக்கும்போது அப்படியே திரும்ப வைக்கும்.",
-  "Not all of it could be changed. The switches show how it is now.": "எல்லாவற்றையும் மாற்ற முடியவில்லை. இப்போது எப்படி உள்ளது என்பதைச் சுவிட்சுகள் காட்டுகின்றன."
+  "Not all of it could be changed. The switches show how it is now.": "எல்லாவற்றையும் மாற்ற முடியவில்லை. இப்போது எப்படி உள்ளது என்பதைச் சுவிட்சுகள் காட்டுகின்றன.",
+  "Language": "மொழி",
+  "Open file location": "கோப்பு இருக்கும் இடத்தைத் திற",
+  "Start button together with the apps": "ஆப்ஸுடன் தொடக்கப் பொத்தான்",
+  "All settings": "எல்லா அமைப்புகளும்",
+  "Total": "மொத்தம்",
+  "IPv{0} address": "IPv{0} முகவரி",
+  "Answers to sums, units and currencies": "கணக்கு, அலகு, நாணய விடைகள்",
+  "Messages and questions of other apps": "மற்ற ஆப்ஸின் செய்திகளும் கேள்விகளும்",
+  "Clear\u0004glass": "தெளிவு"
 }

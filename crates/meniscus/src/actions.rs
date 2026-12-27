@@ -83,7 +83,8 @@ impl Action {
             Self::EmptyBin => &["empty recycle bin", "empty bin", "empty trash", "recycle bin empty"],
             Self::Snip => &["screenshot", "screen shot", "snip", "capture screen"],
         };
-        fixed.iter().map(|s| s.to_string()).collect()
+        // By its name in the language in use too.
+        fixed.iter().map(|s| s.to_string()).chain((ui::say::now() != 0).then(|| ui::say::say(&self.name()).into_owned())).collect()
     }
 }
 
