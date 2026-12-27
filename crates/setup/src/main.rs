@@ -29,16 +29,16 @@ fn main() {}
 
 #[cfg(windows)]
 mod setup {
-    use super::PAYLOAD;
+    use super::{PACKED, PAYLOAD};
     use super::{listed, running, says, swap};
     use std::path::{Path, PathBuf};
     use std::time::Duration;
     use swap::Swap;
     use windows::Win32::Foundation::{WAIT_ABANDONED, WAIT_OBJECT_0};
-    use windows::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories};
+    use windows::Win32::System::LibraryLoader::{GetProcAddress, LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW, SetDefaultDllDirectories};
     use windows::Win32::System::Threading::{CreateMutexW, WaitForSingleObject};
     use windows::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MB_RIGHT, MB_RTLREADING, MB_SETFOREGROUND, MessageBoxW};
-    use windows_core::{HSTRING, w};
+    use windows_core::{HSTRING, s, w};
 
     const EXE: &str = "Meniscus.exe";
     const DLL: &str = "meniscus_dialog.dll";
@@ -57,17 +57,46 @@ mod setup {
         RemoveNow,
     }
 
-    /// What the setup carries, as it is installed. zlib checks its sum.
-    fn unpacked(files: &[(&'static str, usize, &[u8])]) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
-        use std::io::Read;
+    /// What Windows packed, unpacked by Windows. None where it is broken.
+    fn unpack(packed: &[u8], long: usize) -> Option<Vec<u8>> {
+        use std::{ffi::c_void, mem::transmute, ptr};
+        type Create = unsafe extern "system" fn(u32, *const c_void, *mut *mut c_void) -> i32;
+        type Decompress = unsafe extern "system" fn(*mut c_void, *const u8, usize, *mut u8, usize, *mut usize) -> i32;
+        type Close = unsafe extern "system" fn(*mut c_void) -> i32;
+        const LZMS: u32 = 5;
+        let (mut with, mut came, mut out) = (ptr::null_mut(), 0, vec![0; long]);
+        // SAFETY: the functions as Windows declares them, and buffers of the lengths told. The library is loaded only
+        // now and from Windows' own folder, never from the one this was downloaded to.
+        let done = unsafe {
+            let from = LoadLibraryExW(w!("cabinet.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+            let create = transmute::<_, Create>(GetProcAddress(from, s!("CreateDecompressor"))?);
+            let decompress = transmute::<_, Decompress>(GetProcAddress(from, s!("Decompress"))?);
+            let close = transmute::<_, Close>(GetProcAddress(from, s!("CloseDecompressor"))?);
+            if create(LZMS, ptr::null(), &mut with) == 0 {
+                return None;
+            }
+            let done = decompress(with, packed.as_ptr(), packed.len(), out.as_mut_ptr(), long, &mut came);
+            close(with);
+            done
+        };
+        (done != 0 && came == long).then_some(out)
+    }
+
+    /// What the setup carries, as it is installed, each file with its sum checked.
+    fn unpacked(files: &[(&'static str, usize, u32)], packed: &[u8]) -> Result<Vec<(&'static str, Vec<u8>)>, String> {
+        if files.is_empty() {
+            return Ok(Vec::new());
+        }
+        let broken = "This setup is damaged. Get it again from where you found it.";
+        let mut all = unpack(packed, files.iter().map(|f| f.1).sum()).ok_or(broken)?;
         files
             .iter()
-            .map(|(name, size, packed)| {
-                let mut bytes = Vec::with_capacity(*size);
-                match flate2::read::ZlibDecoder::new(*packed).read_to_end(&mut bytes) {
-                    Ok(n) if n == *size => Ok((*name, bytes)),
-                    _ => Err("This setup is damaged. Get it again from where you found it.".into()),
-                }
+            .map(|&(name, size, sum)| {
+                let rest = all.split_off(size);
+                let bytes = std::mem::replace(&mut all, rest);
+                let mut is = flate2::Crc::new();
+                is.update(&bytes);
+                if is.sum() == sum { Ok((name, bytes)) } else { Err(broken.into()) }
             })
             .collect()
     }
@@ -125,7 +154,7 @@ mod setup {
                 What::Install | What::Update => {
                     let own = std::env::current_exe().and_then(std::fs::read).map_err(|e| format!("The setup could not read itself: {e}"))?;
                     // Before anything is touched: a setup that came broken says so and changes nothing.
-                    let files = unpacked(PAYLOAD)?;
+                    let files = unpacked(PAYLOAD, PACKED)?;
                     let files: Vec<_> = files.iter().map(|(name, bytes)| (*name, &bytes[..])).collect();
                     pc.install(&files, &own, asked.what == What::Update, asked.away)
                 }
@@ -410,24 +439,29 @@ mod setup {
         /// With what a release carries: MENISCUS_PAYLOAD was set when this was built.
         #[test]
         fn it_carries_all_or_nothing() {
-            let files = unpacked(PAYLOAD).unwrap();
+            let files = unpacked(PAYLOAD, PACKED).unwrap();
             let has = |name: &str| files.iter().any(|p| p.0 == name && p.1.starts_with(b"MZ"));
             assert!(files.is_empty() || has(EXE) && has(DLL));
         }
 
         #[test]
         fn a_broken_one_is_not_unpacked() {
-            use std::io::Write;
+            // 18,000 bytes, as the build packs them.
             let what = b"what is installed ".repeat(1000);
-            let mut zip = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
-            zip.write_all(&what).unwrap();
-            let mut zip = zip.finish().unwrap();
-            assert_eq!(unpacked(&[("a", what.len(), &zip)]).unwrap(), [("a", what.clone())]);
-            assert!(unpacked(&[("a", what.len() + 1, &zip)]).is_err());
-            assert!(unpacked(&[("a", what.len(), &zip[..zip.len() - 6])]).is_err());
-            // The sum at its end is of something else.
-            *zip.last_mut().unwrap() ^= 1;
-            assert!(unpacked(&[("a", what.len(), &zip)]).is_err());
+            let packed = include_bytes!(concat!(env!("OUT_DIR"), "/sample.lzms"));
+            let mut sum = flate2::Crc::new();
+            sum.update(&what);
+            let sum = sum.sum();
+            assert_eq!(unpacked(&[("a", what.len(), sum)], packed).unwrap(), [("a", what.clone())]);
+            let two = [&what[..700], &what[700..]].map(|p| {
+                let mut s = flate2::Crc::new();
+                s.update(p);
+                s.sum()
+            });
+            assert_eq!(unpacked(&[("a", 700, two[0]), ("b", 17_300, two[1])], packed).unwrap()[1].1, what[700..]);
+            assert!(unpacked(&[("a", what.len() + 1, sum)], packed).is_err());
+            assert!(unpacked(&[("a", what.len(), sum ^ 1)], packed).is_err());
+            assert!(unpacked(&[("a", what.len(), sum)], &packed[..packed.len() - 6]).is_err());
         }
     }
 }

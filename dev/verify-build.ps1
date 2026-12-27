@@ -33,29 +33,74 @@ function Assert-MeniscusCopy([string]$Path, [string]$Expected) {
     }
 }
 
+function Expand-MeniscusLzms([byte[]]$Bytes) {
+    if (-not ('MeniscusVerifyLzms' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class MeniscusVerifyLzms {
+    [DllImport("cabinet.dll", SetLastError = true)]
+    static extern bool CreateDecompressor(uint alg, IntPtr alloc, out IntPtr h);
+    [DllImport("cabinet.dll", SetLastError = true)]
+    static extern bool Decompress(IntPtr h, byte[] src, UIntPtr srcLen, byte[] dst, UIntPtr dstCap, out UIntPtr dstLen);
+    [DllImport("cabinet.dll", SetLastError = true)]
+    static extern bool CloseDecompressor(IntPtr h);
+    public static byte[] Expand(byte[] packed) {
+        IntPtr h;
+        if (!CreateDecompressor(5, IntPtr.Zero, out h)) throw new Exception("CreateDecompressor(LZMS) failed");
+        try {
+            UIntPtr need;
+            Decompress(h, packed, (UIntPtr)packed.Length, null, UIntPtr.Zero, out need);
+            if (need == UIntPtr.Zero) throw new Exception("Invalid LZMS stream");
+            byte[] outBuf = new byte[(int)need];
+            UIntPtr got;
+            if (!Decompress(h, packed, (UIntPtr)packed.Length, outBuf, need, out got) || got != need)
+                throw new Exception("LZMS Decompress failed");
+            return outBuf;
+        } finally {
+            CloseDecompressor(h);
+        }
+    }
+}
+'@
+    }
+    return [MeniscusVerifyLzms]::Expand($Bytes)
+}
+
 function Assert-MeniscusPayload([string]$Directory, [hashtable]$Hashes) {
-    # build.rs embeds two zlib streams. Check that the packed copies actually
-    # occur in Setup and expand to the scanned files, even with stale Cargo output.
+    # build.rs embeds one solid LZMS stream (`payload.lzms`) with a manifest (`payload.tsv`).
+    # Check that the exact packed stream occurs in Setup and each file expands to the scanned hash.
     # Latin-1 is a one-to-one byte mapping for an ordinal substring search on PS 5.
     $latin = [Text.Encoding]::GetEncoding(28591)
     $setup = $latin.GetString([IO.File]::ReadAllBytes((Join-Path $Directory 'Meniscus-Setup.exe')))
     $candidates = Get-ChildItem -LiteralPath (Join-Path $Directory 'build') -Directory -Filter 'setup-*'
-    foreach ($name in 'Meniscus.exe','meniscus_dialog.dll') {
-        $found = $false
-        foreach ($folder in $candidates) {
-            $path = Join-Path $folder.FullName "out\$name.z"
-            if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { continue }
-            $bytes = [IO.File]::ReadAllBytes($path)
-            if ($bytes.Length -le 6 -or $setup.IndexOf($latin.GetString($bytes), [StringComparison]::Ordinal) -lt 0) { continue }
-            # Skip the zlib header and checksum. Hash the uncompressed data directly.
-            $raw = [IO.MemoryStream]::new($bytes, 2, $bytes.Length - 6, $false)
-            $stream = [IO.Compression.DeflateStream]::new($raw, [IO.Compression.CompressionMode]::Decompress)
+    $verified = @{}
+    foreach ($folder in $candidates) {
+        $blobPath = Join-Path $folder.FullName 'out\payload.lzms'
+        $tsvPath = Join-Path $folder.FullName 'out\payload.tsv'
+        if (-not (Test-Path -LiteralPath $blobPath -PathType Leaf) -or -not (Test-Path -LiteralPath $tsvPath -PathType Leaf)) { continue }
+        $bytes = [IO.File]::ReadAllBytes($blobPath)
+        if ($bytes.Length -le 8 -or $setup.IndexOf($latin.GetString($bytes), [StringComparison]::Ordinal) -lt 0) { continue }
+        $expanded = Expand-MeniscusLzms $bytes
+        foreach ($line in Get-Content -LiteralPath $tsvPath) {
+            if (-not $line) { continue }
+            $parts = $line -split "`t"
+            $name = $parts[0]
+            if ($name -ne 'Meniscus.exe' -and $name -ne 'meniscus_dialog.dll') { continue }
+            $off = [int]$parts[1]
+            $len = [int]$parts[2]
+            if ($off -lt 0 -or $len -le 0 -or ($off + $len) -gt $expanded.Length) {
+                throw "Build held. Invalid payload bounds for $name."
+            }
+            $stream = [IO.MemoryStream]::new($expanded, $off, $len, $false)
             try { $digest = (Get-FileHash -Algorithm SHA256 -InputStream $stream -ErrorAction Stop).Hash }
-            finally { $stream.Dispose(); $raw.Dispose() }
+            finally { $stream.Dispose() }
             if ($digest -ne $Hashes[$name]) { throw "Build held. Installer contains a different $name." }
-            $found = $true
+            $verified[$name] = $true
         }
-        if (-not $found) { throw "Build held. Cannot verify $name inside the installer." }
+    }
+    foreach ($name in 'Meniscus.exe','meniscus_dialog.dll') {
+        if (-not $verified[$name]) { throw "Build held. Cannot verify $name inside the installer." }
     }
 }
 

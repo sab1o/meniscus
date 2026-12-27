@@ -10,6 +10,8 @@ use crate::config::Config;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::{LazyLock, Mutex};
+use std::time::SystemTime;
 use ui::ink::{Ink, Rgba, mixed};
 use ui::sketch::Sketch;
 use ui::{Rect, Side, Weight};
@@ -47,7 +49,7 @@ impl Key {
         let build = std::env::current_exe().and_then(std::fs::metadata).and_then(|m| m.modified()).ok();
         // SAFETY: a plain query.
         let drives = unsafe { GetLogicalDrives() };
-        (self.size, self.scale.to_bits(), self.dark, kind, self.view.list, self.view.by, self.view.down, build, drives, conf.accent, &conf.places, (conf.side, conf.pane)).hash(&mut h);
+        (self.size, self.scale.to_bits(), self.dark, kind, (self.view.list, self.view.by, self.view.down), build, drives, ui::say::now(), conf.accent, &conf.places, (conf.side, conf.pane)).hash(&mut h);
         place(&format!("{:016x}.frame", h.finish()))
     }
 }
@@ -218,10 +220,27 @@ fn filed<'a>(all: impl Iterator<Item = (&'a String, &'a Squeezed)>) -> Vec<u8> {
 
 /// The pictures of folders and of kinds of files, as they were last.
 pub fn faces() -> HashMap<String, Squeezed> {
+    static CACHE: LazyLock<Mutex<Option<(SystemTime, u64, Vec<u8>)>>> = LazyLock::new(|| Mutex::new(None));
     let read = || -> Option<HashMap<String, Squeezed>> {
-        let mut bytes = Vec::new();
-        std::fs::File::open(place("faces")?).ok()?.take(16 << 20).read_to_end(&mut bytes).ok()?;
-        unfiled(&bytes)
+        let path = place("faces")?;
+        let meta = std::fs::metadata(&path).ok()?;
+        let stamp = (meta.modified().ok()?, meta.len());
+        if let Ok(guard) = CACHE.lock()
+            && let Some((t, len, bytes)) = guard.as_ref()
+            && *t == stamp.0
+            && *len == stamp.1
+        {
+            return unfiled(bytes);
+        }
+        let mut bytes = Vec::with_capacity((stamp.1 as usize).min(16 << 20));
+        std::fs::File::open(path).ok()?.take(16 << 20).read_to_end(&mut bytes).ok()?;
+        let parsed = unfiled(&bytes);
+        if parsed.is_some()
+            && let Ok(mut guard) = CACHE.lock()
+        {
+            *guard = Some((stamp.0, stamp.1, bytes));
+        }
+        parsed
     };
     read().unwrap_or_default()
 }
@@ -289,6 +308,14 @@ fn within(r: Rect, round: f32, x: f32, y: f32) -> f32 {
 /// The page of our own that stands for files of this ending, as [`folder::sheet`] draws it: by the processor,
 /// so that the first picture has it and the page shows the very same.
 pub fn sheet(ext: &str, scale: f32) -> Option<Face> {
+    static SHEETS: LazyLock<Mutex<HashMap<(String, u32), Face>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+    let letters = ext.chars().take(4).collect::<String>().to_uppercase();
+    let key = (letters.clone(), scale.to_bits());
+    if let Ok(cache) = SHEETS.lock()
+        && let Some(hit) = cache.get(&key)
+    {
+        return Some(hit.clone());
+    }
     let px = (64.0 * scale).ceil().max(1.0) as u32;
     let all = px as f32;
     let page = Rect::around(ui::point(all / 2.0, all / 2.0), all * 0.74, all * 0.92);
@@ -305,7 +332,6 @@ pub fn sheet(ext: &str, scale: f32) -> Option<Face> {
         .collect();
     let s = Sketch::new((px, px), 1.0).ok()?;
     s.ground(&ground).ok()?;
-    let letters = ext.chars().take(4).collect::<String>().to_uppercase();
     s.text(Rect::new(page.x, page.y + page.h * 0.42, page.w, page.h * 0.44), &letters, (page.w * 0.27).max(7.0), Weight::Bold, Side::Middle, [0.22, 0.24, 0.28, 1.0]);
     let mut pixels = s.read()?;
     for (dot, (x, y)) in pixels.chunks_exact_mut(4).zip(dots()) {
@@ -313,7 +339,13 @@ pub fn sheet(ext: &str, scale: f32) -> Option<Face> {
         dot[3] = 255;
         dot.iter_mut().for_each(|c| *c = (f32::from(*c) * seen).round() as u8);
     }
-    Some((px, px, pixels))
+    let face = (px, px, pixels);
+    if let Ok(mut cache) = SHEETS.lock()
+        && cache.len() < 128
+    {
+        cache.insert(key, face.clone());
+    }
+    Some(face)
 }
 
 /// The arrow between two steps of the path, as `Icon::Right` ten high.
@@ -397,12 +429,13 @@ fn written(Ready(plate, s): Ready, key: &Key, conf: &Config, rows: Option<&[Row]
     // The tab, and the way here.
     let bar = page::crumbs_at(w);
     let steps = page::steps(path);
-    let widths: Vec<f32> = steps.iter().map(|p| page::crumb(s.width(&p.1, 15.0, Weight::Medium))).collect();
+    let long: Vec<f32> = steps.iter().enumerate().map(|(i, p)| s.width(&p.1, 15.0, if i + 1 == steps.len() { Weight::Bold } else { Weight::Medium })).collect();
+    let (from, widths) = page::crumbs_in(&long, bar.w);
     let mut x = bar.x + 9.0;
-    let places: Vec<(usize, Rect)> = (page::crumbs_from(&widths, bar.w)..steps.len())
+    let places: Vec<(usize, Rect)> = (from..steps.len())
         .map(|i| {
-            let c = Rect::new(x, bar.y + 6.0, widths[i].min(bar.right() - 9.0 - x).max(0.0), bar.h - 12.0);
-            x = c.right() + 16.0;
+            let c = Rect::new(x, bar.y + 6.0, widths[i], bar.h - 12.0);
+            x = c.right() + page::BETWEEN;
             (i, c)
         })
         .collect();

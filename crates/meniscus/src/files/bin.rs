@@ -1,7 +1,10 @@
 //! What lies in the Recycle Bin, read from the disk as Windows keeps it: every thing thrown away is a
 //! `$R…`, and a `$I…` beside it says what it was called, how large it was and when it went.
 
+mod throw;
+
 use super::folder::Row;
+pub use throw::throw;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use windows::Win32::Storage::FileSystem::{GetLogicalDrives, GetLongPathNameW};

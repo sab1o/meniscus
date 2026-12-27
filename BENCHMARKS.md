@@ -3,7 +3,7 @@
 What was measured, on which PC, and what it does not say. How: [benchmarks/methodology](benchmarks/methodology/README.md). Every run:
 [benchmarks/results](benchmarks/results). Yourself: [`dev\benchmark.ps1`](benchmarks/README.md#measure-it-yourself).
 
-**Everything here is of 1.0.0**, measured on 27 December 2026 with its build from two hours before the download, which since got its 51 languages. Five runs of each, every file compared afterwards.
+**[The race with RustyFiles and WinRust](#next-to-others) is of what comes after 1.0.1.** Everything else is of 1.0.0, measured on 27 December 2026 with its build from two hours before the download, which since got its 51 languages. Five runs of each, every file compared afterwards.
 
 One PC: Ryzen 7 9700X, 32 GB, one NVMe SSD with NTFS, Windows 11 build 26340, Defender on, balanced power plan.
 [All of it](benchmarks/results/2026-12-27-release-1.0.0/SUMMARY.md#the-pc).
@@ -98,6 +98,41 @@ number is claimed until they have run.
 
 ## Next to others
 
+All of them on our PC, with the same files, in turns, and every file compared afterwards. Medians of five to seven runs, after a warm-up.
+[Every run, and how each of them was started](benchmarks/results/2026-12-27-side-by-side/README.md).
+
+<!-- measured: race -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="media/race-dark.svg"><img src="media/race-light.svg" alt="All on the same PC, shorter is better. Open a folder of 1,000 files: Meniscus 158 ms; RustyFiles 259 ms. Open a folder of 100,000 files: Meniscus 160 ms; RustyFiles 263 ms. Copy 5,000 small files: Meniscus 755 ms; RustyFiles 783 ms; WinRust 1.52 s. Copy a project: Meniscus 495 ms; RustyFiles 572 ms; WinRust 812 ms. Pack 5,000 files into a ZIP: Meniscus 218 ms, 52 MB; RustyFiles 485 ms, 54 MB; WinRust 653 ms, 55 MB. Unpack 5,000 files: Meniscus 2.92 s; RustyFiles 3.06 s; WinRust 3.32 s." width="100%"></picture>
+<!-- /measured -->
+
+<!-- measured: raced -->
+| The same work, in turns | Meniscus | RustyFiles | WinRust | robocopy, tar | 7-Zip |
+|---|--:|--:|--:|--:|--:|
+| Open a folder of 1,000 files | **158 ms** | 259 ms |  |  |  |
+| Open a folder of 100,000 | **160 ms** | 263 ms |  |  |  |
+| Open one of 1,000, the program not running yet | **160 ms** | 298 ms |  |  |  |
+| Open one of 100,000, not running yet | **161 ms** | 295 ms |  |  |  |
+| Copy 5,000 files | **755 ms** | 783 ms | 1.52 s | 1.10 s |  |
+| Copy 10,000 files | **1.50 s** | 1.58 s | 3.07 s | 2.15 s |  |
+| Copy a project of 3,080 files | **495 ms** | 572 ms | 812 ms | 517 ms |  |
+| Copy 501 folders inside one another | 363 ms | 395 ms | 601 ms | **347 ms** |  |
+| Pack 5,000 files | **218 ms, 52 MB** | 485 ms, 54 MB | 653 ms, 55 MB |  | 1.81 s, 53 MB |
+| Pack 10,000 files | **137 ms, 15 MB** | 477 ms, 15 MB | 661 ms, 15 MB |  | 482 ms, 15 MB |
+| Pack one file of 256 MB, numbered lines | **430 ms, 101 MB** | 490 ms, 104 MB |  |  |  |
+| Pack one file of 256 MB, prose | **316 ms, 75 MB** | 652 ms, 73 MB |  |  |  |
+| Unpack 5,000 files | 2.92 s | 3.06 s | 3.32 s | **1.31 s** | 2.35 s |
+| Unpack 10,000 files | 5.03 s | 4.49 s | 5.17 s | **2.12 s** | 3.56 s |
+<!-- /measured -->
+
+- **Opening a folder** is timed on the screen: from starting the program with the folder until nine tenths of the names' letters are there as they
+  stay. Meniscus fades its window in, RustyFiles leaves that to Windows, and that is most of the difference.
+- **Copying and ZIP** are the engines of RustyFiles and WinRust, built from their sources and called without a window. WinRust's app was not run,
+  so its folders are not here.
+- **Where another is ahead:** `tar` and 7-Zip unpack many small files sooner than any of the three. RustyFiles unpacks 10,000 tiny ones a tenth sooner than we
+  do, and makes a smaller ZIP of a large file of prose. robocopy is a little ahead with folders inside one another.
+
+### What they publish themselves
+
 They measured on their PCs, we on ours, with other files and other clocks. So this is no ranking.
 
 <!-- measured: others -->
@@ -126,13 +161,13 @@ Smooth has no file manager, so there is no copying, ZIP or folder to compare.
 | [RustyFiles](https://github.com/gelenmedya/rustyfiles/blob/6719bdf08c334a9075b6f66750c884699fd2c145/README.md#L134-L240) 1.3.4, copy 10,000 small files | 1.0 s | between two drives; robocopy 1.0 s, Windows 17.0 s |
 | [RustyFiles](https://github.com/gelenmedya/rustyfiles/blob/7cdec182fe6048b9af208c92ac8c037f2c7962b0/README.md), unpack a ZIP of 10,000 files | 3.2 s | Windows' engine 26.2 s |
 | RustyFiles, copy one file of 4.3 GB | 1.53 s | between two drives; Windows 1.92 s, robocopy 1.66 s |
-| RustyFiles, open a folder of 1,000 | 52 ms | until the list stands still, with version 1.1.5 in the background |
+| RustyFiles, open a folder of 1,000 | 52 ms | until the list stands still, with version 1.1.5 in the background. On our PC the names could be read after 0.26 s |
 | RustyFiles, search | 0.38 s | until the screen stops changing, with version 0.4, over 3.6 million names |
 | RustyFiles, memory | 52 MB | one window, private working set |
 | [Smooth](https://github.com/fursonek/smooth/blob/54532c464760170e32c128003fa35e560bff170e/README.md) 0.5, memory | 25 to 36 MB | one screen; no file manager |
 | Smooth, processor at rest | 0.4 to 0.9 % of one core | with its readings of memory, processor and disks on the bar |
 
-Read on 2026-12-26. We ran none of these programs, so none of it is confirmed by us. WinRust calls its own figures one-off measurements that
+Read on 2026-12-26. These are their figures, not ours. WinRust calls its own figures one-off measurements that
 show orders of magnitude.
 
 What can be compared, and what cannot:
@@ -156,7 +191,7 @@ What can be compared, and what cannot:
 | The shell around it | dock, launcher, control center and more | dock, Start and desktop, partly experimental |
 | Colour tags, FTP and SFTP, treemap, format conversion | – | ✓ |
 | macOS and Linux | – | ✓ |
-| Languages | English | 49 |
+| Languages | 51 | 49 |
 
 [Smooth](https://github.com/fursonek/smooth) is a bar, Start, Alt+Tab and quick settings, also in Rust.
 
@@ -172,4 +207,4 @@ What can be compared, and what cannot:
 | Weather, to-do list, timer, AI plan limits on the bar | – | ✓ |
 | Screen readers | – | ✓ |
 | Download | 6.2 MB setup | **3.6 MB**, one file |
-| Languages | English | English, Polish |
+| Languages | 51 | English, Polish |

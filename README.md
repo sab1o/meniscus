@@ -95,19 +95,15 @@ Processes, services, startup and users, and a chart for every core, disk and gra
 
 ### Next to others
 
-How many times as fast as Windows each one is, on its own PC. The figures of [WinRust](https://github.com/HuhDept/WinRust) and
-[RustyFiles](https://github.com/gelenmedya/rustyfiles) are the ones they publish.
+[RustyFiles](https://github.com/gelenmedya/rustyfiles) and [WinRust](https://github.com/HuhDept/WinRust) did the same work on the same PC, in turns with ours.
 
-<!-- measured: ahead -->
-<picture><source media="(prefers-color-scheme: dark)" srcset="media/ahead-dark.svg"><img src="media/ahead-light.svg" alt="How many times as fast as what Windows has, each program on its own PC, longer is better. Find a file by its name: Meniscus 14,000×; WinRust 185×. Copy 5,000 small files: Meniscus 12×; WinRust 7.1×." width="100%"></picture>
+<!-- measured: race -->
+<picture><source media="(prefers-color-scheme: dark)" srcset="media/race-dark.svg"><img src="media/race-light.svg" alt="All on the same PC, shorter is better. Open a folder of 1,000 files: Meniscus 158 ms; RustyFiles 259 ms. Open a folder of 100,000 files: Meniscus 160 ms; RustyFiles 263 ms. Copy 5,000 small files: Meniscus 755 ms; RustyFiles 783 ms; WinRust 1.52 s. Copy a project: Meniscus 495 ms; RustyFiles 572 ms; WinRust 812 ms. Pack 5,000 files into a ZIP: Meniscus 218 ms, 52 MB; RustyFiles 485 ms, 54 MB; WinRust 653 ms, 55 MB. Unpack 5,000 files: Meniscus 2.92 s; RustyFiles 3.06 s; WinRust 3.32 s." width="100%"></picture>
 <!-- /measured -->
 
 <br>
 
-<!-- measured: behind -->
-RustyFiles is ahead at copying 10,000 files, 17× to our 11×, and unpacking a ZIP, 8.2× to our 5.5×. WinRust is ahead at packing one, 65× to our 45×. What the 45 ms of its search include, WinRust does not say.
-<!-- /measured -->
-[Every comparison, what each of them can do, and where the figures come from](BENCHMARKS.md#next-to-others).
+[All of it, where another is ahead, and what each of them can do](BENCHMARKS.md#next-to-others).
 
 ### At rest
 

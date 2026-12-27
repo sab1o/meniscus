@@ -108,22 +108,12 @@ fn shade(nx: f32, ny: f32, soft: f32) -> [f32; 4] {
     [clamp01(r), clamp01(gr), clamp01(b), tile_a]
 }
 
-/// Renders a single uncompressed 32-bit BGRA DIB icon frame (for .ico embedding).
-fn render_dib(size: u32) -> Vec<u8> {
+/// Renders top-down straight RGBA pixels (`size * size * 4` bytes) with premultiplied-safe supersampling.
+fn render_rgba(size: u32) -> Vec<u8> {
     let ss = if size <= 64 { 3u32 } else { 2u32 };
-    let mut dib = Vec::with_capacity(40 + (size * size * 4) as usize + ((size + 31) / 32 * 4 * size) as usize);
-    // BITMAPINFOHEADER (40 bytes)
-    dib.extend(40u32.to_le_bytes());
-    dib.extend(size.to_le_bytes());
-    dib.extend((size * 2).to_le_bytes()); // color + mask height
-    dib.extend(1u16.to_le_bytes()); // planes
-    dib.extend(32u16.to_le_bytes()); // bpp
-    dib.extend(0u32.to_le_bytes()); // BI_RGB
-    dib.extend((size * size * 4).to_le_bytes());
-    dib.extend([0u8; 16]);
-    // Bottom-up BGRA rows with premultiplied-safe averaging over supersamples.
     let inv = 1.0 / (ss * ss) as f32;
-    for py in (0..size).rev() {
+    let mut out = Vec::with_capacity((size * size * 4) as usize);
+    for py in 0..size {
         for px in 0..size {
             let mut sum = [0.0f32; 4];
             for sy in 0..ss {
@@ -139,18 +129,63 @@ fn render_dib(size: u32) -> Vec<u8> {
                 }
             }
             let a = (sum[3] * inv).clamp(0.0, 1.0);
-            let out = |c: f32| if a > 0.0 { (c * inv / a * 255.0).round().clamp(0.0, 255.0) as u8 } else { 0 };
-            dib.extend([out(sum[2]), out(sum[1]), out(sum[0]), (a * 255.0).round() as u8]);
+            let ch = |c: f32| if a > 0.0 { (c * inv / a * 255.0).round().clamp(0.0, 255.0) as u8 } else { 0 };
+            out.extend([ch(sum[0]), ch(sum[1]), ch(sum[2]), (a * 255.0).round() as u8]);
         }
     }
-    // Empty AND mask (32-bit alpha handles transparency).
-    let mask_stride = size.div_ceil(32) * 4;
-    dib.resize(dib.len() + (mask_stride * size) as usize, 0);
+    out
+}
+
+/// Renders a single uncompressed 32-bit BGRA DIB icon frame (for legacy small .ico sizes).
+fn render_dib(size: u32) -> Vec<u8> {
+    let rgba = render_rgba(size);
+    let stride = (size * 4) as usize;
+    let mask_stride = (size.div_ceil(32) * 4) as usize;
+    let mut dib = Vec::with_capacity(40 + rgba.len() + mask_stride * size as usize);
+    dib.extend(40u32.to_le_bytes());
+    dib.extend(size.to_le_bytes());
+    dib.extend((size * 2).to_le_bytes()); // color + mask height
+    dib.extend(1u16.to_le_bytes()); // planes
+    dib.extend(32u16.to_le_bytes()); // bpp
+    dib.extend(0u32.to_le_bytes()); // BI_RGB
+    dib.extend((size * size * 4).to_le_bytes());
+    dib.extend([0u8; 16]);
+    for py in (0..size as usize).rev() {
+        for px in rgba[py * stride..(py + 1) * stride].chunks_exact(4) {
+            dib.extend([px[2], px[1], px[0], px[3]]);
+        }
+    }
+    dib.resize(dib.len() + mask_stride * size as usize, 0);
     dib
 }
 
+/// The larger ones as PNG: a tenth of the size, and Windows reads them as well.
+fn render_png(size: u32) -> Vec<u8> {
+    use std::io::Write;
+    let rgba = render_rgba(size);
+    let row = (size * 4) as usize;
+    let mut packed = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
+    for y in 0..size as usize {
+        // Each dot told by what it differs from the one above it.
+        let told: Vec<u8> = (y * row..(y + 1) * row).map(|i| rgba[i].wrapping_sub(if y > 0 { rgba[i - row] } else { 0 })).collect();
+        packed.write_all(&[2]).and_then(|()| packed.write_all(&told)).expect("pack the icon");
+    }
+    let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
+    // Eight bits for each of four colours.
+    let head = [&size.to_be_bytes()[..], &size.to_be_bytes(), &[8, 6, 0, 0, 0]].concat();
+    for (kind, data) in [(b"IHDR", head), (b"IDAT", packed.finish().expect("pack the icon")), (b"IEND", Vec::new())] {
+        let part = [&kind[..], &data].concat();
+        let mut sum = flate2::Crc::new();
+        sum.update(&part);
+        png.extend((data.len() as u32).to_be_bytes());
+        png.extend(part);
+        png.extend(sum.sum().to_be_bytes());
+    }
+    png
+}
+
 fn write_ico(path: &std::path::Path) {
-    let frames: Vec<(u32, Vec<u8>)> = SIZES.iter().map(|&s| (s, render_dib(s))).collect();
+    let frames: Vec<(u32, Vec<u8>)> = SIZES.iter().map(|&s| (s, if s >= 48 { render_png(s) } else { render_dib(s) })).collect();
     let mut ico = Vec::new();
     ico.extend(0u16.to_le_bytes()); // reserved
     ico.extend(1u16.to_le_bytes()); // ICO type

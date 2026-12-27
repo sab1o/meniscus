@@ -21,7 +21,7 @@ use ui::{Icon, Ui};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::Storage::FileSystem::SearchPathW;
-use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
+use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
 use windows::Win32::UI::Shell::{FOLDERID_Desktop, FOLDERID_Documents, FOLDERID_Downloads, FOLDERID_Music, FOLDERID_Pictures, FOLDERID_Videos};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{HSTRING, PCWSTR, w};
@@ -92,9 +92,15 @@ struct File {
     time: u32,
 }
 
+#[derive(Clone)]
+enum Pic {
+    Raw(shelldata::Image),
+    Premul(u32, u32, Vec<u8>),
+}
+
 struct Hit {
     found: seek::Hit,
-    icon: Option<shelldata::Image>,
+    icon: Option<Pic>,
 }
 
 struct Page {
@@ -396,7 +402,10 @@ impl Find {
         if turn != self.turn {
             return;
         }
-        let picture = |i: shelldata::Image| ui.paint.picture(i.width, i.height, &i.to_premultiplied_bgra()).ok();
+        let picture = |i: Pic| match i {
+            Pic::Raw(i) => ui.paint.picture(i.width, i.height, &i.to_premultiplied_bgra()).ok(),
+            Pic::Premul(w, h, px) => ui.paint.picture(w, h, &px).ok(),
+        };
         let clock = seek::Clock::now();
         let dated = seek::Query::new(&self.query, clock).dated();
         let files = hits.into_iter().map(|h| {
@@ -410,7 +419,7 @@ impl Find {
 
     /// For pictures: files as the thread would bring them, made up, each with the icon of a file like it.
     pub fn pretend(&mut self, ui: &Ui, found: Vec<(seek::Hit, PathBuf)>) {
-        let hits = found.into_iter().map(|(found, like)| Hit { found, icon: shelldata::icons::icon_for_path(&like.to_string_lossy(), ICON_PX) }).collect();
+        let hits = found.into_iter().map(|(found, like)| Hit { found, icon: shelldata::icons::icon_for_path(&like.to_string_lossy(), ICON_PX).map(Pic::Raw) }).collect();
         if let Ok(mut f) = FOUND.lock() {
             *f = Some((self.turn, hits));
         }
@@ -657,8 +666,6 @@ pub(crate) fn command(q: &str) -> Option<(String, Option<String>)> {
 }
 
 fn work(rx: &Receiver<(u64, String)>, to: isize, live: &AtomicU64) {
-    // SAFETY: COM for the icons, for as long as this thread lives.
-    let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
     PAGES.get_or_init(pages);
     let post = |turn, hits| {
         if let Ok(mut f) = FOUND.lock() {
@@ -675,7 +682,10 @@ fn work(rx: &Receiver<(u64, String)>, to: isize, live: &AtomicU64) {
             None => rx.recv_timeout(DOZE).or_else(|e| match e {
                 RecvTimeoutError::Disconnected => Err(e),
                 RecvTimeoutError::Timeout => {
-                    if names::doze() {
+                    let had_icons = !asked.icons.is_empty();
+                    asked.icons.clear();
+                    asked.icons.shrink_to_fit();
+                    if names::doze() || had_icons {
                         crate::lean::aside();
                     }
                     rx.recv().map_err(|_| RecvTimeoutError::Disconnected)
@@ -706,10 +716,11 @@ fn work(rx: &Receiver<(u64, String)>, to: isize, live: &AtomicU64) {
         }
         // The names at once, with the icons that are there; the others follow.
         let paths: Vec<String> = found.iter().map(|h| h.path.clone()).collect();
-        let kinds: Vec<String> = paths.iter().map(|p| kind(p)).collect();
-        let all = |icons: Vec<Option<shelldata::Image>>| found.iter().cloned().zip(icons).map(|(found, icon)| Hit { found, icon }).collect::<Vec<_>>();
+        let dirs: Vec<bool> = found.iter().map(|h| h.dir).collect();
+        let kinds: Vec<String> = paths.iter().zip(&dirs).map(|(p, &d)| if d { "folder".into() } else { kind(p) }).collect();
+        let all = |icons: Vec<Option<Pic>>| found.iter().cloned().zip(icons).map(|(found, icon)| Hit { found, icon }).collect::<Vec<_>>();
         let have = asked.have(&kinds);
-        let missing = have.iter().any(Option::is_none);
+        let missing = have.iter().zip(&kinds).any(|(h, k)| h.is_none() && !k.is_empty() && !crate::files::folder::bare(k));
         post(turn, all(have));
         if missing && !newer() {
             asked.fetch(&kinds, &paths);
@@ -725,32 +736,41 @@ fn pages() -> Vec<Page> {
 /// The icons that were shown last.
 #[derive(Default)]
 struct Asked {
-    icons: Vec<(String, shelldata::Image)>,
+    icons: Vec<(String, Pic)>,
 }
 
 impl Asked {
-    fn have(&self, kinds: &[String]) -> Vec<Option<shelldata::Image>> {
+    fn have(&self, kinds: &[String]) -> Vec<Option<Pic>> {
         kinds.iter().map(|k| self.icons.iter().find(|i| i.0 == *k).map(|i| i.1.clone())).collect()
     }
 
-    /// Files of one kind have one icon: it is fetched once. The others are fetched side by side.
+    /// Files of one kind have one icon: first checked in `first::faces()` (zero shell DLLs in the dock),
+    /// skipping bare extensions drawn by `folder::sheet`; any remaining icons are fetched out-of-process.
     fn fetch(&mut self, kinds: &[String], paths: &[String]) {
         let mut seen = HashSet::new();
-        let missing: Vec<(&String, &String)> = kinds.iter().zip(paths).filter(|(k, _)| !self.icons.iter().any(|i| i.0 == **k) && seen.insert(*k)).collect();
-        let fetch = |path: &str| {
-            // SAFETY: COM of this short thread, balanced below.
-            let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
-            let icon = shelldata::icons::icon_for_path(path, ICON_PX);
-            if com {
-                // SAFETY: as above.
-                unsafe { CoUninitialize() };
+        let missing: Vec<(&String, &String)> = kinds
+            .iter()
+            .zip(paths)
+            .filter(|(k, _)| !k.is_empty() && !crate::files::folder::bare(k) && !self.icons.iter().any(|i| i.0 == **k) && seen.insert(*k))
+            .collect();
+        let mut new: Vec<(String, Pic)> = Vec::new();
+        let mut need: Vec<(&String, &str)> = Vec::new();
+        for (k, p) in missing {
+            let cache_key = if k == "folder" { "folder".to_string() } else if !k.contains('\\') { format!(".{k}") } else { k.clone() };
+            if let Some((w, h, px)) = crate::files::cached_face(&cache_key) {
+                new.push((k.clone(), Pic::Premul(w, h, px)));
+            } else {
+                need.push((k, p.as_str()));
             }
-            icon
-        };
-        let new: Vec<_> = std::thread::scope(|s| {
-            let all: Vec<_> = missing.iter().map(|(k, p)| (*k, s.spawn(|| fetch(p)))).collect();
-            all.into_iter().filter_map(|(k, t)| Some((k.clone(), t.join().ok()??))).collect()
-        });
+        }
+        if !need.is_empty() {
+            let need_paths: Vec<&str> = need.iter().map(|(_, p)| *p).collect();
+            for ((k, _), img) in need.into_iter().zip(crate::art::file_icons(&need_paths, ICON_PX)) {
+                if let Some(img) = img {
+                    new.push((k.clone(), Pic::Raw(img)));
+                }
+            }
+        }
         // The oldest go: there is room for a few pages of results.
         self.icons.splice(..(self.icons.len() + new.len()).saturating_sub(24).min(self.icons.len()), []);
         self.icons.extend(new);

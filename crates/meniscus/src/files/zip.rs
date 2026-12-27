@@ -2,11 +2,12 @@
 //! Windows falls over names with letters of another language. It does read the other kinds.
 
 pub mod inside;
+mod joined;
 mod other;
 
 use super::folder::{Got, Post};
 use crate::job::{self, Counted, Job};
-use flate2::{Compression, CrcWriter, read::DeflateDecoder, write::DeflateEncoder};
+use flate2::{CrcWriter, read::DeflateDecoder};
 use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io::{BufReader, BufWriter, Error, Read, Result, Seek, SeekFrom, Write};
@@ -145,16 +146,23 @@ fn n64(v: &mut Vec<u8>, all: &[u64]) {
 }
 
 impl<W: Write + Seek> Writer<W> {
-    /// Before its contents, and once more when their size is known. Always with room for large sizes.
     fn local(&mut self, e: &Entry) -> Result<()> {
+        self.header(e, e.size > SMALL || e.packed >= u64::from(FULL))
+    }
+
+    /// Streamed entries need room to patch both sizes. Buffered entries already know them.
+    fn header(&mut self, e: &Entry, streamed: bool) -> Result<()> {
         let mut v = Vec::with_capacity(64 + e.name.len());
         n32(&mut v, &[LOCAL]);
-        n16(&mut v, &[45, UTF8, e.how, e.when.1, e.when.0]);
-        n32(&mut v, &[e.crc, FULL, FULL]);
-        n16(&mut v, &[e.name.len() as u16, 20]);
+        n16(&mut v, &[if streamed { 45 } else { 20 }, UTF8, e.how, e.when.1, e.when.0]);
+        n32(&mut v, &[e.crc]);
+        n32(&mut v, &if streamed { [FULL, FULL] } else { [e.packed as u32, e.size as u32] });
+        n16(&mut v, &[e.name.len() as u16, if streamed { 20 } else { 0 }]);
         v.extend(e.name.as_bytes());
-        n16(&mut v, &[1, 16]);
-        n64(&mut v, &[e.size, e.packed]);
+        if streamed {
+            n16(&mut v, &[1, 16]);
+            n64(&mut v, &[e.size, e.packed]);
+        }
         self.out.write_all(&v)
     }
 
@@ -178,13 +186,13 @@ impl<W: Write + Seek> Writer<W> {
     fn large(&mut self, name: String, file: File) -> Result<()> {
         let at = self.out.stream_position()?;
         let mut e = Entry { how: how(&name), name, crc: 0, packed: 0, size: 0, at, when: dos(file.metadata()?.modified().unwrap_or(SystemTime::UNIX_EPOCH)), dir: false };
-        self.local(&e)?;
+        self.header(&e, true)?;
         let start = self.out.stream_position()?;
-        (e.size, e.crc) = if e.how == 0 { squeeze(file, 0, &mut self.out)? } else { spread(file, &mut self.out)? };
+        (e.size, e.crc) = if e.how == 0 { store(file, &mut self.out)? } else { spread(file, &mut self.out)? };
         let end = self.out.stream_position()?;
         e.packed = end - start;
         self.out.seek(SeekFrom::Start(at))?;
-        self.local(&e)?;
+        self.header(&e, true)?;
         self.out.seek(SeekFrom::Start(end))?;
         self.list.push(e);
         Ok(())
@@ -195,18 +203,30 @@ impl<W: Write + Seek> Writer<W> {
         for e in &self.list {
             let mut v = Vec::with_capacity(80 + e.name.len());
             n32(&mut v, &[CENTRAL]);
-            n16(&mut v, &[45, 45, UTF8, e.how, e.when.1, e.when.0]);
-            n32(&mut v, &[e.crc, FULL, FULL]);
-            n16(&mut v, &[e.name.len() as u16, 28, 0, 0, 0]);
-            n32(&mut v, &[if e.dir { 0x10 } else { 0x20 }, FULL]);
+            let big = e.size > SMALL || e.packed >= u64::from(FULL) || e.at >= u64::from(FULL);
+            n16(&mut v, &[45, if big { 45 } else { 20 }, UTF8, e.how, e.when.1, e.when.0]);
+            n32(&mut v, &[e.crc]);
+            n32(&mut v, &if big { [FULL, FULL] } else { [e.packed as u32, e.size as u32] });
+            n16(&mut v, &[e.name.len() as u16, if big { 28 } else { 0 }, 0, 0, 0]);
+            n32(&mut v, &[if e.dir { 0x10 } else { 0x20 }, if big { FULL } else { e.at as u32 }]);
             v.extend(e.name.as_bytes());
-            n16(&mut v, &[1, 24]);
-            n64(&mut v, &[e.size, e.packed, e.at]);
+            if big {
+                n16(&mut v, &[1, 24]);
+                n64(&mut v, &[e.size, e.packed, e.at]);
+            }
             self.out.write_all(&v)?;
         }
         let end = self.out.stream_position()?;
         let n = self.list.len() as u64;
         let mut v = Vec::new();
+        if n < u64::from(u16::MAX) && end < u64::from(FULL) {
+            n32(&mut v, &[END]);
+            n16(&mut v, &[0, 0, n as u16, n as u16]);
+            n32(&mut v, &[(end - start) as u32, start as u32]);
+            n16(&mut v, &[0]);
+            self.out.write_all(&v)?;
+            return self.out.flush();
+        }
         n32(&mut v, &[END64]);
         n64(&mut v, &[44]);
         n16(&mut v, &[45, 45]);
@@ -230,8 +250,10 @@ fn how(name: &str) -> u16 {
     if packed { 0 } else { 8 }
 }
 
-/// Much smaller than the lightest level in nearly the same time. The next ones take far longer for little.
-const LEVEL: u32 = 2;
+/// libdeflate's usual level, for all files. See `benchmarks/methodology/zip.md`.
+fn compressor() -> libdeflater::Compressor {
+    libdeflater::Compressor::new(libdeflater::CompressionLvl::default())
+}
 
 /// So much of a large file is packed by itself.
 const PART: usize = 1 << 20;
@@ -246,23 +268,14 @@ struct Part {
 }
 
 impl Part {
-    fn pack(&mut self, with: &mut flate2::Compress) -> Result<()> {
-        use flate2::{FlushCompress, Status};
+    fn pack(&mut self, with: &mut libdeflater::Compressor, joiner: &mut joined::Joiner) -> Result<()> {
         self.sum = flate2::Crc::new();
         self.sum.update(&self.plain);
-        self.packed.clear();
-        with.reset();
+        self.packed.resize(with.deflate_compress_bound(self.plain.len()), 0);
+        let n = with.deflate_compress(&self.plain, &mut self.packed).map_err(|_| wrong("not packed"))?;
+        self.packed.truncate(n);
         // Each but the last ends on a whole byte, so that the next one can follow it as if one had packed them all.
-        let how = if self.last { FlushCompress::Finish } else { FlushCompress::Sync };
-        loop {
-            self.packed.reserve(self.plain.len() / 2 + 1024);
-            let read = with.total_in() as usize;
-            let end = with.compress_vec(&self.plain[read..], &mut self.packed, how).map_err(|_| wrong("not packed"))?;
-            let room = self.packed.len() < self.packed.capacity();
-            if end == Status::StreamEnd || !self.last && room && with.total_in() as usize == self.plain.len() {
-                return Ok(());
-            }
-        }
+        if self.last { Ok(()) } else { joiner.open(&mut self.packed).ok_or_else(|| wrong("not packed")) }
     }
 }
 
@@ -294,9 +307,9 @@ fn spread(from: impl Read + Send, out: &mut impl Write) -> Result<(u64, u32)> {
         for _ in 0..threads {
             let (send, next) = (send.clone(), &next);
             s.spawn(move || {
-                let mut with = flate2::Compress::new(Compression::new(LEVEL), false);
+                let (mut with, mut joiner) = (compressor(), joined::Joiner::default());
                 while let Some((i, part)) = next() {
-                    let part = part.and_then(|mut p| p.pack(&mut with).map(|()| p));
+                    let part = part.and_then(|mut p| p.pack(&mut with, &mut joiner).map(|()| p));
                     if send.send((i, part)).is_err() {
                         break;
                     }
@@ -329,17 +342,10 @@ fn spread(from: impl Read + Send, out: &mut impl Write) -> Result<(u64, u32)> {
     })
 }
 
-/// Everything of `from` into `out`. Gives how much there was, and its sum.
-fn squeeze(mut from: impl Read, how: u16, out: &mut impl Write) -> Result<(u64, u32)> {
-    if how == 0 {
-        let mut sum = CrcWriter::new(out);
-        return Ok((copy(&mut from, &mut sum)?, sum.crc().sum()));
-    }
-    let mut sum = CrcWriter::new(DeflateEncoder::new(out, Compression::new(LEVEL)));
-    let size = copy(&mut from, &mut sum)?;
-    let crc = sum.crc().sum();
-    sum.into_inner().finish()?;
-    Ok((size, crc))
+/// Everything of `from` into `out`, as it is. Gives how much there was, and its sum.
+fn store(mut from: impl Read, out: &mut impl Write) -> Result<(u64, u32)> {
+    let mut sum = CrcWriter::new(out);
+    Ok((copy(&mut from, &mut sum)?, sum.crc().sum()))
 }
 
 fn copy(from: &mut impl Read, to: &mut impl Write) -> Result<u64> {
@@ -435,7 +441,7 @@ impl Packer {
         self.room.wait_while(self.hold(), |s| full(s)).unwrap_or_else(|e| e.into_inner())
     }
 
-    fn squeezed(&self, i: usize, path: &Path, name: &str) -> Result<Ready> {
+    fn squeezed(&self, i: usize, path: &Path, name: &str, codec: &mut Option<libdeflater::Compressor>) -> Result<Ready> {
         let file = File::open(path)?;
         let meta = file.metadata()?;
         let len = meta.len();
@@ -444,13 +450,29 @@ impl Packer {
         }
         // The one that is written next waits for nobody.
         self.wait(|s| s.held + len > HELD && s.written < i).held += len;
-        let (how, mut bytes) = (how(name), Vec::with_capacity(len as usize + 64));
-        let (size, crc) = squeeze(file, how, &mut bytes)?;
+        let mut bytes = Vec::with_capacity(len as usize);
+        // Of one that is being written to, as a log, what was there when it was opened, or less.
+        Counted(file).take(len).read_to_end(&mut bytes)?;
+        let size = bytes.len() as u64;
+        let crc = libdeflater::crc32(&bytes);
+        let mut method = 0;
+        if size > 8 && how(name) == 8 {
+            // A bounded destination turns incompressible data into a stored entry.
+            // Keep the match tables for the lifetime of the worker.
+            let deflate = codec.get_or_insert_with(compressor);
+            let mut packed = vec![0; bytes.len() - 1];
+            if let Ok(n) = deflate.deflate_compress(&bytes, &mut packed) {
+                packed.truncate(n);
+                bytes = packed;
+                method = 8;
+            }
+        }
         let when = dos(meta.modified().unwrap_or(SystemTime::UNIX_EPOCH));
-        Ok(Ready::Whole(Packed { how, crc, size, when, bytes }, len))
+        Ok(Ready::Whole(Packed { how: method, crc, size, when, bytes }, len))
     }
 
     fn work(&self, items: &[Item]) {
+        let mut codec = None;
         loop {
             let mut s = self.wait(|s| s.next < items.len() && s.next >= s.written.saturating_add(AHEAD));
             let i = s.next;
@@ -458,7 +480,7 @@ impl Packer {
             s.next += 1;
             drop(s);
             if let Item::File(path, name) = item {
-                let ready = self.squeezed(i, path, name);
+                let ready = self.squeezed(i, path, name, &mut codec);
                 self.hold().ready.insert(i, ready);
                 self.done.notify_one();
             }
@@ -774,12 +796,12 @@ const AT_ONCE: u64 = 8 << 20;
 struct Bench {
     packed: Vec<u8>,
     out: Vec<u8>,
-    inflate: flate2::Decompress,
+    inflate: libdeflater::Decompressor,
 }
 
 impl Bench {
     fn new() -> Self {
-        Self { packed: Vec::new(), out: Vec::new(), inflate: flate2::Decompress::new(false) }
+        Self { packed: Vec::new(), out: Vec::new(), inflate: libdeflater::Decompressor::new() }
     }
 
     /// The whole of a small entry, from where `f` stands. No more of it than was said.
@@ -789,26 +811,18 @@ impl Bench {
         if e.how == 0 {
             std::mem::swap(&mut self.packed, &mut self.out);
         } else {
-            self.out.clear();
-            // One more than was said, to see that there is no more.
-            self.out.reserve(e.size as usize + 1);
-            self.inflate.reset(false);
-            let end = self.inflate.decompress_vec(&self.packed, &mut self.out, flate2::FlushDecompress::Finish).map_err(|_| wrong("damaged"))?;
-            if end != flate2::Status::StreamEnd {
-                return Err(wrong("damaged"));
-            }
+            self.out.resize(e.size as usize + 1, 0);
+            let n = self.inflate.deflate_decompress(&self.packed, &mut self.out).map_err(|_| wrong("damaged"))?;
+            self.out.truncate(n);
         }
-        let mut sum = flate2::Crc::new();
-        sum.update(&self.out);
-        if self.out.len() as u64 != e.size || sum.sum() != e.crc {
+        if self.out.len() as u64 != e.size || libdeflater::crc32(&self.out) != e.crc {
             return Err(wrong("damaged"));
         }
         job::did(e.size)
     }
 }
 
-/// Writes one file, no more of it than was said. It is left open for `finish`.
-fn take(f: &mut File, e: &Entry, to: &Path, bench: &mut Bench) -> Result<File> {
+fn seek_data(f: &mut File, e: &Entry) -> Result<()> {
     f.seek(SeekFrom::Start(e.at))?;
     let mut head = [0; 30];
     f.read_exact(&mut head)?;
@@ -819,6 +833,12 @@ fn take(f: &mut File, e: &Entry, to: &Path, bench: &mut Bench) -> Result<File> {
     if !matches!(e.how, 0 | 8) {
         return Err(wrong("packed in another way"));
     }
+    Ok(())
+}
+
+/// Writes one file, no more of it than was said. It is left open for `finish`.
+fn take(f: &mut File, e: &Entry, to: &Path, bench: &mut Bench) -> Result<File> {
+    seek_data(f, e)?;
     if e.size <= AT_ONCE && e.packed <= AT_ONCE * 2 {
         bench.whole(f, e)?;
         let mut out = File::options().write(true).create_new(true).open(to)?;
@@ -1140,9 +1160,22 @@ pub fn into(zip: &Path, to: &Path) -> Result<()> {
 }
 
 #[cfg(test)]
+mod hard_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// The test's folder goes. What was just written may still be looked at by the antivirus for a moment; a file that we
+    /// left open would stay in use, and fail here.
+    fn gone(dir: impl AsRef<Path>) {
+        let start = std::time::Instant::now();
+        while let Err(e) = std::fs::remove_dir_all(&dir) {
+            assert!(e.raw_os_error() == Some(32) && start.elapsed() < Duration::from_secs(2), "{e}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
 
     fn dir(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("meniscus-{name}-{}", std::process::id()));
@@ -1167,6 +1200,10 @@ mod tests {
             one.read_to_end(&mut again).unwrap();
             assert!(again == plain, "{size}");
             assert_eq!(one.total_in(), packed.len() as u64);
+            // And by the library that most others read with.
+            let mut room = vec![0; size + 1];
+            assert_eq!(libdeflater::Decompressor::new().deflate_decompress(&packed, &mut room).unwrap(), size);
+            assert!(room[..size] == plain, "{size}");
             let mut whole = flate2::Crc::new();
             whole.update(&plain);
             assert_eq!((long, sum), (size as u64, whole.sum()));
@@ -1207,7 +1244,36 @@ mod tests {
         w.finish().unwrap();
         assert_eq!(unzip(&zip, &to).unwrap_err().kind(), std::io::ErrorKind::StorageFull);
         assert_eq!(std::fs::read_dir(&to).unwrap().count(), 0);
-        std::fs::remove_dir_all(dir).unwrap();
+        gone(dir);
+    }
+
+    #[test]
+    fn a_batch_keeps_times_and_a_bad_last_crc_leaves_no_output() {
+        let dir = dir("zip-batch");
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_500_000_000);
+        for bad in [false, true] {
+            let zip = dir.join(if bad { "bad.zip" } else { "good.zip" });
+            let mut w = Writer { out: File::create_new(&zip).unwrap(), list: Vec::new() };
+            for i in 0..260 {
+                let bytes = vec![i as u8; i * 5];
+                let crc = libdeflater::crc32(&bytes) ^ u32::from(bad && i == 259);
+                w.whole(format!("folder/file {i}.txt"), Packed { how: 0, crc, size: bytes.len() as u64, when: dos(old), bytes }).unwrap();
+            }
+            w.finish().unwrap();
+            let result = unpack(&zip.to_string_lossy());
+            if bad {
+                assert!(result.is_err());
+                assert!(!dir.join("bad").exists());
+            } else {
+                let to = result.unwrap();
+                for i in 0..260 {
+                    let file = to.join(format!("folder/file {i}.txt"));
+                    assert_eq!(std::fs::read(&file).unwrap(), vec![i as u8; i * 5]);
+                    assert_eq!(file.metadata().unwrap().modified().unwrap(), old);
+                }
+            }
+        }
+        gone(dir);
     }
 
     #[test]
@@ -1243,7 +1309,7 @@ mod tests {
         std::fs::write(dir.join("bad.zip"), bytes).unwrap();
         assert!(unpack(&dir.join("bad.zip").to_string_lossy()).is_err());
         assert!(!dir.join("bad").exists());
-        std::fs::remove_dir_all(dir).unwrap();
+        gone(dir);
     }
 
     /// Every kind that can be made comes out again, right here, and never over what is there.
@@ -1296,7 +1362,7 @@ mod tests {
         assert!(Source::of(&bad).unwrap().loose(&to).is_err());
         assert_eq!(there(), before);
         assert_eq!((ended("a.b", 1), ended("a.TAR.GZ", 0), ended("a.zip", 2)), ("a.b.7z".into(), "a.TAR.GZ".into(), "a.zip".into()));
-        std::fs::remove_dir_all(dir).unwrap();
+        gone(dir);
     }
 
     /// More files than wait at once, some too large for memory, and one that cannot be read.
@@ -1347,7 +1413,7 @@ mod tests {
         let locked = File::options().read(true).share_mode(0).open(from.join("300.txt")).unwrap();
         assert!(pack(&all).is_err() && !dir.join("in.zip").exists());
         drop(locked);
-        std::fs::remove_dir_all(dir).unwrap();
+        gone(dir);
     }
 
     /// Packs the folder in MENISCUS_PACK: `cargo test -- --ignored --nocapture packing`.
@@ -1418,7 +1484,7 @@ mod tests {
                                 let c = Instant::now();
                                 drop(f);
                                 let d = Instant::now();
-                                squeeze(&v[..], 8, &mut Vec::new()).unwrap();
+                                compressor().deflate_compress(&v, &mut vec![0; v.len() + 1024]).unwrap();
                                 let e = Instant::now();
                                 for (to, took) in all.iter_mut().zip([b - a, c - b, d - c, e - d]) {
                                     *to += took;
@@ -1434,7 +1500,7 @@ mod tests {
                 println!("{round} {threads} threads: list {list:.0?}, rest {:.0?}; each: open, read, close, squeeze {:.0?}", t.elapsed(), sums.lock().unwrap());
             }
         }
-        std::fs::remove_dir_all(top).unwrap();
+        gone(top);
     }
 
     /// 5,000 files of 160 MB made up here, in and out again:
@@ -1472,7 +1538,7 @@ mod tests {
                 let t = std::time::Instant::now();
                 let out = unpack(&archive.to_string_lossy()).unwrap();
                 took.push(t.elapsed());
-                std::fs::remove_dir_all(out).unwrap();
+                gone(out);
             }
             took.sort();
             println!("unpack {kind}, mark {marked}: median {:.2?} of {took:.2?}", took[1]);
@@ -1487,13 +1553,13 @@ mod tests {
             let out = unpack(&zip.to_string_lossy()).unwrap();
             unpacked.push(t.elapsed());
             println!("{} bytes", zip.metadata().unwrap().len());
-            std::fs::remove_dir_all(out).unwrap();
+            gone(out);
             std::fs::remove_file(zip).unwrap();
         }
         packed.sort();
         unpacked.sort();
         println!("pack: median {:.2?} of {packed:.2?}\nunpack: median {:.2?} of {unpacked:.2?}", packed[1], unpacked[1]);
-        std::fs::remove_dir_all(top).unwrap();
+        gone(top);
     }
 
     /// What making 5,000 empty files takes by how they are called and where they lie.
@@ -1562,7 +1628,7 @@ mod tests {
                 println!("filled, a folder each {own}, {threads} threads: {:.2?}", t.elapsed());
             }
         }
-        std::fs::remove_dir_all(top).unwrap();
+        gone(top);
     }
 
     /// Where the time of making 5,000 small files goes.
@@ -1618,7 +1684,7 @@ mod tests {
             });
             println!(".{ext} {threads} threads: {:.2?}; each: create, write, date, close {:.2?}", t.elapsed(), sums.lock().unwrap());
         }
-        std::fs::remove_dir_all(top).unwrap();
+        gone(top);
     }
 
     /// The other kinds: small files are made behind the unpacking, large ones as they come; the
@@ -1715,7 +1781,7 @@ mod tests {
             took.sort();
             println!("{name}: median {:.2?} of {took:.2?}", took[2]);
         }
-        std::fs::remove_dir_all(top).unwrap();
+        gone(top);
     }
 
     #[test]
@@ -1751,7 +1817,7 @@ mod tests {
                         let start = std::time::Instant::now();
                         let to = unpack(&zip.to_string_lossy()).unwrap();
                         let t = start.elapsed();
-                        std::fs::remove_dir_all(to).unwrap();
+                        gone(to);
                         t
                     })
                     .collect();
@@ -1773,7 +1839,7 @@ mod tests {
             println!("{name} by Windows' tar: median {:.2?} ({:.2?}..{:.2?})", took[1], took[0], took[2]);
             std::fs::remove_file(zip).unwrap();
         }
-        std::fs::remove_dir_all(top).unwrap();
+        gone(top);
     }
 
     #[test]

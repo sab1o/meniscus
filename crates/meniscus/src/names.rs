@@ -58,19 +58,20 @@ fn found<R>(index: &Index, what: impl FnOnce(&Index) -> R) -> R {
     out
 }
 
-/// Nobody searched for a moment. The index stays, so that the next question only takes in what changed: opened
-/// anew it takes 5 MB and 15 ms, used again hardly any. For one that was due to be written anew the new one is
-/// opened now, while nobody waits. True when that was so.
+/// Nobody searched for a moment. Because reopening the mapped index now takes ~0.1 ms, let go of the
+/// mapping, change maps and worker pool at rest so idle commit and thread count drop back to zero.
+/// True when an index was held and released.
 pub fn doze() -> bool {
-    let mut slot = INDEX.lock().unwrap_or_else(|e| e.into_inner());
-    let old = slot.as_ref().is_some_and(Index::old);
-    if old {
-        // First: a file that is in use cannot be tidied away.
-        *slot = None;
-        *slot = Index::open();
-        *TAKEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    let had = INDEX.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(index) = had {
+        if index.old() {
+            write();
+        }
+        drop(index);
+        render::settle();
+        return true;
     }
-    old
+    false
 }
 
 /// Nobody searches any more: nothing is held on to.

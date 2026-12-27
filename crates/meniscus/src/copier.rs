@@ -5,16 +5,16 @@
 
 use crate::fileops::{Way, why};
 use crate::job::Job;
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ffi::c_void;
+use std::ffi::{OsString, c_void};
 use std::fs::{self, File, FileTimes, Metadata};
 use std::io::{Error, ErrorKind, Result};
 use std::os::windows::fs::{FileTimesExt, MetadataExt, OpenOptionsExt};
 use std::os::windows::io::AsRawHandle;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
-use std::sync::{Arc, Barrier, Mutex, OnceLock};
+use std::sync::atomic::{AtomicUsize, Ordering::{AcqRel, Relaxed}};
+use std::sync::{Arc, Condvar, Mutex};
 use windows::Win32::Foundation::{CloseHandle, HANDLE};
 use windows::Win32::Storage::FileSystem::*;
 use windows::Win32::System::Com::CoTaskMemFree;
@@ -45,7 +45,7 @@ struct One {
 pub struct Plan {
     cut: bool,
     /// Folders to be made, each before those in it: from where, to where.
-    dirs: Vec<(PathBuf, PathBuf)>,
+    dirs: Vec<(PathBuf, PathBuf, FileTimes)>,
     files: Vec<One>,
     /// Things that came to a name that was free: where they were and are, for Undo.
     fresh: Vec<(PathBuf, PathBuf)>,
@@ -210,9 +210,77 @@ fn free(dir: &Path, from: &Path, folder: bool, claimed: &HashSet<String>) -> Pat
     std::iter::once(dir.join(&whole)).chain(numbered).find(|p| !taken(p)).unwrap_or_default()
 }
 
+/// What lies in a folder, and the dates of the folder itself.
+struct Inside {
+    times: FileTimes,
+    all: Result<Vec<(OsString, Metadata)>>,
+}
+
+impl Inside {
+    /// `meta`: what the folder above says of it, where the folder itself cannot be asked. What a folder says of those in it may
+    /// be old: NTFS brings it up to date some time later. Before the first is taken out of it, which changes them.
+    fn of(folder: &Path, meta: &Metadata) -> Self {
+        let times = times_of(&fs::symlink_metadata(folder).unwrap_or_else(|_| meta.clone()));
+        let all = fs::read_dir(folder).and_then(|d| d.map(|e| e.and_then(|e| Ok((e.file_name(), e.metadata()?)))).collect());
+        Self { times, all }
+    }
+
+    /// The folders in it. A link is none.
+    fn folders(&self) -> impl Iterator<Item = &(OsString, Metadata)> {
+        self.all.iter().flatten().filter(|(_, m)| m.is_dir() && !m.file_type().is_symlink())
+    }
+}
+
+/// Reads a folder and all below it, several at once as soon as there are enough of them, wherever in it they lie.
+fn look(top: &Path, meta: &Metadata, at_once: usize) -> HashMap<PathBuf, Inside> {
+    const ENOUGH: usize = 12;
+    let (mut seen, mut open) = (HashMap::new(), vec![(top.to_path_buf(), meta.clone())]);
+    let below = |at: &Path, i: &Inside| i.folders().map(|(name, m)| (at.join(name), m.clone())).collect::<Vec<_>>();
+    while let Some((at, meta)) = open.pop() {
+        let inside = Inside::of(&at, &meta);
+        open.extend(below(&at, &inside));
+        seen.insert(at, inside);
+        if open.len() >= ENOUGH && at_once > 2 {
+            break;
+        }
+    }
+    if open.is_empty() {
+        return seen;
+    }
+    // Those to be read, and how many are being read, which may bring more.
+    let (shelf, more) = (Mutex::new((open, 0usize)), Condvar::new());
+    let work = || {
+        let mut mine = Vec::new();
+        let mut s = shelf.lock().unwrap_or_else(|e| e.into_inner());
+        loop {
+            s = more.wait_while(s, |s| s.0.is_empty() && s.1 > 0).unwrap_or_else(|e| e.into_inner());
+            let Some((at, meta)) = s.0.pop() else { return mine };
+            s.1 += 1;
+            drop(s);
+            let inside = Inside::of(&at, &meta);
+            let next = below(&at, &inside);
+            mine.push((at, inside));
+            s = shelf.lock().unwrap_or_else(|e| e.into_inner());
+            s.0.extend(next);
+            s.1 -= 1;
+            more.notify_all();
+        }
+    };
+    std::thread::scope(|scope| {
+        let others: Vec<_> = (1..at_once).map(|_| scope.spawn(work)).collect();
+        seen.extend(work());
+        for w in others {
+            seen.extend(w.join().unwrap());
+        }
+    });
+    seen
+}
+
 struct Planner {
     plan: Plan,
     wrong: Vec<String>,
+    /// Folders that were read before their turn.
+    seen: HashMap<PathBuf, Inside>,
 }
 
 impl Planner {
@@ -235,9 +303,9 @@ impl Planner {
             self.plan.files.push(One { size: meta.len(), from, to, replace, rename, copied: false });
             return;
         }
-        self.plan.dirs.push((from.clone(), to.clone()));
-        let inside = fs::read_dir(&from).and_then(|d| d.map(|e| e.and_then(|e| Ok((e.file_name(), e.metadata()?)))).collect::<Result<Vec<_>>>());
-        match inside {
+        let inside = self.seen.remove(&from).unwrap_or_else(|| Inside::of(&from, meta));
+        self.plan.dirs.push((from.clone(), to.clone(), inside.times));
+        match inside.all {
             Ok(all) => {
                 for (name, meta) in all {
                     self.walk(from.join(&name), to.join(&name), &meta, there.is_none(), replace, rename);
@@ -267,7 +335,7 @@ fn plan(files: &[String], into: &str, cut: bool, way: Way, apart: bool) -> std::
     let all: Vec<PathBuf> = sources.iter().map(|s| s.1.clone()).collect();
     sources.retain(|s| !all.iter().any(|o| *o != s.1 && s.1.starts_with(o)));
 
-    let mut p = Planner { plan: Plan { cut, ..Default::default() }, wrong: Vec::new() };
+    let mut p = Planner { plan: Plan { cut, ..Default::default() }, wrong: Vec::new(), seen: HashMap::new() };
     let mut claimed = HashSet::new();
     for (from, true_place, here, meta) in &sources {
         if *here && cut {
@@ -293,6 +361,10 @@ fn plan(files: &[String], into: &str, cut: bool, way: Way, apart: bool) -> std::
             p.plan.fresh.push((from.clone(), to.clone()));
         }
         let rename = cut && !apart && volume(from.parent().unwrap_or(from)) == at;
+        // What goes by its name alone need not be looked into.
+        if meta.is_dir() && !meta.file_type().is_symlink() && !rename {
+            p.seen = look(from, meta, at_once(from));
+        }
         p.walk(from.clone(), to, meta, false, replace, rename);
     }
     Ok(p)
@@ -401,7 +473,7 @@ fn remove_source(one: &One, was: &Metadata) -> Result<()> {
     })
 }
 
-fn one_file(one: &mut One, cut: bool, job: Option<&Job>) -> Result<()> {
+fn one_file(one: &One, cut: bool, job: Option<&Job>, copied: &mut bool) -> Result<()> {
     let mut going = Going { job, told: 0 };
     if !going.goes_on() {
         return Err(ErrorKind::Interrupted.into());
@@ -438,7 +510,7 @@ fn one_file(one: &mut One, cut: bool, job: Option<&Job>) -> Result<()> {
     } else {
         copy(&one.from, &one.to, &mut going)?;
     }
-    one.copied = cut;
+    *copied = cut;
     was.map_or(Ok(()), |was| remove_source(one, &was))
 }
 
@@ -451,8 +523,7 @@ fn make(from: &Path, to: &Path, new: bool) -> Result<()> {
     if unsafe { CreateDirectoryExW(&long(from), &long(to), None) }.is_ok() { Ok(()) } else { fs::create_dir(to) }
 }
 
-fn times_of(from: &Path) -> Option<FileTimes> {
-    let m = fs::metadata(from).ok()?;
+fn times_of(m: &Metadata) -> FileTimes {
     let mut times = FileTimes::new();
     if let Ok(t) = m.modified() {
         times = times.set_modified(t);
@@ -460,7 +531,7 @@ fn times_of(from: &Path) -> Option<FileTimes> {
     if let Ok(t) = m.created() {
         times = times.set_created(t);
     }
-    Some(times)
+    times
 }
 
 fn date(to: &Path, times: FileTimes) {
@@ -470,34 +541,50 @@ fn date(to: &Path, times: FileTimes) {
     }
 }
 
-/// Does something with each of these folders, several at once, and with none before all that are less deep are
-/// done, or all that are deeper where `up`.
-fn by_depth(dirs: &[(PathBuf, PathBuf)], up: bool, at_once: usize, each: &(dyn Fn(usize) + Sync)) {
+/// Does something with each of these folders, several at once: with none before the folder it lies in is done, or, where `up`,
+/// before all that lie in it are. Each is free as soon as that is so: nobody waits for the rest of a level, or for the largest
+/// of the folders at the top. `dirs`: each before those in it.
+fn by_depth(dirs: &[(PathBuf, PathBuf, FileTimes)], up: bool, at_once: usize, each: &(dyn Fn(usize) + Sync)) {
     // For a few, or on a drive that seeks, one after the other is as quick.
     if at_once <= 2 || dirs.len() < 32 {
         return if up { (0..dirs.len()).rev().for_each(each) } else { (0..dirs.len()).for_each(each) };
     }
-    let mut levels: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for (i, d) in dirs.iter().enumerate() {
-        levels.entry(d.1.components().count()).or_default().push(i);
-    }
-    let mut levels: Vec<(AtomicUsize, Vec<usize>)> = levels.into_values().map(|l| (AtomicUsize::new(0), l)).collect();
-    if up {
-        levels.reverse();
-    }
-    let hands = at_once.min(dirs.len());
-    let met = Barrier::new(hands);
+    let at: HashMap<&Path, usize> = dirs.iter().enumerate().map(|(i, d)| (d.1.as_path(), i)).collect();
+    let over: Vec<Option<usize>> = dirs.iter().map(|d| d.1.parent().and_then(|p| at.get(p).copied())).collect();
+    let mut below = vec![Vec::new(); dirs.len()];
+    over.iter().enumerate().for_each(|(i, o)| if let Some(o) = o { below[*o].push(i) });
+    let waits: Vec<AtomicUsize> = below.iter().map(|b| AtomicUsize::new(b.len())).collect();
+    let free: Vec<usize> = (0..dirs.len()).filter(|i| if up { below[*i].is_empty() } else { over[*i].is_none() }).collect();
+    let (left, free, more) = (AtomicUsize::new(dirs.len()), Mutex::new(free), Condvar::new());
     let work = || {
-        for (next, level) in &levels {
-            while let Some(i) = level.get(next.fetch_add(1, Relaxed)) {
-                // The others wait for this one below, whatever happens to it here.
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| each(*i)));
+        // One that became free here is done here, the others are for whoever has nothing to do.
+        let mut mine = None;
+        loop {
+            let i = mine.take().or_else(|| {
+                let free = free.lock().unwrap_or_else(|e| e.into_inner());
+                more.wait_while(free, |f| f.is_empty() && left.load(Relaxed) > 0).unwrap_or_else(|e| e.into_inner()).pop()
+            });
+            let Some(i) = i else { return };
+            // The others wait for this one, whatever happens to it here.
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| each(i)));
+            if up {
+                mine = over[i].filter(|o| waits[*o].fetch_sub(1, AcqRel) == 1);
+            } else if let Some((first, rest)) = below[i].split_first() {
+                mine = Some(*first);
+                if !rest.is_empty() {
+                    free.lock().unwrap_or_else(|e| e.into_inner()).extend(rest);
+                    more.notify_all();
+                }
             }
-            met.wait();
+            if left.fetch_sub(1, AcqRel) == 1 {
+                // Who is just about to wait must not miss it.
+                drop(free.lock());
+                more.notify_all();
+            }
         }
     };
     std::thread::scope(|s| {
-        for _ in 1..hands {
+        for _ in 1..at_once.min(dirs.len()) {
             s.spawn(work);
         }
         work();
@@ -551,7 +638,7 @@ impl Plan {
         }
         // Below a folder that is not there is nothing either.
         let (mut new, mut fresh) = (Vec::with_capacity(self.dirs.len()), HashSet::new());
-        for (_, to) in &self.dirs {
+        for (_, to, _) in &self.dirs {
             let is = to.parent().is_some_and(|p| fresh.contains(p)) || !exists(to);
             if is {
                 fresh.insert(to.as_path());
@@ -559,13 +646,8 @@ impl Plan {
             new.push(is);
         }
         let unmade = Mutex::new(BTreeMap::new());
-        // Read before anything is taken out of a folder that is moved, which changes them.
-        let times: Vec<OnceLock<FileTimes>> = new.iter().map(|_| OnceLock::new()).collect();
         by_depth(&self.dirs, false, at_once, &|i| {
-            let (from, to) = &self.dirs[i];
-            if let Some(t) = new[i].then(|| times_of(from)).flatten() {
-                let _ = times[i].set(t);
-            }
+            let (from, to, _) = &self.dirs[i];
             if !job.is_some_and(Job::ended) && let Err(e) = make(from, to, new[i]) {
                 unmade.lock().unwrap_or_else(|e| e.into_inner()).insert(i, said(&e, from));
             }
@@ -577,12 +659,16 @@ impl Plan {
         let turns = turns(&self.files, at_once);
         let work = || {
             while let Some(one) = turns.get(next.fetch_add(1, Relaxed)) {
-                let mut one = self.files[*one as usize].clone();
-                if let Err(e) = one_file(&mut one, self.cut, job) {
+                // Keep paths borrowed on success. Only a retry needs its own copy
+                // and the state of a move whose source removal failed.
+                let one = &self.files[*one as usize];
+                let mut copied = one.copied;
+                if let Err(e) = one_file(one, self.cut, job, &mut copied) {
                     if job.is_some_and(Job::ended) {
                         return;
                     }
-                    failed.lock().unwrap_or_else(|e| e.into_inner()).push((said(&e, &one.from), one));
+                    let retry = One { copied, ..one.clone() };
+                    failed.lock().unwrap_or_else(|e| e.into_inner()).push((said(&e, &one.from), retry));
                 }
             }
         };
@@ -594,10 +680,10 @@ impl Plan {
         });
         // The deepest first: making something in a folder changes its date.
         by_depth(&self.dirs, true, at_once, &|i| {
-            let (from, to) = &self.dirs[i];
+            let (from, to, times) = &self.dirs[i];
             let ended = self.cut && job.is_some_and(Job::ended);
-            if let Some(t) = times[i].get().filter(|_| !ended) {
-                date(to, *t);
+            if new[i] && !ended {
+                date(to, *times);
             }
             if self.cut && !ended {
                 // Only an empty folder goes, and only where its other one was made.
@@ -629,7 +715,23 @@ impl Plan {
         let mut drives: Vec<char> = self.files.iter().flat_map(|f| [&f.from, &f.to]).filter_map(|p| letter(&p.to_string_lossy())).collect();
         drives.sort_unstable();
         drives.dedup();
-        threads(&drives)
+        self.parallelism(threads(&drives))
+    }
+
+    fn parallelism(&self, workers: usize) -> usize {
+        if workers <= 2 {
+            return workers;
+        }
+        // Independent folders let more small writes overlap on SSDs. Avoid
+        // adding contention for a single directory or several large streams.
+        let dirs = self.dirs.len();
+        if dirs >= 64 && self.files.len() / dirs < 8 {
+            16
+        } else if dirs >= 12 && self.files.len() >= 512 && self.files.iter().all(|f| !f.rename && f.size <= 256 << 10) {
+            12
+        } else {
+            workers
+        }
     }
 }
 

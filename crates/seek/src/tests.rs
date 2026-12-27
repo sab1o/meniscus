@@ -196,3 +196,43 @@ fn slowest() {
     all.sort_by(f64::total_cmp);
     println!("median {:.1}, worst {:.1} ms", all[7], all[14]);
 }
+
+fn found_on(name: &str, all: &[(&str, bool, u32)], asked: &[(&str, usize, &str)]) {
+    let file = std::env::temp_dir().join(format!("seek-{name}-{}.names", std::process::id()));
+    let mut index = made_up(all.iter().map(|a| (a.0.to_string(), a.1, a.2)), 'C', r"Users\me", &file).unwrap();
+    for (words, most, path) in asked {
+        let hits = index.find(&ask(words, *most));
+        assert_eq!(hits.first().map(|h| h.path.as_str()), Some(*path), "{words}");
+    }
+    index.0.clear();
+    std::fs::remove_file(file).unwrap();
+}
+
+/// Folders beside one another are looked through in one, and the first of them may belong to a program.
+#[test]
+fn a_folder_after_a_hidden_one_is_looked_in() {
+    let all = [
+        ("Users", true, 1),
+        (r"Users\me", true, 1),
+        (r"Users\me\an", true, 1),
+        (r"Users\me\an\tan", true, 1),
+        (r"Users\me\an\.x", true, 1),
+        (r"Users\me\an\work", true, 1),
+        (r"Users\me\an\tan\roci old.txt", false, 5),
+        (r"Users\me\an\work\broci new.txt", false, 9),
+    ];
+    found_on("beside", &all, &[("an roci", 1, r"C:\Users\me\an\work\broci new.txt")]);
+}
+
+#[test]
+fn a_mistake_is_found_in_the_folder_that_was_named() {
+    let all = [
+        ("Users", true, 1),
+        (r"Users\me", true, 1),
+        (r"Users\me\Downloads", true, 1),
+        (r"Users\me\Other", true, 1),
+        (r"Users\me\Downloads\quillfeather.txt", false, 5),
+        (r"Users\me\Other\quillfeather.txt", false, 9),
+    ];
+    found_on("named", &all, &[("quilfeather in downloads", 5, r"C:\Users\me\Downloads\quillfeather.txt")]);
+}

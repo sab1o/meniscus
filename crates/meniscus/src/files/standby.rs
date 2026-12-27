@@ -170,6 +170,7 @@ pub(super) struct Made {
     pub hwnd: HWND,
     pub dev: Device,
     pub surface: Surface,
+    pub drives: Vec<folder::Drive>,
 }
 
 /// What takes no driver.
@@ -194,13 +195,14 @@ fn make(hwnd: HWND, dev: Device, forced: Option<bool>) -> Result<Made> {
     crate::heaps::report("ready: buffers");
     // Drawn once and not shown: shaders, letters and the usual pictures are made by it.
     let ahead = folder::ahead(folder::HOME);
+    let drives = folder::drives();
     let mut files = Files::new(&dev, (w as u32, h as u32), scale, dark, 0, folder::HOME, None, ahead)?;
     crate::heaps::report("ready: files");
     files.ready();
     files.frame(1.0 / 60.0)?;
     files.ui.board.show(&surface)?;
     crate::heaps::report("ready: drawn once");
-    Ok(Made { hwnd, dev, surface })
+    Ok(Made { hwnd, dev, surface, drives })
 }
 
 /// Hands back what is quick to have again, the pictures of a window nobody sees among it.

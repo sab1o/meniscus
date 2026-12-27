@@ -37,6 +37,11 @@ pub fn no_rim(hwnd: HWND) {
     set(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
 }
 
+/// Whether Windows animates this window as it opens, shrinks, grows and closes.
+pub fn transitions(hwnd: HWND, on: bool) {
+    set(hwnd, DWMWA_TRANSITIONS_FORCEDISABLED, i32::from(!on));
+}
+
 /// `WM_NCACTIVATE`: Windows has to hear of it to give the shadow of an active window or of one behind.
 /// The -1 keeps it from painting a frame.
 pub fn activate(hwnd: HWND, wparam: WPARAM) -> LRESULT {

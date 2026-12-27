@@ -6,7 +6,7 @@
 const fs = require("fs"), path = require("path");
 const root = path.join(__dirname, ".."), { sum, read } = require("../benchmarks/summary.js");
 const json = (at) => JSON.parse(fs.readFileSync(path.join(root, at), "utf8"));
-const { result, ...apart } = json("benchmarks/shown.json"), others = json("benchmarks/others.json");
+const { result, side_by_side, ...apart } = json("benchmarks/shown.json"), others = json("benchmarks/others.json");
 const { lines } = read(path.join(root, "benchmarks/results", result)), s = sum(lines);
 for (const [part, from] of Object.entries(apart)) s[part] = sum(read(path.join(root, "benchmarks/results", from)).lines)[part];
 
@@ -67,6 +67,26 @@ const windows = [
 const say = (cards) => cards.map((c) => `${c.what}: ${c.bars.map((b) => `${b[0]} ${b[2]}`).join("; ")}.`).join(" ");
 const windowsLabel = `Next to what Windows has, shorter is better. ${say(windows)}`;
 
+// All of them on this one PC: benchmarks/results/<side_by_side>. The first round of each is a warm-up.
+const beside = {};
+for (const file of ["engines.jsonl", "folders.jsonl"])
+  for (const l of fs.readFileSync(path.join(root, "benchmarks/results", side_by_side, file), "utf8").trim().split(/\r?\n/).map((x) => JSON.parse(x)))
+    if (l.round && !l.wrong) (((beside[`${l.op || l.way} ${l.set || l.files}`] ||= {})[l.op ? l.way : l.who] ||= []).push(l));
+const mid = (all) => { const v = all.map((l) => l.ms ?? l.names).sort((a, b) => a - b); return (v[(v.length - 1) >> 1] + v[v.length >> 1]) / 2; };
+const called = { new: "Meniscus", ours: "Meniscus", "rel-three": "Meniscus", rusty: "RustyFiles", winrust: "WinRust", robocopy: "robocopy", tar: "tar", "7zip": "7-Zip" };
+const short = (ms) => (ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`);
+const raced = (what, only) => Object.entries(beside[what]).filter(([k]) => called[k] && (!only || only.includes(called[k]))).map(([k, all]) => { const ms = mid(all), size = all[0].bytes; return [called[k], ms, short(ms) + (size ? `, ${mb(size)}` : ""), all.length]; }).sort((a, b) => a[1] - b[1]);
+const card = (what, under, key, said) => ({ what, under, said, bars: raced(key, ["Meniscus", "RustyFiles", "WinRust"]) });
+const race = [
+  card("Open a folder of 1,000 files", "Until the names can be read on the screen", "warm 1000"),
+  card("Open a folder of 100,000 files", "Both programs run already", "warm 100000"),
+  card("Copy 5,000 small files", "32 KB each, on one drive", "copy small-5000"),
+  card("Copy a project", "3,080 files in 622 folders", "copy project"),
+  card("Pack 5,000 files into a ZIP", "With the size of the ZIP", "pack small-5000", 130),
+  card("Unpack 5,000 files", "Out of the same ZIP", "unpack small-5000"),
+];
+const raceLabel = `All on the same PC, shorter is better. ${say(race)}`;
+
 // How many times as fast as Windows' engine each of them is, on its own PC.
 const w = others.winrust, r = others.rustyfiles, ratio = (a, b) => a.ms.median / b.ms.median, n_times = (v) => `${v >= 1000 ? comma(Math.floor(v / 1000) * 1000) : v >= 9.95 ? v.toFixed(0) : v.toFixed(1)}×`;
 const versus = (...b) => b.map(([who, v]) => [who, v, n_times(v)]).sort((x, y) => y[1] - x[1]);
@@ -79,9 +99,7 @@ const cards = {
   pack: { what: "Pack 5,000 files into a ZIP", under: "Times as fast as Compress-Archive", bars: versus(["Meniscus", ratio(zip.ps, zip.ours)], ["WinRust", w.pack_5000.windows_ms / w.pack_5000.ms]) },
   unpack: { what: "Unpack a ZIP", under: "5,000 files, RustyFiles 10,000", bars: versus(["Meniscus", ratio(out.shell, out.ours)], ["RustyFiles", r.unpack_10000.windows_ms / r.unpack_10000.ms]) },
 };
-// The README shows where we are ahead, and says in words where another is. BENCHMARKS.md shows all.
-const ahead = [cards.search, cards.copy], next = Object.values(cards), first = "How many times as fast as what Windows has, each program on its own PC, longer is better.";
-const aheadLabel = `${first} ${say(ahead)}`;
+const next = Object.values(cards), first = "How many times as fast as what Windows has, each program on its own PC, longer is better.";
 const nextLabel = `${first} ${say(next)}`;
 
 // ---- the words between the marks
@@ -101,7 +119,7 @@ const figuresLabel = figures.map((f) => f.join(" ")).join("; ");
 const drawn = {
   figures: (look) => strip(look, figures, figuresLabel),
   windows: (look) => chart(look, windows, windowsLabel, 168),
-  ahead: (look) => chart(look, ahead, aheadLabel, 110),
+  race: (look) => chart(look, race, raceLabel, 110),
   others: (look) => chart(look, next, nextLabel, 110),
 };
 // The page takes the one that goes with it.
@@ -110,13 +128,13 @@ const parts = {
   stats: `${both("figures", figuresLabel)}\n\n<p align="center"><sub>Measured on one PC with ${names} files and folders. Our ZIP is ${larger(zip.ours, zip.ps)} larger, but ${times(zip.ps, zip.ours)} quicker to make. <a href="BENCHMARKS.md">All figures, and where we are slower</a></sub></p>`,
   folder: `Opening a folder of 1,000 files: its names and pictures are there after ${opened(1000)}. Of 100,000 files: after ${opened(100000)}.`,
   windows: both("windows", windowsLabel),
-  ahead: both("ahead", aheadLabel),
+  race: both("race", raceLabel),
+  raced: ["| The same work, in turns | Meniscus | RustyFiles | WinRust | robocopy, tar | 7-Zip |", "|---|--:|--:|--:|--:|--:|",
+    ...Object.entries({ "warm 1000": "Open a folder of 1,000 files", "warm 100000": "Open a folder of 100,000", "scratch 1000": "Open one of 1,000, the program not running yet", "scratch 100000": "Open one of 100,000, not running yet", "copy small-5000": "Copy 5,000 files", "copy small-10000": "Copy 10,000 files", "copy project": "Copy a project of 3,080 files", "copy deep": "Copy 501 folders inside one another", "pack small-5000": "Pack 5,000 files", "pack small-10000": "Pack 10,000 files", "pack large-lines": "Pack one file of 256 MB, numbered lines", "pack large-prose": "Pack one file of 256 MB, prose", "unpack small-5000": "Unpack 5,000 files", "unpack small-10000": "Unpack 10,000 files" }).map(([key, what]) => {
+      const all = raced(key), cell = (...who) => { const b = all.find((x) => who.includes(x[0])); return b ? (b === all[0] ? `**${b[2]}**` : b[2]) : ""; };
+      return `| ${what} | ${cell("Meniscus")} | ${cell("RustyFiles")} | ${cell("WinRust")} | ${cell("robocopy", "tar")} | ${cell("7-Zip")} |`;
+    })].join("\n"),
   others: both("others", nextLabel),
-  behind: (() => {
-    const said = { many: "copying 10,000 files", unpack: "unpacking a ZIP", pack: "packing one" }, by = {};
-    for (const [k, what] of Object.entries(said)) { const [top, ...more] = cards[k].bars; if (top[0] !== "Meniscus") (by[top[0]] ||= []).push(`${what}, ${top[2]} to our ${more.find((b) => b[0] === "Meniscus")[2]}`); }
-    return Object.entries(by).map(([who, what]) => `${who} is ahead at ${what.join(", and ")}.`).join(" ") + ` What the ${w.search.ms} ms of its search include, WinRust does not say.`;
-  })(),
   figures: (() => {
     const row = (what, them, us) => them && us && `| ${what} | ${secs(them.ms.median)} | **${secs(us.ms.median)}** | ${times(them, us)} | ${them.ms.runs} / ${us.ms.runs} |`;
     return ["| | The other | Meniscus | The other takes | Runs |", "|---|--:|--:|--:|--:|",

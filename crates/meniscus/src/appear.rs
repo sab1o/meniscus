@@ -1,5 +1,6 @@
-//! How windows of ours come and go. Windows' own animation is off on some PCs; then they fade by
-//! themselves, by our own setting. Where Windows animates windows, it is left to do so.
+//! How windows of ours come and go. They open with a short fade of their own: what is in them can be read at
+//! once, while Windows' animation takes a quarter of a second first. They shrink and close as Windows has it,
+//! and where its animation is off they fade by themselves, by our own setting.
 
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -62,9 +63,19 @@ pub fn have_windows(on: bool) {
     let _ = unsafe { SystemParametersInfoW(SPI_SETANIMATION, a.cbSize, Some((&raw mut a).cast()), SPIF_UPDATEINIFILE | SPIF_SENDCHANGE) };
 }
 
-/// Whether windows fade by our own setting.
-pub fn ours() -> bool {
+/// Whether windows also shrink, close and come back by our own setting.
+fn ours() -> bool {
     render::style::motion() && !windows_does()
+}
+
+/// Whether windows fade in as they open.
+pub fn fades() -> bool {
+    render::style::motion()
+}
+
+/// Windows' own animation, as it is set: off while a window opens, for that has ours.
+fn native(hwnd: HWND) {
+    crate::frame::transitions(hwnd, render::style::motion() && windows_does());
 }
 
 fn alpha(hwnd: HWND, seen: f32) {
@@ -165,7 +176,8 @@ fn start(hwnd: HWND, way: Way) {
 
 /// Shows a window made with `WS_EX_LAYERED` for the first time.
 pub fn open(hwnd: HWND) {
-    let fades = ours();
+    let fades = fades();
+    crate::frame::transitions(hwnd, false);
     alpha(hwnd, if fades { 0.0 } else { 1.0 });
     // SAFETY: our own window.
     let _ = unsafe { ShowWindow(hwnd, SW_SHOWNORMAL) };
@@ -174,11 +186,12 @@ pub fn open(hwnd: HWND) {
     }
 }
 
-/// Shows it without anything to be seen yet, which takes Windows a while. False where Windows animates it:
+/// Shows it without anything to be seen yet, which takes Windows a while. False where nothing moves:
 /// then it has to come with its picture.
 pub fn open_unseen(hwnd: HWND) -> bool {
-    let fades = ours();
+    let fades = fades();
     if fades {
+        crate::frame::transitions(hwnd, false);
         // Made active later: that is what takes long.
         alpha(hwnd, 0.0);
         // SAFETY: our own window.
@@ -189,7 +202,8 @@ pub fn open_unseen(hwnd: HWND) -> bool {
 
 /// Now it is seen. The thread of the window may have other things to do: it fades without it, and stands still.
 pub fn open_alone(hwnd: HWND) {
-    if !ours() {
+    if !fades() {
+        crate::frame::transitions(hwnd, false);
         alpha(hwnd, 1.0);
         // SAFETY: our own window.
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNORMAL) };
@@ -222,7 +236,10 @@ pub fn open_alone(hwnd: HWND) {
 
 fn step(hwnd: HWND) {
     // None under way: a fade another thread ran is over.
-    let Some(m) = MOTION.get() else { return alpha(hwnd, SEEN.get()) };
+    let Some(m) = MOTION.get() else {
+        alpha(hwnd, SEEN.get());
+        return native(hwnd);
+    };
     let long = if m.way == Way::In { 0.18 } else { 0.13 };
     let t = (m.since.elapsed().as_secs_f32() * render::style::pace() / long).min(1.0);
     let (seen, off) = match m.way {
@@ -247,7 +264,7 @@ fn step(hwnd: HWND) {
     // SAFETY: our own window, faded out.
     unsafe {
         match m.way {
-            Way::In => {}
+            Way::In => native(hwnd),
             Way::Close => drop(DestroyWindow(hwnd)),
             Way::Shrink => {
                 if m.by != 0.0 {
@@ -260,6 +277,16 @@ fn step(hwnd: HWND) {
     }
 }
 
+/// One that is still coming is there at once.
+fn came(hwnd: HWND) {
+    if MOTION.get().is_some_and(|m| m.way == Way::In) {
+        MOTION.set(None);
+        mark(hwnd, false);
+        alpha(hwnd, 1.0);
+        native(hwnd);
+    }
+}
+
 /// Messages about coming and going. True where nothing more is to be done.
 pub fn tells(hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
     match msg {
@@ -269,16 +296,27 @@ pub fn tells(hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
         }
         WM_CLOSE if MOTION.get().is_some_and(|m| m.way == Way::Close) => true,
         // SAFETY: a plain query.
-        WM_CLOSE if ours() && !unsafe { IsIconic(hwnd) }.as_bool() => {
-            start(hwnd, Way::Close);
-            true
+        WM_CLOSE if !unsafe { IsIconic(hwnd) }.as_bool() => {
+            if ours() {
+                start(hwnd, Way::Close);
+                true
+            } else {
+                native(hwnd);
+                false
+            }
         }
         // SAFETY: a plain query.
-        WM_SYSCOMMAND if wparam.0 as u32 & 0xfff0 == SC_MINIMIZE && ours() && !unsafe { IsIconic(hwnd) }.as_bool() => {
-            if MOTION.get().is_none_or(|m| m.way == Way::In) {
-                start(hwnd, Way::Shrink);
+        WM_SYSCOMMAND if wparam.0 as u32 & 0xfff0 == SC_MINIMIZE && !unsafe { IsIconic(hwnd) }.as_bool() => {
+            if ours() {
+                if MOTION.get().is_none_or(|m| m.way == Way::In) {
+                    start(hwnd, Way::Shrink);
+                }
+                true
+            } else {
+                came(hwnd);
+                native(hwnd);
+                false
             }
-            true
         }
         // About to be restored, by whoever.
         WM_QUERYOPEN if ours() => {
@@ -291,11 +329,7 @@ pub fn tells(hwnd: HWND, msg: u32, wparam: WPARAM) -> bool {
         }
         // In the user's hand it is there at once.
         WM_ENTERSIZEMOVE => {
-            if MOTION.get().is_some_and(|m| m.way == Way::In) {
-                MOTION.set(None);
-                mark(hwnd, false);
-                alpha(hwnd, 1.0);
-            }
+            came(hwnd);
             false
         }
         _ => false,

@@ -2348,6 +2348,19 @@ fn pages(film: &mut Film) -> Result<()> {
             }
             write(&film.folder.join(format!("p-zip{n}.png")), (1080, 690), &files.ui.board.read()?)?;
         }
+        // One with a long name in a folder with a long name: both are in the path.
+        let deep = at.join("A-rather-long-performance-build");
+        let long = deep.join("A-long-performance-handoff.zip");
+        std::fs::create_dir_all(&deep).and_then(|()| std::fs::copy(&zip, &long)).map_err(|_| windows_core::Error::from_thread())?;
+        for (n, wide) in [900, 1080, 1500].into_iter().enumerate() {
+            let mut files = crate::files::film_of(&dev, (wide, 690), dark, &long.to_string_lossy())?;
+            for _ in 0..90 {
+                files.ready();
+                files.frame(FRAME)?;
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            write(&film.folder.join(format!("p-long{n}.png")), (wide, 690), &files.ui.board.read()?)?;
+        }
         // Made here, a moment ago.
         let _ = std::fs::remove_file(zip);
         files.pane_film(&at.to_string_lossy());

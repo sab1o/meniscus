@@ -299,6 +299,7 @@ fn what_a_walk_sees() {
 }
 
 /// Reads ahead what will be looked through, without waiting for it.
+#[allow(dead_code)]
 pub fn soon(bytes: &[u8]) {
     use windows::Win32::System::Memory::{PrefetchVirtualMemory, WIN32_MEMORY_RANGE_ENTRY};
     let all = [WIN32_MEMORY_RANGE_ENTRY { VirtualAddress: bytes.as_ptr().cast_mut().cast(), NumberOfBytes: bytes.len() }];

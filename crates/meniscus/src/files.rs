@@ -21,6 +21,9 @@ mod within;
 pub mod zip;
 
 pub use first::{both, timed};
+pub(crate) fn cached_face(key: &str) -> Option<first::Face> {
+    first::faces().get(key).and_then(first::Squeezed::face)
+}
 pub mod standby;
 pub use folder::{ending, known};
 pub use page::{Do, Files as Page};
@@ -239,17 +242,31 @@ fn framed(hwnd: HWND, on: bool) {
 }
 
 pub fn run(forced: Option<bool>, args: &[String]) -> Result<()> {
+    // From another program, as the shell: forward immediately before DPI/font/smooth setup.
+    if !args.iter().any(|a| a == standby::READY || a == "--since") {
+        let whole: Vec<String> = args
+            .iter()
+            .map(|a| {
+                if a.starts_with("--") || std::path::Path::new(a).is_absolute() {
+                    a.clone()
+                } else if std::path::Path::new(a).exists() {
+                    std::path::absolute(a).map_or_else(|_| a.clone(), |p| p.to_string_lossy().into_owned())
+                } else {
+                    a.clone()
+                }
+            })
+            .collect();
+        if host::hand(&whole) || standby::hand(&whole) {
+            return Ok(());
+        }
+    }
+    crate::boot::smooth();
     // SAFETY: before anything of this process asks for sizes.
     let _ = unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     if args.iter().any(|a| a == standby::READY) {
         let done = standby::run(forced);
         host::finish();
         return done;
-    }
-    // From another program, as the shell: the one that waits takes it.
-    let whole: Vec<String> = args.iter().map(|a| if !a.starts_with("--") && std::path::Path::new(a).exists() { std::path::absolute(a).map_or_else(|_| a.clone(), |p| p.to_string_lossy().into_owned()) } else { a.clone() }).collect();
-    if !args.iter().any(|a| a == "--since") && (host::hand(&whole) || standby::hand(&whole)) {
-        return Ok(());
     }
     if let Some(t) = after(args, "--since") {
         mark(Box::leak(format!("since {t}").into_boxed_str()));
@@ -273,7 +290,8 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
     let (screen, scale) = crate::float::monitor();
     let (w, h) = ((1080.0 * scale) as i32, (690.0 * scale) as i32);
     let key = first::Key::of(&path, (w as u32, h as u32), scale, forced.unwrap_or_else(style::dark), &conf);
-    let quick = (zip::inside::split(&path).is_none() && resumed.is_none()).then(|| {
+    // It is laid out from the left only: a mirrored window waits for the real one.
+    let quick = (zip::inside::split(&path).is_none() && resumed.is_none() && !ui::say::from_the_right()).then(|| {
         let (send, get) = std::sync::mpsc::channel();
         let read = std::mem::replace(&mut ahead, get);
         let (key, conf, whole) = (key.clone(), config::Config::load(), marked.is_none());
@@ -285,7 +303,7 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
             // What needs no folder is made while that is read.
             let mut ready = first::ready(&key, &conf);
             mark("frame there");
-            let mut rows = read.recv_timeout(Duration::from_millis(25).saturating_sub(since.elapsed())).ok();
+            let mut rows = read.recv_timeout(Duration::from_millis(55).saturating_sub(since.elapsed())).ok();
             if rows.is_none() {
                 // The window comes without them, and they follow as soon as they are read.
                 if let Some(all) = ready.take().and_then(|r| first::frame(r, &key, &conf, None)) {
@@ -318,7 +336,7 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
         mark("window");
         // Windows would paint its old frame and title over the picture while the window fades in.
-        let bare = quick.is_some() && crate::appear::ours();
+        let bare = quick.is_some() && crate::appear::fades();
         if bare {
             framed(hwnd, false);
         }
@@ -447,11 +465,12 @@ fn live(dev: &Device, key: &first::Key, path: &str, conf: &config::Config) {
 
 /// The one that waited is told a folder.
 fn wake(forced: Option<bool>, made: standby::Made, args: &[String], show: bool) -> Result<()> {
-    let standby::Made { hwnd, dev, surface } = made;
+    let standby::Made { hwnd, dev, surface, drives: cached_drives } = made;
     let conf = config::Config::load();
     style::refresh();
     let Asked { path, marked, naming, resumed } = asked(args, &conf);
-    let (ahead, drives) = (folder::ahead(&path), drives_soon());
+    let ahead = folder::ahead(&path);
+    let drives = cached_drives.is_empty().then(drives_soon);
     let (screen, scale) = crate::float::monitor();
     let (w, h) = ((1080.0 * scale) as i32, (690.0 * scale) as i32);
     let dark = forced.unwrap_or_else(style::dark);
@@ -469,7 +488,7 @@ fn wake(forced: Option<bool>, made: standby::Made, args: &[String], show: bool) 
         files.ui.still = !style::motion();
         // Rows that are there already come with the window: they would fade in twice.
         files.there = files.filled();
-        files.drives = those(&drives);
+        files.drives = if cached_drives.is_empty() { drives.as_ref().map_or_else(Vec::new, those) } else { cached_drives };
         files.name_when_there(naming);
         if let Some((all, now)) = resumed {
             files.beside(all, now);

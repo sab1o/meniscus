@@ -103,7 +103,7 @@ fn one(args: &[String]) -> Result<()> {
     let (screen, scale) = crate::float::monitor();
     let (w, h) = ((1080.0 * scale) as i32, (690.0 * scale) as i32);
     let hwnd = window(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED, (screen.left, screen.top), (w, h))?;
-    let made = Surface::on(&dev, hwnd, w as u32, h as u32, 2).and_then(|surface| wake(None, standby::Made { hwnd, dev, surface }, args, true));
+    let made = Surface::on(&dev, hwnd, w as u32, h as u32, 2).and_then(|surface| wake(None, standby::Made { hwnd, dev, surface, drives: Vec::new() }, args, true));
     if made.is_err() {
         // SAFETY: our own window, of which nothing was seen; it may be gone.
         let _ = unsafe { DestroyWindow(hwnd) };

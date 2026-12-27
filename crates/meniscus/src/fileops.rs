@@ -602,12 +602,16 @@ fn act(what: File, paths: &[String], way: Way, clip: bool) -> Result<()> {
                 }
             }
             File::Delete => {
-                // To the bin, without a question: it can be taken back.
-                let op = Operation::new(FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE)?;
-                for p in paths {
-                    op.op.DeleteItem(&item(p)?, None)?;
+                // To the bin, without a question: it can be taken back. Windows does what is not plainly fine.
+                let rest = crate::files::bin::throw(paths);
+                let mut failed = Ok(());
+                if !rest.is_empty() && !job::current().is_some_and(|j| j.ended()) {
+                    let op = Operation::new(FOF_NOCONFIRMATION | FOF_WANTNUKEWARNING | FOFX_ADDUNDORECORD | FOFX_RECYCLEONDELETE)?;
+                    for p in &rest {
+                        op.op.DeleteItem(&item(p)?, None)?;
+                    }
+                    failed = op.perform().1;
                 }
-                let failed = op.perform().1;
                 done(Back::Deleted(paths.iter().filter(|p| !Path::new(p).exists()).cloned().collect()));
                 failed?;
             }

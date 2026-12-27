@@ -1,5 +1,16 @@
 # Changes
 
+## Next
+
+- A folder shows its names after 0.16 seconds instead of 0.27, and one of 100,000 files as soon as one of 1,000
+- Searching the names of all files takes a third of the time
+- What you delete is in the Recycle Bin at once, however many files it is
+- Projects and folders of many small files are copied sooner
+- Large files are packed into a ZIP in half the time, and ZIPs of small files are smaller
+- The setup is a quarter smaller
+- In the path of Files the folder above can always be clicked, whatever it is called, and a long name is shown whole where there is room
+- The first window of Files in a language that runs from the right does not come up the wrong way round, nor in the old language after a change
+
 ## [1.0.1](https://github.com/sab1o/meniscus/releases/tag/v1.0.1), 27 December 2026
 
 An installed 1.0.0 updates to it by itself.

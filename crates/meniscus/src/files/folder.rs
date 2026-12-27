@@ -59,11 +59,53 @@ impl Row {
         Self::new(name, path, self.dir, self.size, self.date)
     }
 
+    /// Fast constructor for directory entries coming directly from `at_once` (no path separators in `name`,
+    /// `whole` already ends with `name`, and ASCII status is already known).
+    fn from_dir_entry(base: usize, whole: &str, ascii: bool, dir: bool, size: u64, date: u64) -> Self {
+        let name = &whole[base..];
+        let last = if dir {
+            ""
+        } else {
+            match name.as_bytes().iter().rposition(|&b| b == b'.') {
+                Some(dot) if dot > 0 => &name[dot + 1..],
+                _ => "",
+            }
+        };
+        let other = if last.is_empty() {
+            None
+        } else if ascii {
+            last.bytes().any(|b| b.is_ascii_uppercase()).then(|| last.to_ascii_lowercase())
+        } else {
+            last.chars().any(char::is_uppercase).then(|| last.to_lowercase())
+        };
+        let end = whole.len();
+        let (text, ext) = match other {
+            Some(o) => {
+                let mut s = String::with_capacity(end + o.len());
+                s.push_str(whole);
+                s.push_str(&o);
+                (s.into_boxed_str(), end)
+            }
+            None => (Box::<str>::from(whole), end - last.len()),
+        };
+        Self { at: [end as u32, base as u32, end as u32, ext as u32], text, dir, size, date }
+    }
+
     fn made(name: &str, path: &str, ext: Option<&str>, dir: bool, size: u64, date: u64) -> Self {
-        let last = if dir { "" } else { Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("") };
+        let last = if dir {
+            ""
+        } else if !name.as_bytes().iter().any(|&b| b == b'\\' || b == b'/') {
+            match name.as_bytes().iter().rposition(|&b| b == b'.') {
+                Some(dot) if dot > 0 => &name[dot + 1..],
+                _ => "",
+            }
+        } else {
+            Path::new(name).extension().and_then(|e| e.to_str()).unwrap_or("")
+        };
         // Mostly it is small already, and then it is a part of the name.
         let other = match ext {
             Some(e) => (e != last).then(|| e.to_string()),
+            None if last.is_ascii() => last.bytes().any(|b| b.is_ascii_uppercase()).then(|| last.to_ascii_lowercase()),
             None => last.chars().any(char::is_uppercase).then(|| last.to_lowercase()),
         };
         let own = !path.ends_with(name);
@@ -271,10 +313,11 @@ pub(super) fn row(e: &std::fs::DirEntry, hidden: bool) -> Option<Row> {
 /// be had like that; why is for the usual way to say.
 fn at_once(path: &str, hidden: bool) -> Option<Vec<Row>> {
     let folder = std::fs::OpenOptions::new().access_mode(FILE_LIST_DIRECTORY.0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS.0).open(path).ok()?;
-    // Of numbers this large, for they have to lie as such do.
-    let mut told = vec![0u64; 8192];
+    // 256 KiB aligned buffer: 4x fewer kernel transitions on huge folders.
+    let mut told = vec![0u64; 32_768];
     let (mut rows, mut any) = (Vec::new(), false);
-    let mut whole = path.to_string();
+    let mut whole = String::with_capacity(path.len() + 128);
+    whole.push_str(path);
     if !path.ends_with(['\\', '/']) {
         whole.push('\\');
     }
@@ -294,9 +337,23 @@ fn at_once(path: &str, hidden: bool) -> Option<Vec<Row>> {
                 (e, std::slice::from_raw_parts(at.add(std::mem::offset_of!(FILE_FULL_DIR_INFO, FileName)).cast::<u16>(), e.FileNameLength as usize / 2))
             };
             if name != [46] && name != [46, 46] {
-                whole.truncate(base);
-                whole.extend(char::decode_utf16(name.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
-                rows.extend(row_of((e.FileAttributes, e.EndOfFile as u64, e.LastWriteTime as u64), &whole[base..], &whole, hidden));
+                let a = e.FileAttributes;
+                if a & 2 == 0 || (hidden && a & 4 == 0) {
+                    whole.truncate(base);
+                    let ascii = name.iter().all(|&u| u <= 0x7F);
+                    if ascii {
+                        whole.reserve(name.len());
+                        // SAFETY: every unit is verified <= 0x7F (valid ASCII/UTF-8).
+                        unsafe {
+                            let buf = whole.as_mut_vec();
+                            buf.extend(name.iter().map(|&u| u as u8));
+                        }
+                    } else {
+                        whole.extend(char::decode_utf16(name.iter().copied()).map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER)));
+                    }
+                    let dir = a & 16 != 0;
+                    rows.push(Row::from_dir_entry(base, &whole, ascii, dir, if dir { sizes::NONE } else { e.EndOfFile as u64 }, e.LastWriteTime as u64));
+                }
             }
             if e.NextEntryOffset == 0 {
                 break;
@@ -533,9 +590,146 @@ pub fn matches(query: &seek::Query, root: &str, r: &Row, wrong: bool) -> bool {
 /// From how many on a list is sorted on several threads: for fewer, starting them takes longer than they save.
 const MANY: usize = 4096;
 
+/// Where each common letter of a name comes, so that Windows need not be asked for names of only such. None where
+/// the language of this PC orders them otherwise: some take two letters as one ("ch" after "h", "aa" at the end).
+fn ascii_ranks() -> Option<&'static [u8; 128]> {
+    static RANKS: std::sync::OnceLock<Option<[u8; 128]>> = std::sync::OnceLock::new();
+    RANKS
+        .get_or_init(|| {
+            const SAFE: &[u8] = b" ().[]_0123456789abcdefghijklmnopqrstuvwxyz";
+            let cmp = |a: &str, b: &str| {
+                let a = HSTRING::from(a);
+                let b = HSTRING::from(b);
+                // SAFETY: two null-terminated HSTRINGs alive for the call.
+                unsafe { StrCmpLogicalW(&a, &b) }
+            };
+            for w in SAFE.windows(2) {
+                let a = std::str::from_utf8(&w[..1]).ok()?;
+                let b = std::str::from_utf8(&w[1..]).ok()?;
+                if cmp(a, b) >= 0 {
+                    return None;
+                }
+            }
+            for b in b'a'..=b'z' {
+                let lo = [b];
+                let hi = [b.to_ascii_uppercase()];
+                if cmp(std::str::from_utf8(&lo).ok()?, std::str::from_utf8(&hi).ok()?) != 0 {
+                    return None;
+                }
+            }
+            if cmp("a b", "a.b") >= 0 || cmp("a.b", "a_b") >= 0 || cmp("a_b", "ab") >= 0 || cmp("a.b", "ab") >= 0 || cmp("01b", "1a") >= 0 || cmp("00", "0") >= 0 {
+                return None;
+            }
+            // Two letters come right where the first of them comes, and there by the second.
+            let mut last = String::new();
+            for a in b'a'..=b'z' {
+                for b in b'a'..=b'z' {
+                    let two = [a, b].map(char::from).iter().collect::<String>();
+                    if !last.is_empty() && cmp(&last, &two) >= 0 {
+                        return None;
+                    }
+                    last = two;
+                }
+            }
+            let mut table = [0u8; 128];
+            for (idx, &b) in SAFE.iter().enumerate() {
+                let rank = (idx + 1) as u8;
+                table[b as usize] = rank;
+                if b.is_ascii_lowercase() {
+                    table[b.to_ascii_uppercase() as usize] = rank;
+                }
+            }
+            Some(table)
+        })
+        .as_ref()
+}
+
+#[inline]
+fn is_fast_ascii(name: &str, rank: &[u8; 128]) -> bool {
+    let mut digits = 0u8;
+    for &b in name.as_bytes() {
+        if b >= 128 || rank[b as usize] == 0 {
+            return false;
+        }
+        if b.is_ascii_digit() {
+            digits += 1;
+            if digits > 9 {
+                return false;
+            }
+        } else {
+            digits = 0;
+        }
+    }
+    true
+}
+
+#[inline]
+fn cmp_ascii_logical(a: &[u8], b: &[u8], rank: &[u8; 128]) -> Ordering {
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        let (ca, cb) = (a[i], b[j]);
+        if ca.is_ascii_digit() && cb.is_ascii_digit() {
+            let (mut i1, mut j1) = (i + 1, j + 1);
+            while i1 < a.len() && a[i1].is_ascii_digit() {
+                i1 += 1;
+            }
+            while j1 < b.len() && b[j1].is_ascii_digit() {
+                j1 += 1;
+            }
+            let (mut iz, mut jz) = (i, j);
+            while iz < i1 && a[iz] == b'0' {
+                iz += 1;
+            }
+            while jz < j1 && b[jz] == b'0' {
+                jz += 1;
+            }
+            let (sa, sb) = (&a[iz..i1], &b[jz..j1]);
+            let ord = sa.len().cmp(&sb.len()).then_with(|| sa.cmp(sb)).then_with(|| (j1 - j).cmp(&(i1 - i)));
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            (i, j) = (i1, j1);
+        } else {
+            let ord = rank[ca as usize].cmp(&rank[cb as usize]);
+            if ord != Ordering::Equal {
+                return ord;
+            }
+            i += 1;
+            j += 1;
+        }
+    }
+    (a.len() - i).cmp(&(b.len() - j))
+}
+
+fn cmp_win_logical(a: &str, b: &str) -> Ordering {
+    let mut sa = [0u16; 260];
+    let mut sb = [0u16; 260];
+    let mut va = Vec::new();
+    let mut vb = Vec::new();
+    let to_wide = |s: &str, stack: &mut [u16; 260], heap: &mut Vec<u16>| -> PCWSTR {
+        if s.len() < stack.len() {
+            let mut n = 0;
+            for u in s.encode_utf16() {
+                stack[n] = u;
+                n += 1;
+            }
+            stack[n] = 0;
+            PCWSTR(stack.as_ptr())
+        } else {
+            heap.extend(s.encode_utf16().chain([0]));
+            PCWSTR(heap.as_ptr())
+        }
+    };
+    let pa = to_wide(a, &mut sa, &mut va);
+    let pb = to_wide(b, &mut sb, &mut vb);
+    // SAFETY: both null-terminated UTF-16 buffers live through the call.
+    unsafe { StrCmpLogicalW(pa, pb) }.cmp(&0)
+}
+
 /// Folders first; numbers in names count as numbers, as Windows has it. What is the same stays in the order it had.
 pub fn sort(rows: &mut [Row], by: usize, down: bool, folders_first: bool) {
-    let lanes = if rows.len() < MANY { 1 } else { std::thread::available_parallelism().map_or(1, |n| n.get().div_ceil(2).min(4)) };
+    let max_lanes = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let lanes = if rows.len() < MANY { 1 } else { (rows.len() / MANY).clamp(2, max_lanes) };
     let Some(mut order) = ranked(rows, (by, down, folders_first), lanes) else { return };
     // Each goes to its place by way of the one that lay there, so that no second list is needed.
     for i in 0..order.len() {
@@ -552,27 +746,46 @@ pub fn sort(rows: &mut [Row], by: usize, down: bool, folders_first: bool) {
 /// Which row comes at which place, worked out on so many threads. None where they are in order already, as they mostly are.
 fn ranked(rows: &[Row], (by, down, folders_first): Order, lanes: usize) -> Option<Vec<u32>> {
     let (ages, size) = (Ages::now(), rows.len().div_ceil(lanes).max(1));
-    // Each name as Windows wants it, made once and one behind the other: a sort asks for each many times.
-    let told = |part: &[Row]| {
-        let mut words = Vec::with_capacity(part.iter().map(|r| r.name().len() + 1).sum());
-        let at: Vec<usize> = part.iter().map(|r| (words.len(), words.extend(r.name().encode_utf16().chain([0]))).0).collect();
-        (words, at)
+    // For a few names it takes longer to learn the order than to ask.
+    let ranks = if rows.len() < 256 { None } else { ascii_ranks() };
+    // Fast-path flag per row: pure safe-ASCII names avoid UTF-16 conversion and Win32 locale calls altogether.
+    let fast: Vec<bool> = match ranks {
+        Some(r) if rows.len() >= MANY => on_lanes(rows.chunks(size), |part| part.iter().map(|row| is_fast_ascii(row.name(), r)).collect::<Vec<bool>>()).into_iter().flatten().collect(),
+        Some(r) => rows.iter().map(|row| is_fast_ascii(row.name(), r)).collect(),
+        None => Vec::new(),
     };
-    let names: Vec<(Vec<u16>, Vec<usize>)> = on_lanes(rows.chunks(size), told);
-    let name = |i: usize| {
+    let any_slow = ranks.is_none() || fast.iter().any(|&f| !f);
+    // Pre-encode UTF-16 only when there are non-fast names (0 allocation for typical ASCII folders!).
+    let names: Vec<(Vec<u16>, Vec<usize>)> = if any_slow {
+        let told = |part: &[Row]| {
+            let mut words = Vec::with_capacity(part.iter().map(|r| r.name().len() + 1).sum());
+            let at: Vec<usize> = part.iter().map(|r| (words.len(), words.extend(r.name().encode_utf16().chain([0]))).0).collect();
+            (words, at)
+        };
+        on_lanes(rows.chunks(size), told)
+    } else {
+        Vec::new()
+    };
+    let name_w = |i: usize| {
         let (words, at) = &names[i / size];
         PCWSTR(words[at[i % size]..].as_ptr())
     };
     let compare = |&x: &u32, &y: &u32| {
         let (x, y) = (x as usize, y as usize);
         let (a, b) = (&rows[x], &rows[y]);
-        // SAFETY: two strings that end in a zero and outlive the call.
-        let names = || unsafe { StrCmpLogicalW(name(x), name(y)) }.cmp(&0);
+        let names_cmp = || match ranks {
+            Some(r) if fast[x] && fast[y] => cmp_ascii_logical(a.name().as_bytes(), b.name().as_bytes(), r),
+            _ if !names.is_empty() => {
+                // SAFETY: two strings that end in a zero and outlive the call.
+                unsafe { StrCmpLogicalW(name_w(x), name_w(y)) }.cmp(&0)
+            }
+            _ => cmp_win_logical(a.name(), b.name()),
+        };
         let order = match by {
-            1 => a.date.cmp(&b.date).then_with(names),
-            2 => a.ext().cmp(b.ext()).then_with(names),
-            3 => a.bytes().cmp(&b.bytes()).then_with(names),
-            _ => names(),
+            1 => a.date.cmp(&b.date).then_with(names_cmp),
+            2 => a.ext().cmp(b.ext()).then_with(names_cmp),
+            3 => a.bytes().cmp(&b.bytes()).then_with(names_cmp),
+            _ => names_cmp(),
         };
         // By date the days come first, and the folders of each before its files.
         let part = if by == 1 { ages.of(b.date).cmp(&ages.of(a.date)) } else { Ordering::Equal };
@@ -748,25 +961,25 @@ struct Todo {
     faces: Vec<(String, String, u64)>,
     /// Photos we read ourselves, which Windows is to know when they are looked at again.
     learn: Vec<String>,
+    hands: usize,
     helpers: usize,
     over: bool,
 }
 
-/// Threads that fetch faces. Where many are asked for some more come, and go when there is nothing left.
+/// Threads that fetch faces. Spawned lazily on first request so folders whose icons are already cached
+/// or drawn locally allocate zero background threads and zero COM apartments.
 pub struct Faces {
     todo: Arc<(Mutex<Todo>, Condvar)>,
     post: Post,
     px: i32,
 }
 
-/// Threads there are always, and as many again at most to help.
+/// Threads there are at steady state once needed, and as many again at most to help.
 const HANDS: usize = 3;
 
 impl Faces {
     pub fn new(post: Post, px: i32) -> Self {
-        let faces = Self { todo: Arc::default(), post, px };
-        (0..HANDS).for_each(|i| faces.hand(Some(i)));
-        faces
+        Self { todo: Arc::default(), post, px }
     }
 
     /// One more thread: a helper where it has no number.
@@ -791,8 +1004,12 @@ impl Faces {
             // SAFETY: as above.
             unsafe { CoUninitialize() };
         });
-        if begun.is_err() && number.is_none() && let Ok(mut t) = self.todo.0.lock() {
-            t.helpers -= 1;
+        if begun.is_err() && let Ok(mut t) = self.todo.0.lock() {
+            if number.is_none() {
+                t.helpers = t.helpers.saturating_sub(1);
+            } else {
+                t.hands = t.hands.saturating_sub(1);
+            }
         }
     }
 
@@ -848,15 +1065,21 @@ impl Faces {
     }
 
     pub fn ask(&self, key: String, path: String, frame: u64) {
-        let mut more = false;
+        let mut spawn: Option<Option<usize>> = None;
         if let Ok(mut t) = self.todo.0.lock() {
             t.faces.push((key, path, frame));
-            more = t.faces.len() > 2 * HANDS && t.helpers < HANDS;
-            t.helpers += usize::from(more);
+            if t.hands < HANDS && (t.hands == 0 || t.faces.len() > t.hands) {
+                let id = t.hands;
+                t.hands += 1;
+                spawn = Some(Some(id));
+            } else if t.faces.len() > 2 * HANDS && t.helpers < HANDS {
+                t.helpers += 1;
+                spawn = Some(None);
+            }
         }
         self.todo.1.notify_one();
-        if more {
-            self.hand(None);
+        if let Some(which) = spawn {
+            self.hand(which);
         }
     }
 
@@ -1036,6 +1259,41 @@ mod tests {
 
     fn row(name: &str, dir: bool, size: u64) -> Row {
         Row::new(name, name, dir, size, size)
+    }
+
+    #[test]
+    fn ascii_natural_matches_windows() {
+        // Another language may have another order: then Windows is asked for each.
+        let Some(r) = ascii_ranks() else { return };
+        let samples = [
+            "", " ", "  ", ".", "..", "_", "0", "00", "000", "01", "001", "1", "2", "9", "10", "100", "999999999", "a", "A", "b", "Z",
+            "a b", "a.b", "a_b", "ab", "a(1)", "a[1]", "a0", "a00", "a01", "a1", "a2", "a10", "a.", "a_", "a ",
+            "file 0.txt", "file 1.txt", "file 2.txt", "file 9.txt", "file 10.txt", "file 01.txt", "file 001.txt",
+            "IMG_0001.JPG", "img_1.jpg", "IMG_10.jpg", "01a", "1a", "01b", "1b",
+        ];
+        for a in samples {
+            assert!(is_fast_ascii(a, r), "{a:?}");
+            for b in samples {
+                let fast = cmp_ascii_logical(a.as_bytes(), b.as_bytes(), r);
+                let win = cmp_win_logical(a, b);
+                assert_eq!(fast, win, "{a:?} vs {b:?}");
+            }
+        }
+        assert!(!is_fast_ascii("000000000000000000001", r));
+        // Names made up of all there is.
+        let mut n = 7u64;
+        let mut next = |to: usize| {
+            n = n.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+            (n >> 33) as usize % to
+        };
+        let parts = [" ", "(", ")", ".", "[", "]", "_", "0", "00", "1", "7", "12", "012", "a", "A", "b", "ch", "s", "ss", "Z", "ae", "x"];
+        let mut made = || (0..next(7)).map(|_| parts[next(parts.len())]).collect::<String>();
+        for _ in 0..200_000 {
+            let (a, b) = (made(), made());
+            if is_fast_ascii(&a, r) && is_fast_ascii(&b, r) {
+                assert_eq!(cmp_ascii_logical(a.as_bytes(), b.as_bytes(), r), cmp_win_logical(&a, &b), "{a:?} vs {b:?}");
+            }
+        }
     }
 
     #[test]

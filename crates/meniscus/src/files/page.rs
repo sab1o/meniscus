@@ -408,18 +408,31 @@ pub fn steps(path: &str) -> Vec<(String, String)> {
     steps
 }
 
-/// How wide a step of it is, by its words.
-pub fn crumb(words: f32) -> f32 {
-    (words + 22.0).min(190.0)
-}
+/// Between two steps of it, where the arrow is.
+pub const BETWEEN: f32 = 16.0;
 
-/// The first step that has room: the front ones go when there is none for all of them.
-pub fn crumbs_from(widths: &[f32], wide: f32) -> usize {
+/// The first step that has room in a bar so wide, and how wide each is, by the width of its words. The front ones go
+/// when there is none for all of them. The folder above stays for a click whatever it is called: a long name of it is cut
+/// first, then the one that is open.
+pub fn crumbs_in(words: &[f32], wide: f32) -> (usize, Vec<f32>) {
+    let (room, last) = (wide - 18.0, words.len().saturating_sub(1));
+    let mut widths: Vec<f32> = words.iter().enumerate().map(|(i, w)| if i < last { (w + 22.0).min(190.0) } else { w + 22.0 }).collect();
     let mut from = 0;
-    while from + 1 < widths.len() && widths[from..].iter().sum::<f32>() + 16.0 * (widths.len() - from) as f32 > wide - 56.0 {
+    while from < last && widths[from..].iter().sum::<f32>() + BETWEEN * (last - from) as f32 > room {
         from += 1;
     }
-    from
+    let both = room - BETWEEN;
+    if last > 0 && from == last && both > 130.0 {
+        from -= 1;
+        // A short name is whole, where that leaves enough for the other.
+        let least = widths[from].min(if widths[from] <= 110.0 { 110.0 } else { 84.0 }).min(0.4 * both);
+        widths[last] = widths[last].min(both - least);
+        widths[from] = widths[from].min(both - widths[last]);
+    }
+    if let Some(w) = widths.last_mut() {
+        *w = w.min(room).max(0.0);
+    }
+    (from, widths)
 }
 
 /// How wide the files are in a window so wide, with nothing chosen.
@@ -711,7 +724,10 @@ impl Files {
             act: Vec::new(),
         };
         folder::read_drives(out.post.clone());
-        std::thread::spawn(inside::tidy);
+        static TIDIED: std::sync::Once = std::sync::Once::new();
+        TIDIED.call_once(|| {
+            let _ = std::thread::spawn(inside::tidy);
+        });
         out.settle();
         out.ahead(ahead);
         Ok(out)
@@ -819,7 +835,7 @@ impl Files {
     /// contents.
     fn ahead(&mut self, ahead: folder::Ahead) {
         let turn = self.turn.fetch_add(1, Relaxed) + 1;
-        match ahead.recv_timeout(std::time::Duration::from_millis(30)) {
+        match ahead.recv_timeout(std::time::Duration::from_millis(60)) {
             Ok(rows) => {
                 let _ = self.post.send.send(Got::Rows(turn, rows));
                 self.ready();
@@ -3258,9 +3274,10 @@ impl Files {
             return;
         }
         let steps = steps(&path);
-        let widths: Vec<f32> = steps.iter().map(|s| crumb(ui.paint.width(&s.1, 15.0, Weight::Medium))).collect();
-        let from = crumbs_from(&widths, rests);
-        let gone: f32 = widths[..from].iter().map(|w| w + 16.0).sum();
+        let weight = |i: usize| if i + 1 == steps.len() { Weight::Bold } else { Weight::Medium };
+        let long: Vec<f32> = steps.iter().enumerate().map(|(i, s)| ui.paint.width(&s.1, 15.0, weight(i))).collect();
+        let (from, widths) = crumbs_in(&long, rests);
+        let gone: f32 = widths[..from].iter().map(|w| w + BETWEEN).sum();
         // Another folder has its own: nothing glides from one to the next.
         let off = ui.length(id(("crumbs off", &path)), 0, gone, 0.3, 1.0);
         let (mut x, mut go, mut on, mut edit) = (r.x + 9.0 - off, None, false, false);
@@ -3268,11 +3285,11 @@ impl Files {
         let mut read = 0;
         ui.paint.clipped(inside, || for i in 0..steps.len() {
             let last = i + 1 == steps.len();
-            let w = if last { widths[i].min(rests - 18.0 - (x + off - r.x - 9.0 - gone)).max(0.0) } else { widths[i] };
+            let w = widths[i];
             let c = Rect::new(x, r.y + 6.0, w, r.h - 12.0);
             // The front ones dissolve on their way out.
             let seen = (1.0 - (inside.x - x) / (0.6 * w).max(1.0)).clamp(0.0, 1.0) * stepped;
-            x = c.right() + 16.0;
+            x = c.right() + BETWEEN;
             // Its own place in the path, if that is all on show.
             let there = path.get(read..).and_then(|p| p.find(&steps[i].1)).map(|n| read + n);
             if let Some(n) = there {
@@ -3289,7 +3306,10 @@ impl Files {
             // The folder one is in already: a click on it types, as beside it.
             on |= (t.hover || t.held) && !last;
             ui.paint.plate(c, 16.0, faded(ui.ink.hover, t.wash * seen));
-            ui.paint.text(Rect::new(c.x + 9.0, c.y, c.w - 18.0, c.h), &steps[i].1, 15.0, if last { Weight::Bold } else { Weight::Medium }, Side::Middle, faded(if last { ui.ink.text } else { ui.ink.second }, seen));
+            ui.paint.text(Rect::new(c.x + 9.0, c.y, c.w - 18.0, c.h), &steps[i].1, 15.0, weight(i), Side::Middle, faded(if last { ui.ink.text } else { ui.ink.second }, seen));
+            if long[i] > c.w - 18.0 {
+                ui.hint(&t, &steps[i].1, c);
+            }
             if !last {
                 ui.paint.icon(point(c.right() + 8.0, c.center().y), Icon::Right, 10.0, faded(ui.ink.third, seen), 0.0);
             }
@@ -3705,6 +3725,29 @@ fn grouped(n: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The folder above can be clicked whatever it and the open one are called, and a name is whole where there is room.
+    #[test]
+    fn the_folder_above_stays_in_the_path() {
+        let home = 40.0;
+        // An archive in a folder, both with long names, beside a wide button.
+        let (from, w) = crumbs_in(&[home, 20.0, 35.0, 70.0, 205.0, 245.0], 370.0);
+        assert!(from == 4 && w[4] >= 84.0 && w[5] >= 245.0, "{from} {w:?}");
+        assert!(w[4] + BETWEEN + w[5] <= 352.0);
+        // A short one above is whole.
+        let (from, w) = crumbs_in(&[home, 72.0, 260.0], 370.0);
+        assert!(from == 1 && w[1] == 94.0 && w[2] == 242.0, "{from} {w:?}");
+        // With room nothing is cut, however long, and all of it is there.
+        let (from, w) = crumbs_in(&[home, 20.0, 400.0], 900.0);
+        assert!(from == 0 && w[2] == 422.0, "{from} {w:?}");
+        // At its narrowest the open one alone, and no more than the bar.
+        for wide in [60.0, 120.0, 164.0, 165.0, 190.0, 300.0, 500.0] {
+            let (from, w) = crumbs_in(&[home, 90.0, 300.0, 300.0], wide);
+            assert!(w[from..].iter().sum::<f32>() + BETWEEN * (w.len() - 1 - from) as f32 <= wide - 17.9, "{wide}: {from} {w:?}");
+            assert!((from < 3) == (wide > 164.0) && w[from..].iter().all(|w| *w > 40.0 - 1.0), "{wide}: {from} {w:?}");
+        }
+        assert_eq!(crumbs_in(&[home], 400.0), (0, vec![62.0]));
+    }
 
     fn spread(mut all: Vec<f64>) -> String {
         all.sort_by(f64::total_cmp);

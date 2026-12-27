@@ -282,9 +282,84 @@ pub fn all() -> Vec<App> {
     all
 }
 
+/// The icons of files, read by a process that ends with it: what Windows loads for them takes 8 MB, and would stay.
+pub fn file_icons(paths: &[&str], px: i32) -> Vec<Option<shelldata::Image>> {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    if paths.is_empty() {
+        return Vec::new();
+    }
+    let fetch_local = || {
+        // SAFETY: COM for the icons, for as long as this thread lives.
+        let _ = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) };
+        paths.iter().map(|p| shelldata::icons::icon_for_path(p, px)).collect()
+    };
+    if cfg!(test) {
+        return fetch_local();
+    }
+    const NO_WINDOW: u32 = 0x0800_0000;
+    let Ok(exe) = std::env::current_exe() else { return fetch_local() };
+    let Ok(mut child) = Command::new(exe).args(["--read", "file-icons"]).creation_flags(NO_WINDOW).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() else {
+        return fetch_local();
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = writeln!(stdin, "{px}");
+        for p in paths {
+            let _ = writeln!(stdin, "{p}");
+        }
+    }
+    let Ok(out) = child.wait_with_output() else { return fetch_local() };
+    if !out.status.success() {
+        return fetch_local();
+    }
+    let mut from = out.stdout.as_slice();
+    let num = |f: &mut &[u8]| -> Option<u32> {
+        let (a, b) = f.split_at_checked(4)?;
+        *f = b;
+        Some(u32::from_le_bytes(a.try_into().ok()?))
+    };
+    let mut res = Vec::with_capacity(paths.len());
+    for _ in 0..paths.len() {
+        let (Some(w), Some(h)) = (num(&mut from), num(&mut from)) else {
+            res.push(None);
+            continue;
+        };
+        if w == 0 || h == 0 {
+            res.push(None);
+            continue;
+        }
+        let n = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+        if let Some((px_bytes, rest)) = from.split_at_checked(n) {
+            from = rest;
+            res.push(Some(shelldata::Image { width: w, height: h, bgra: px_bytes.to_vec() }));
+        } else {
+            res.push(None);
+        }
+    }
+    res
+}
+
 /// What `--read` does.
 pub fn tell(what: &str) {
-    use std::io::Write;
+    use std::io::{BufRead, Write};
+    if what == "file-icons" {
+        let mut lines = std::io::BufReader::new(std::io::stdin()).lines().map_while(Result::ok);
+        let px: i32 = lines.next().and_then(|l| l.parse().ok()).unwrap_or(48);
+        let mut out = Vec::new();
+        for path in lines {
+            if let Some(img) = shelldata::icons::icon_for_path(&path, px) {
+                out.extend(img.width.to_le_bytes());
+                out.extend(img.height.to_le_bytes());
+                out.extend(&img.bgra);
+            } else {
+                out.extend(0u32.to_le_bytes());
+                out.extend(0u32.to_le_bytes());
+            }
+        }
+        let _ = std::io::stdout().lock().write_all(&out);
+        return;
+    }
     let told = if what == "icons" {
         docked();
         files(0, false);

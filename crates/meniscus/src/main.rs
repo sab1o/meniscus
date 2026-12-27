@@ -248,14 +248,14 @@ fn main() -> windows_core::Result<()> {
     if args.iter().any(|a| OTHERS.contains(&a.as_str())) {
         return other(dark, &args);
     }
+    if args.iter().any(|a| a == "--files" || a == "--select" || a == "--rename") {
+        return files::run(dark, &args);
+    }
     if !args.is_empty() && !args.iter().any(|a| a == "--stay") {
         boot::smooth();
     }
     if args.iter().any(|a| a == "--pick") {
         return files::pick(dark);
-    }
-    if args.iter().any(|a| a == "--files" || a == "--select" || a == "--rename") {
-        return files::run(dark, &args);
     }
     if let Some(n) = value("--toasts") {
         toast::alone(n.parse().unwrap_or(20));

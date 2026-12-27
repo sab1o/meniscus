@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HLOCAL, LocalFree};
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Security::Authorization::ConvertSidToStringSidW;
-use windows::Win32::Security::{GetTokenInformation, TOKEN_QUERY, TOKEN_USER, TokenUser};
+use windows::Win32::Security::{GetTokenInformation, PSID, TOKEN_QUERY, TOKEN_USER, TokenUser};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
 use windows::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -23,8 +23,16 @@ pub fn me() -> Option<String> {
         let got = GetTokenInformation(token, TokenUser, Some(room.as_mut_ptr().cast()), size_of_val(&room) as u32, &mut len);
         let _ = CloseHandle(token);
         got.ok()?;
-        let mut words = PWSTR::null();
-        ConvertSidToStringSidW((*room.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut words).ok()?;
+        said((*room.as_ptr().cast::<TOKEN_USER>()).User.Sid)
+    }
+}
+
+/// The number of an account in letters, as Windows calls its folders by it.
+pub fn said(sid: PSID) -> Option<String> {
+    let mut words = PWSTR::null();
+    // SAFETY: an account that outlives the call; the text is copied and given back.
+    unsafe {
+        ConvertSidToStringSidW(sid, &mut words).ok()?;
         let said = words.to_string().ok();
         LocalFree(Some(HLOCAL(words.0.cast())));
         said

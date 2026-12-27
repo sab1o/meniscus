@@ -3,6 +3,42 @@ use std::io::Write;
 use std::os::windows::process::CommandExt;
 use std::time::{Duration, Instant};
 
+#[test]
+fn extra_parallelism_is_for_independent_small_writes_on_ssds() {
+    let file = One { from: "a".into(), to: "b".into(), size: 4096, replace: false, rename: false, copied: false };
+    let mut plan = Plan { files: vec![file; 1024], ..Plan::default() };
+    let dir = (PathBuf::new(), PathBuf::new(), FileTimes::new());
+    plan.dirs.push(dir.clone());
+    assert_eq!(plan.parallelism(8), 8);
+    plan.dirs.resize(32, dir.clone());
+    assert_eq!(plan.parallelism(2), 2);
+    assert_eq!(plan.parallelism(8), 12);
+    plan.files[0].size = 1 << 30;
+    assert_eq!(plan.parallelism(8), 8);
+    plan.files.truncate(0);
+    plan.dirs.resize(128, dir);
+    assert_eq!(plan.parallelism(8), 16);
+    assert_eq!(plan.parallelism(2), 2);
+}
+
+/// The list of a folder has an old date for one in it that something was just written to.
+#[test]
+fn a_folder_that_was_just_written_to_keeps_its_date() {
+    let t = Temp::new("dates");
+    for i in 0..20 {
+        fs::create_dir_all(t.at(&format!("from/all/{i}"))).unwrap();
+    }
+    std::thread::sleep(Duration::from_millis(60));
+    for i in 0..20 {
+        t.write(&format!("from/all/{i}/new.txt"), "new");
+    }
+    assert!(put(&[s(&t.at("from/all"))], &s(&t.at("to")), false, Way::Both, false, None).wrong.is_empty());
+    let date = |p: String| fs::metadata(t.at(&p)).unwrap().modified().unwrap();
+    for i in 0..20 {
+        assert_eq!(date(format!("to/all/{i}")), date(format!("from/all/{i}")), "{i}");
+    }
+}
+
 /// A folder of the test's own in the temp folder, gone when the test is through.
 struct Temp(PathBuf);
 
@@ -619,4 +655,100 @@ fn many_folders_at_once() {
         }
         assert_eq!(exists(Path::new(&from)), !cut);
     }
+}
+
+/// A tree as `Planner` writes it down: each folder before those in it, all below it right after it.
+fn made_up(seed: &mut u64, at: PathBuf, deep: usize, out: &mut Vec<(PathBuf, PathBuf, FileTimes)>) {
+    out.push((at.clone(), at.clone(), FileTimes::new()));
+    if deep == 0 {
+        return;
+    }
+    let roll = |seed: &mut u64| {
+        *seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        (*seed >> 33) as usize
+    };
+    for i in 0..roll(seed) % 6 {
+        let d = if roll(seed) % 3 == 0 { 0 } else { deep - 1 };
+        made_up(seed, at.join(format!("{i}")), d, out);
+    }
+}
+
+#[test]
+fn folders_wait_for_the_one_above_and_for_nothing_else() {
+    use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+    let mut seed = 11;
+    for round in 0..60 {
+        let mut dirs = Vec::new();
+        // One thing at the top, or several.
+        for top in 0..1 + round % 3 {
+            made_up(&mut seed, PathBuf::from(format!(r"C:\to\{top}")), 6, &mut dirs);
+        }
+        let done: Vec<AtomicBool> = dirs.iter().map(|_| AtomicBool::new(false)).collect();
+        for up in [false, true] {
+            done.iter().for_each(|d| d.store(false, SeqCst));
+            by_depth(&dirs, up, 8, &|i| {
+                for (j, d) in dirs.iter().enumerate().filter(|(j, _)| *j != i) {
+                    let first = if up { d.1.starts_with(&dirs[i].1) } else { dirs[i].1.starts_with(&d.1) };
+                    assert!(!first || done[j].load(SeqCst), "{} before {}", dirs[i].1.display(), d.1.display());
+                }
+                assert!(!done[i].swap(true, SeqCst), "twice");
+            });
+            assert!(done.iter().all(|d| d.load(SeqCst)), "{round} {up}: {} folders", dirs.len());
+        }
+    }
+}
+
+/// Most of a project lies in one of its folders. That one is not left to a single hand, and one that fails holds nobody up.
+#[test]
+fn a_heavy_branch_is_shared_out() {
+    let mut dirs = vec![(PathBuf::from(r"C:\to"), PathBuf::from(r"C:\to"), FileTimes::new())];
+    let mut add = |p: String| dirs.push((PathBuf::from(&p), PathBuf::from(&p), FileTimes::new()));
+    (0..20).for_each(|i| add(format!(r"C:\to\a{i}")));
+    add(r"C:\to\modules".into());
+    for i in 0..40 {
+        add(format!(r"C:\to\modules\{i}"));
+        (0..4).for_each(|j| add(format!(r"C:\to\modules\{i}\{j}")));
+    }
+    for up in [false, true] {
+        let (now, most, did) = (AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0));
+        by_depth(&dirs, up, 8, &|i| {
+            did.fetch_add(1, Relaxed);
+            if dirs[i].1.starts_with(r"C:\to\modules") {
+                most.fetch_max(now.fetch_add(1, Relaxed) + 1, Relaxed);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+                now.fetch_sub(1, Relaxed);
+            }
+            if i == 30 {
+                std::panic::resume_unwind(Box::new("on purpose"));
+            }
+        });
+        assert_eq!(did.load(Relaxed), dirs.len());
+        assert!(most.load(Relaxed) >= 4, "{up}: only {} at once", most.load(Relaxed));
+    }
+}
+
+/// Read by several at once it is what one alone reads, in the same order.
+#[test]
+fn a_tree_read_at_once_is_the_same() {
+    let top = std::env::temp_dir().join(format!("meniscus-look-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&top);
+    let from = top.join("from");
+    for i in 0..30 {
+        let at = from.join(if i % 2 == 0 { format!("{i}") } else { format!(r"heavy\{i}\{}", i % 7) });
+        fs::create_dir_all(&at).unwrap();
+        for j in 0..i % 4 {
+            fs::write(at.join(format!("{j}.txt")), "x".repeat(i)).unwrap();
+        }
+    }
+    let meta = fs::symlink_metadata(&from).unwrap();
+    let read = |at_once| {
+        let mut p = Planner { plan: Plan::default(), wrong: Vec::new(), seen: look(&from, &meta, at_once) };
+        assert_eq!(p.seen.len(), 1 + 15 + 1 + 15 + 15);
+        p.walk(from.clone(), top.join("to"), &meta, false, false, false);
+        assert!(p.seen.is_empty() && p.wrong.is_empty());
+        let files: Vec<_> = p.plan.files.into_iter().map(|f| (f.from, f.to, f.size)).collect();
+        (p.plan.dirs.into_iter().map(|d| (d.0, d.1)).collect::<Vec<_>>(), files)
+    };
+    assert_eq!(read(1), read(8));
+    fs::remove_dir_all(top).unwrap();
 }

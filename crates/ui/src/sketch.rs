@@ -4,7 +4,8 @@
 use crate::ink::Rgba;
 use crate::paint::{Side, Weight, faces, format};
 use render::glass::geometry::Rect;
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use windows::Win32::Foundation::{COLORREF, E_FAIL};
 use windows::Win32::Graphics::DirectWrite::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -14,6 +15,7 @@ pub struct Sketch {
     target: IDWriteBitmapRenderTarget,
     write: IDWriteFactory,
     faces: [HSTRING; 2],
+    formats: RefCell<HashMap<(u32, u8, u8), IDWriteTextFormat>>,
     pen: IDWriteTextRenderer,
     size: (i32, i32),
 }
@@ -78,7 +80,7 @@ impl Sketch {
             let usual = write.CreateRenderingParams()?;
             let how = write.CreateCustomRenderingParams(usual.GetGamma(), usual.GetEnhancedContrast(), 0.0, DWRITE_PIXEL_GEOMETRY_FLAT, DWRITE_RENDERING_MODE_NATURAL_SYMMETRIC)?;
             let pen = Pen { target: target.clone(), how, scale }.into();
-            Ok(Self { faces: faces(&write), target, write, pen, size: (size.0 as i32, size.1 as i32) })
+            Ok(Self { faces: faces(&write), formats: RefCell::new(HashMap::new()), target, write, pen, size: (size.0 as i32, size.1 as i32) })
         }
     }
 
@@ -91,8 +93,16 @@ impl Sketch {
     fn line(&self, s: &str, size: f32, weight: Weight, side: Side, w: f32, h: f32) -> Result<IDWriteTextLayout> {
         let s = crate::say::say(s);
         let s: Vec<u16> = s.encode_utf16().collect();
+        let key = (size.to_bits(), weight as u8, side as u8);
+        let fmt = if let Some(cached) = self.formats.borrow().get(&key).cloned() {
+            cached
+        } else {
+            let made = format(&self.write, &self.faces, size, weight, side)?;
+            self.formats.borrow_mut().insert(key, made.clone());
+            made
+        };
         // SAFETY: a layout of our own.
-        unsafe { self.write.CreateTextLayout(&s, &format(&self.write, &self.faces, size, weight, side)?, w.max(0.0), h.max(0.0)) }
+        unsafe { self.write.CreateTextLayout(&s, &fmt, w.max(0.0), h.max(0.0)) }
     }
 
     /// As `Paint::text`, in a colour without any see-through.

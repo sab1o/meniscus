@@ -2,7 +2,7 @@
 //! meniscus_dialog.dll, `licenses/` comes from beside the crates. Without it the setup still builds, and says when it
 //! is run that there is nothing in it.
 
-use std::{env, fs, io::Write, path::Path, path::PathBuf, process::Command};
+use std::{env, fs, path::Path, path::PathBuf, process::Command};
 
 include!("../meniscus/icon.rs");
 include!("../render/src/languages.rs");
@@ -25,6 +25,34 @@ fn says() -> String {
     out + "];\n"
 }
 
+/// All of it as one, by the packer that Windows has itself: a quarter smaller than each file by itself.
+fn packed(all: &[u8]) -> Vec<u8> {
+    use std::{ffi::c_void, ptr::null};
+    #[link(name = "cabinet", kind = "raw-dylib")]
+    unsafe extern "system" {
+        fn CreateCompressor(way: u32, memory: *const c_void, to: *mut *mut c_void) -> i32;
+        fn SetCompressorInformation(with: *mut c_void, what: u32, is: *const c_void, long: usize) -> i32;
+        fn Compress(with: *mut c_void, from: *const u8, long: usize, to: *mut u8, room: usize, came: *mut usize) -> i32;
+        fn CloseCompressor(with: *mut c_void) -> i32;
+    }
+    // LZMS, and as one block however long it is.
+    const LZMS: u32 = 5;
+    const BLOCK: u32 = 1;
+    let (mut with, mut long) = (std::ptr::null_mut(), 0);
+    let mut out = vec![0; all.len() + (1 << 16)];
+    let block = all.len().max(1 << 20) as u32;
+    // SAFETY: buffers of the lengths told, and one packer that is closed again.
+    unsafe {
+        assert!(CreateCompressor(LZMS, null(), &mut with) != 0, "LZMS");
+        SetCompressorInformation(with, BLOCK, (&raw const block).cast(), 4);
+        let done = Compress(with, all.as_ptr(), all.len(), out.as_mut_ptr(), out.len(), &mut long);
+        CloseCompressor(with);
+        assert!(done != 0, "pack: {}", std::io::Error::last_os_error());
+    }
+    out.truncate(long);
+    out
+}
+
 fn main() {
     println!("cargo:rerun-if-env-changed=MENISCUS_PAYLOAD");
     for f in ["build.rs", "setup.manifest", "../meniscus/icon.rs", "../render/src/languages.rs", "../../lang"] {
@@ -32,17 +60,17 @@ fn main() {
     }
     let out = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
     fs::write(out.join("says.rs"), says()).expect("write what it says");
-    let mut all = String::new();
+    let (mut all, mut list, mut whole) = (String::new(), String::new(), Vec::new());
     if let Some(from) = env::var_os("MENISCUS_PAYLOAD").map(PathBuf::from) {
         let mut add = |name: &str, at: &Path| {
             println!("cargo:rerun-if-changed={}", at.display());
             assert!(at.is_file(), "{} is not there", at.display());
             let bytes = fs::read(at).expect("read what is installed");
-            let mut zip = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::best());
-            zip.write_all(&bytes).expect("pack");
-            let packed = out.join(format!("{}.z", name.replace('\\', "_")));
-            fs::write(&packed, zip.finish().expect("pack")).expect("write what is packed");
-            all += &format!("    ({name:?}, {}, include_bytes!({packed:?})),\n", bytes.len());
+            let mut sum = flate2::Crc::new();
+            sum.update(&bytes);
+            all += &format!("    ({name:?}, {}, {}),\n", bytes.len(), sum.sum());
+            list += &format!("{name}\t{}\t{}\n", whole.len(), bytes.len());
+            whole.extend(bytes);
         };
         for name in ["Meniscus.exe", "meniscus_dialog.dll"] {
             add(name, &from.join(name));
@@ -53,7 +81,16 @@ fn main() {
             add(&format!(r"licenses\{}", at.file_name().expect("a name").to_string_lossy()), &at);
         }
     }
-    fs::write(out.join("payload.rs"), format!("/// Each file by its place in the folder of Meniscus, how large it is, and what it is, packed.\npub const PAYLOAD: &[(&str, usize, &[u8])] = &[\n{all}];\n")).expect("write payload.rs");
+    // For the test that a broken one is told.
+    fs::write(out.join("sample.lzms"), packed(&b"what is installed ".repeat(1000))).expect("write the sample");
+    let at = out.join("payload.lzms");
+    fs::write(&at, if whole.is_empty() { Vec::new() } else { packed(&whole) }).expect("write what is packed");
+    // For dev/verify-build.ps1: where each file is in it.
+    fs::write(out.join("payload.tsv"), list).expect("write the list");
+    let told = format!(
+        "/// Each file by its place in the folder of Meniscus, how large it is, and its sum.\npub const PAYLOAD: &[(&str, usize, u32)] = &[\n{all}];\n/// All of them, one behind the other, packed.\npub const PACKED: &[u8] = include_bytes!({at:?});\n"
+    );
+    fs::write(out.join("payload.rs"), told).expect("write payload.rs");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
