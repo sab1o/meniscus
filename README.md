@@ -1,4 +1,4 @@
-<p align="center"><img src="media/logo.png" alt="" width="112"></p>
+<picture><source media="(prefers-reduced-motion: reduce)" srcset="media/desktop-dark.webp"><img src="media/banner.webp" alt="Thirteen seconds of Meniscus: Start bursts out of its button, words of glass bend a lake, menus, the control center in light and dark, Alt+Tab and the dock" width="100%"></picture>
 <h1 align="center">Meniscus</h1>
 
 <p align="center">A new desktop for Windows 11, made of liquid glass.<br>

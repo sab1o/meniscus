@@ -4,7 +4,7 @@
 use super::folder::Row;
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
-use windows::Win32::Storage::FileSystem::GetLogicalDrives;
+use windows::Win32::Storage::FileSystem::{GetLogicalDrives, GetLongPathNameW};
 use windows::Win32::UI::Shell::{SHCNE_CREATE, SHCNE_UPDATEDIR, SHCNF_PATHW, SHChangeNotify};
 use windows_core::HSTRING;
 
@@ -99,6 +99,16 @@ fn wipe(path: &str) -> std::io::Result<()> {
     std::fs::remove_file(said)
 }
 
+/// The bin has the long names of folders, and a path may have come with short ones, such as `C:\Users\RUNNER~1`.
+fn whole(path: &str) -> String {
+    let p = Path::new(path);
+    let (Some(dir), Some(name)) = (p.parent(), p.file_name()) else { return path.into() };
+    let mut out = vec![0u16; 32768];
+    // SAFETY: a path that outlives the call, and a buffer with its length.
+    let n = unsafe { GetLongPathNameW(&HSTRING::from(dir), Some(&mut out)) } as usize;
+    if n == 0 || n > out.len() { path.into() } else { Path::new(&String::from_utf16_lossy(&out[..n])).join(name).to_string_lossy().into_owned() }
+}
+
 /// Those that were at these places come back; of several with one place the one thrown away last.
 pub fn restore(was: &[String]) -> std::io::Result<()> {
     back_to(&list(), was)
@@ -106,7 +116,8 @@ pub fn restore(was: &[String]) -> std::io::Result<()> {
 
 fn back_to(all: &[Row], was: &[String]) -> std::io::Result<()> {
     for w in was {
-        let last = all.iter().filter(|r| origin(r.path()).is_some_and(|o| o.eq_ignore_ascii_case(w))).max_by_key(|r| r.date);
+        let long = whole(w);
+        let last = all.iter().filter(|r| origin(r.path()).is_some_and(|o| o.eq_ignore_ascii_case(w) || o.eq_ignore_ascii_case(&long))).max_by_key(|r| r.date);
         if let Some(r) = last {
             back(r.path())?;
         }
@@ -185,7 +196,13 @@ mod tests {
             Row::new("was.txt", &path, false, 1, date)
         };
         let all = [thrown("A", 1, "older"), thrown("B", 2, "newer")];
-        back_to(&all, &[dir.join("was.txt").to_string_lossy().into_owned()]).unwrap();
+        // Asked for by the short name of its folder, where the drive has such names.
+        let mut out = vec![0u16; 1024];
+        // SAFETY: a path that outlives the call, and a buffer with its length.
+        let n = unsafe { windows::Win32::Storage::FileSystem::GetShortPathNameW(&HSTRING::from(dir.as_path()), Some(&mut out)) } as usize;
+        let short = PathBuf::from(String::from_utf16_lossy(&out[..n]));
+        println!("{}", short.display());
+        back_to(&all, &[short.join("was.txt").to_string_lossy().into_owned()]).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("was.txt")).unwrap(), "newer");
         assert!(wipe_all(&all[..1]) && std::fs::read_dir(&dir).unwrap().count() == 1);
         std::fs::remove_dir_all(&dir).unwrap();

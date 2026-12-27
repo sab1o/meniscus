@@ -1004,7 +1004,9 @@ mod tests {
     #[test]
     fn the_day_comes_back_without_a_flash() {
         let mut ui = Ui::new(&render::Device::new().unwrap(), (420, 1000), 1.0, true).unwrap();
-        let note = |id, from: &str| Note { id, app: from.into(), from: from.into(), title: format!("Title {id}"), body: "Some words".into(), at: notes::now() };
+        // An hour and a half old: on a slow PC a minute goes by in here, and "now" would become "1 min".
+        let old = notes::now() - 90 * 600_000_000;
+        let note = |id, from: &str| Note { id, app: from.into(), from: from.into(), title: format!("Title {id}"), body: "Some words".into(), at: old };
         let state = State::default();
         for open in [None, Some("Chat".to_string())] {
             let mut now = Now { room: 1000.0, shows: [true; 10], notes: vec![note(1, "Mail"), note(2, "Chat"), note(3, "Chat"), note(4, "Chat")], expanded: open.clone(), ..Default::default() };

@@ -979,9 +979,15 @@ mod tests {
         p
     }
 
-    /// What so many frames ask for.
+    /// What so many frames ask for. The controls go by the real clock: on a slow PC they would hide in the middle.
     fn frames(p: &mut Page, n: usize) -> Vec<Do> {
-        (0..n).flat_map(|_| show::Page::frame(p, 0.01).unwrap().1).filter(|a| !matches!(a, Do::Peek(_) | Do::Keep(..))).collect()
+        let mut one = |_| {
+            if show::Page::awake(p) {
+                show::Page::stir(p);
+            }
+            show::Page::frame(p, 0.01).unwrap().1
+        };
+        (0..n).flat_map(&mut one).filter(|a| !matches!(a, Do::Peek(_) | Do::Keep(..))).collect()
     }
 
     fn hand(p: &mut Page, at: Point, down: bool) -> Vec<Do> {
@@ -1003,6 +1009,7 @@ mod tests {
         let at = point(500.0, 250.0);
         assert!(matches!(click(&mut p, at)[..], [Do::Ask(Ask::Pause)]));
         assert!(!p.plays);
+        p.click = Some(Instant::now());
         assert!(matches!(click(&mut p, at)[..], [Do::Ask(Ask::Play), Do::Win(Win::Full)]), "and it plays on");
         // Dragged somewhere it is no click.
         hand(&mut p, at, true);

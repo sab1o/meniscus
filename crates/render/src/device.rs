@@ -185,6 +185,12 @@ impl Device {
         Ok(SwapChain { dev: self.clone(), chain })
     }
 
+    /// Whether Windows draws with the processor, as without a graphics card.
+    pub fn soft(&self) -> bool {
+        // SAFETY: plain queries.
+        unsafe { self.0.dxgi.GetAdapter().and_then(|a| a.GetDesc()) }.is_ok_and(|d| (d.VendorId, d.DeviceId) == (0x1414, 0x8c))
+    }
+
     /// Bytes in use by this process: on the card, and near it.
     pub fn holds(&self) -> (u64, u64) {
         // SAFETY: plain queries.
@@ -318,7 +324,8 @@ mod tests {
         assert!(!near.lost());
         near.landed();
         near.trim();
-        assert!(near.holds().0 + near.holds().1 > 0);
+        // Without a card Windows counts nothing as held.
+        assert!(near.soft() || near.holds().0 + near.holds().1 > 0);
     }
 
     #[test]

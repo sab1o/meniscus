@@ -1,5 +1,9 @@
 # Changes
 
+## Next
+
+- Undo brings a deleted file back also when its folder was opened by a short name, such as `C:\Users\RUNNER~1`
+
 ## [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0), 27 December 2026
 
 The first version, for Windows 11 on 64-bit Intel and AMD processors. It replaces the one that stood here for a day under the same number:

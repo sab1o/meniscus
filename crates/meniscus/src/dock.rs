@@ -765,7 +765,10 @@ mod tests {
             running: false, active: false, kept: true, far: None,
         };
         let size = (1280usize, 720usize);
-        let mut s = crate::scene::Scene::new(&render::Device::new().unwrap(), (size.0 as u32, size.1 as u32), 1.0, true).unwrap();
+        let dev = render::Device::new().unwrap();
+        // The processor draws the edge of a picture that is made smaller a little harder than a graphics card does: 20 there.
+        let slight = if dev.soft() { 24 } else { 16 };
+        let mut s = crate::scene::Scene::new(&dev, (size.0 as u32, size.1 as u32), 1.0, true).unwrap();
         s.dock_only = true;
         let stock = s.stock(crate::art::Art { wallpaper: None, docked: (0..4).map(app).collect(), all: Vec::new() }).unwrap();
         s.furnish(stock);
@@ -790,7 +793,7 @@ mod tests {
                 let now = look(&s);
                 let most = was.iter().zip(&now).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
                 if moving && !s.landing() {
-                    assert!(most < 16, "it jumps by {most} after {open} frames, pointer on it: {on}");
+                    assert!(most < slight, "it jumps by {most} after {open} frames, pointer on it: {on}");
                     moving = false;
                 }
                 was = now;
