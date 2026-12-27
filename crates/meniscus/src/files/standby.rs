@@ -29,8 +29,8 @@ pub const READY: &str = "--ready";
 const ROOM: u32 = 15;
 /// How long its making may go on behind it, in milliseconds.
 const SETTLE: u32 = 2000;
-/// How long it keeps the card's driver once nobody is near the dock any more.
-const KEEPS: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 60 });
+/// How long it keeps the driver after the last likely folder open.
+const KEEPS: Duration = Duration::from_secs(if cfg!(test) { 3 } else { 20 });
 /// Something may be opened any moment.
 const NEAR: u32 = WM_APP + 70;
 
@@ -102,8 +102,7 @@ pub fn start() {
     }
 }
 
-/// The pointer came near the dock, or a key went down that may open something: the one that waits gets ready
-/// for good. May be said as often as one likes, from any thread.
+/// The pointer is over Files or a desktop item. May be said from any thread.
 pub fn near() {
     static SAID: AtomicU32 = AtomicU32::new(0);
     // SAFETY: a number.

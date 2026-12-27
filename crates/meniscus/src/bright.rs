@@ -1,6 +1,10 @@
 //! How bright each screen is. A monitor that listens (DDC/CI, or a laptop's own panel) is told by a
 //! thread of its own, since one such call takes tens of milliseconds; one that does not is dimmed by
-//! a black pane of ours over it, which is only there while it dims. Either walks to a new value.
+//! a black pane of ours over it, which is only there while it dims.
+//!
+//! A monitor is told where to go and not each step on the way: told many values in a row it shows every one of them,
+//! while it goes to a single one by itself. So the first wish is passed on at once, and of those that follow while the
+//! hand moves only the newest one every now and then.
 
 use std::sync::Mutex;
 use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
@@ -17,19 +21,15 @@ use render::style;
 
 /// The monitor's own setting for brightness.
 const LIGHT: u8 = 0x10;
-/// Writes wear the monitor's memory a little: so far apart at least, the last one always made.
-const APART: Duration = Duration::from_millis(66);
+/// So far apart are two writes to a monitor at least.
+const APART: Duration = Duration::from_millis(500);
 /// The darkest our pane makes a screen: how much of it is left to see is the rest of 255.
 const DARKEST: f32 = 0.8 * 255.0;
-/// The longest walk to a new value: about eight writes.
-const WALK: Duration = Duration::from_millis(8 * 66);
-/// What one write covers at least, so that a small change takes fewer of them.
-const STRIDE: f32 = 0.04;
+/// The longest walk of our pane to a new value, and the change it takes that for. A smaller one takes less.
+const WALK: Duration = Duration::from_millis(528);
+const FAR: f32 = 0.32;
 /// A wish so soon after the last one is from a hand that still moves the slider.
 const HAND: Duration = Duration::from_millis(150);
-/// A monitor is told once the hand has rested this long on the slider: told of every move on the way it answers
-/// unevenly, and the light jitters.
-const SETTLES: Duration = Duration::from_millis(120);
 /// The timer of our pane, only there while it changes.
 const GLIDE: usize = 1;
 const FRAME: Duration = Duration::from_millis(15);
@@ -92,7 +92,7 @@ impl Walk {
         } else if self.wished.is_some_and(|w| t.saturating_duration_since(w) < HAND) {
             self.ends.saturating_duration_since(t)
         } else {
-            WALK.mul_f32(((to - self.now).abs() / (8.0 * STRIDE)).min(1.0))
+            WALK.mul_f32(((to - self.now).abs() / FAR).min(1.0))
         };
         *self = Walk { from: self.now, to, now: self.now, begun: t, ends: t + lasts, wished: Some(t) };
     }
@@ -100,38 +100,17 @@ impl Walk {
     /// The next value, if the one after it comes `ahead` from now.
     fn step(&mut self, t: Instant, ahead: Duration) -> f32 {
         let (gone, lasts) = (t.saturating_duration_since(self.begun) + ahead, self.ends - self.begun);
-        self.now = if gone >= lasts { self.to } else { self.from + (self.to - self.from) * gone.div_duration_f32(lasts) };
+        let part = if lasts.is_zero() { 1.0 } else { gone.div_duration_f32(lasts) };
+        self.now = if part >= 1.0 {
+            self.to
+        } else {
+            self.from + (self.to - self.from) * part
+        };
         self.now
     }
 
     fn rests(&self) -> bool {
         self.now == self.to
-    }
-}
-
-/// What was wished of the monitors while the hand still moves.
-#[derive(Default)]
-struct Later {
-    wishes: Vec<([i32; 4], f32)>,
-    due: Option<Instant>,
-}
-
-impl Later {
-    fn wish(&mut self, at: [i32; 4], v: f32, t: Instant) {
-        self.wishes.push((at, v));
-        self.due = Some(t + SETTLES);
-    }
-
-    /// The last wish for each screen, once the hand rests.
-    fn settled(&mut self, t: Instant) -> Vec<([i32; 4], f32)> {
-        if self.due.take_if(|d| t >= *d).is_none() {
-            return Vec::new();
-        }
-        newest(std::mem::take(&mut self.wishes))
-    }
-
-    fn nap(&self, t: Instant) -> Option<Duration> {
-        self.due.map(|d| d.saturating_duration_since(t))
     }
 }
 
@@ -142,11 +121,9 @@ fn send(job: Job) {
         std::thread::spawn(move || {
             let mut held: Vec<Held> = Vec::new();
             let mut read = None;
-            let mut later = Later::default();
             loop {
-                // Sleeps until something is wished, until the hand rests, or until a screen is due.
-                let t = Instant::now();
-                let first = match wait(&held, read.is_some() && later.due.is_none(), t).into_iter().chain(later.nap(t)).min() {
+                // Sleeps until something is wished, or until a screen may be told again.
+                let first = match wait(&held, read.is_some(), Instant::now()) {
                     None => rx.recv().map_err(|_| RecvTimeoutError::Disconnected),
                     Some(t) => rx.recv_timeout(t),
                 };
@@ -156,23 +133,18 @@ fn send(job: Job) {
                 for job in first.into_iter().chain(rx.try_iter()) {
                     match job {
                         Job::Read(to, msg) => read = Some((to, msg)),
-                        Job::Set(at, v) => later.wish(at, v, Instant::now()),
-                    }
-                }
-                for (at, v) in later.settled(Instant::now()) {
-                    if let Some(h) = held.iter_mut().find(|h| h.at == at) {
-                        // The hand rests: a walk of its own, not the end of the last one.
-                        h.walk.wished = None;
-                        h.walk.wish(v, Instant::now(), !style::motion());
+                        Job::Set(at, v) => {
+                            if let Some(h) = held.iter_mut().find(|h| h.at == at) {
+                                h.wish = Some(v);
+                            }
+                        }
                     }
                 }
                 for h in &mut held {
                     h.step(Instant::now());
                 }
-                // Not in the middle of a walk: what is read then is not what was wished.
-                if later.due.is_none()
-                    && wait(&held, true, Instant::now()) == Some(Duration::ZERO)
-                    && held.iter().all(|h| h.walk.rests())
+                // Not while one has yet to be told: what is read then is not what was wished.
+                if wait(&held, true, Instant::now()) == Some(Duration::ZERO)
                     && let Some((to, msg)) = read.take()
                 {
                     held = look();
@@ -186,22 +158,12 @@ fn send(job: Job) {
     let _ = tx.send(job);
 }
 
-/// How long the thread may sleep: till the first screen on its way is due, or till all of them have
+/// How long the thread may sleep: till the first screen that is to be told something may be, or till all of them have
 /// taken in their last value if they are `to_read`. For good if there is nothing to do.
 fn wait(held: &[Held], to_read: bool, t: Instant) -> Option<Duration> {
     let due = |h: &Held| h.next.saturating_duration_since(t);
-    let walks = held.iter().filter(|h| !h.walk.rests()).map(due).min();
-    walks.or_else(|| to_read.then(|| held.iter().map(due).max().unwrap_or_default()))
-}
-
-/// Of many wishes for a screen only the last counts.
-fn newest(all: Vec<([i32; 4], f32)>) -> Vec<([i32; 4], f32)> {
-    let mut out: Vec<([i32; 4], f32)> = Vec::new();
-    for wish in all {
-        out.retain(|o| o.0 != wish.0);
-        out.push(wish);
-    }
-    out
+    let told = held.iter().filter(|h| h.wish.is_some()).map(due).min();
+    told.or_else(|| to_read.then(|| held.iter().map(due).max().unwrap_or_default()))
 }
 
 /// Reads them all anew, then posts `msg`.
@@ -217,7 +179,11 @@ pub fn set(at: [i32; 4], level: f32) {
     s.level = level;
     let how = s.how;
     drop(all);
-    if how == How::Dim { dim(at, level, Instant::now(), !style::motion()) } else { send(Job::Set(at, level)) }
+    if how == How::Dim {
+        dim(at, level, Instant::now(), !style::motion());
+    } else {
+        send(Job::Set(at, level));
+    }
 }
 
 /// How thick the pane is for a level.
@@ -230,7 +196,8 @@ struct Held {
     at: [i32; 4],
     handle: Option<HANDLE>,
     most: u32,
-    walk: Walk,
+    /// The newest wish it was not told yet.
+    wish: Option<f32>,
     /// What it was told last, and when it may be told again.
     told: u32,
     next: Instant,
@@ -238,18 +205,20 @@ struct Held {
 
 impl Held {
     fn new(at: [i32; 4], handle: Option<HANDLE>, now: u32, most: u32) -> Self {
-        let t = Instant::now();
-        Held { at, handle, most, walk: Walk::new(now as f32 / most as f32, t), told: now, next: t }
+        Held { at, handle, most, wish: None, told: now, next: Instant::now() }
     }
 
-    /// Goes on if it is time to, and gives what the screen has to be told, unless it is that already.
+    /// What the screen has to be told now, unless it is that already.
     fn due(&mut self, t: Instant) -> Option<u32> {
-        if self.walk.rests() || t < self.next {
+        if t < self.next {
             return None;
         }
-        self.next = t + APART;
-        let v = (self.walk.step(t, APART) * self.most as f32).round() as u32;
-        (std::mem::replace(&mut self.told, v) != v).then_some(v)
+        let v = (self.wish.take()? * self.most as f32).round() as u32;
+        if v == self.told {
+            return None;
+        }
+        (self.told, self.next) = (v, t + APART);
+        Some(v)
     }
 
     fn step(&mut self, t: Instant) {
@@ -418,7 +387,8 @@ fn pane(at: [i32; 4]) -> Option<Pane> {
 fn dim(at: [i32; 4], level: f32, t: Instant, still: bool) {
     let hwnd = PANES.with_borrow_mut(|all| {
         let i = all.iter().position(|p| p.at == at).or_else(|| {
-            all.push((shade(level) > 0).then(|| pane(at)).flatten()?);
+            let new = (shade(level) > 0).then(|| pane(at)).flatten()?;
+            all.push(new);
             Some(all.len() - 1)
         })?;
         all[i].walk.wish(level, t, still);
@@ -477,111 +447,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_last_wish_for_each_screen_counts() {
-        let (a, b) = ([0, 0, 100, 100], [-100, 0, 0, 100]);
-        assert_eq!(newest(vec![(a, 0.2), (b, 0.5), (a, 0.3), (a, 0.9)]), [(b, 0.5), (a, 0.9)]);
-    }
-
-    #[test]
-    fn a_monitor_is_told_once_the_hand_rests() {
-        let (mut later, start) = (Later::default(), Instant::now());
-        let at = |ms| start + Duration::from_millis(ms);
-        // A hand that slides for a second: nothing is told until it rests, then only where it stopped.
-        for n in 0..=100 {
-            later.wish(A, n as f32 / 100.0, at(10 * n));
-            assert!(later.settled(at(10 * n + 9)).is_empty());
-        }
-        assert_eq!(later.nap(at(1000)), Some(SETTLES));
-        assert_eq!(later.settled(at(1000) + SETTLES), [(A, 1.0)]);
-        assert_eq!(later.nap(at(2000)), None, "and nothing wakes the thread afterwards");
-    }
-
-    #[test]
     fn a_pane_never_takes_the_whole_screen() {
         assert_eq!([shade(1.0), shade(0.5), shade(0.0), shade(-3.0)], [0, 102, 204, 204]);
     }
 
     const A: [i32; 4] = [0, 0, 100, 100];
 
-    /// All that a screen of `most` is told, and when, if it is `wished` this at these milliseconds and a
-    /// write takes `slow`.
-    fn told(now: u32, most: u32, wished: &[(u64, f32)], slow: u64) -> Vec<(u64, u32)> {
+    /// All that a screen of `most` is told, and when, if it is `wished` this at these milliseconds.
+    fn told(now: u32, most: u32, wished: &[(u64, f32)]) -> Vec<(u64, u32)> {
         let mut h = Held::new(A, None, now, most);
         let start = h.next;
-        let (mut out, mut wished, mut free) = (Vec::new(), wished.iter().peekable(), 0);
-        for ms in 0..5000 {
-            let t = start + Duration::from_millis(ms);
-            if ms < free {
-                continue;
-            }
+        let (mut out, mut wished) = (Vec::new(), wished.iter().peekable());
+        for ms in 0..4000 {
             while let Some((_, v)) = wished.next_if(|w| w.0 <= ms) {
-                h.walk.wish(*v, t, false);
+                h.wish = Some(*v);
             }
-            if let Some(v) = h.due(t) {
-                out.push((ms, v));
-                free = ms + slow;
-            }
+            out.extend(h.due(start + Duration::from_millis(ms)).map(|v| (ms, v)));
         }
-        assert_eq!(wait(&[h], false, start + Duration::from_secs(5)), None, "it does not come to rest");
+        assert_eq!(wait(&[h], false, start + Duration::from_secs(4)), None, "it does not come to rest");
         out
     }
 
     #[test]
-    fn a_screen_walks_to_its_value_in_eight_steps() {
-        let up = told(20, 100, &[(0, 1.0)], 0);
-        assert_eq!(up.iter().map(|s| s.1).collect::<Vec<_>>(), [30, 40, 50, 60, 70, 80, 90, 100]);
-        assert_eq!(up[0].0, 0, "the first at once");
-        assert!(up.windows(2).all(|s| s[1].0 - s[0].0 >= 66), "{up:?}");
-        let down = told(90, 100, &[(0, 0.0)], 0);
-        assert_eq!((down.len(), down[7].1), (8, 0));
-        assert!(down.windows(2).all(|s| s[1].1 < s[0].1), "{down:?}");
-        // One that is slow to listen gets fewer, and still arrives in time.
-        let slow = told(20, 100, &[(0, 1.0)], 160);
-        assert!(slow.len() < 5 && slow.last().is_some_and(|s| s.1 == 100 && s.0 < 640), "{slow:?}");
+    fn a_click_is_one_write_at_once() {
+        assert_eq!(told(100, 100, &[(0, 0.0)]), [(0, 0)]);
+        assert_eq!(told(20, 100, &[(7, 1.0)]), [(7, 100)]);
+        assert_eq!(told(50, 100, &[(0, 0.503)]), [], "it is that already");
+        assert_eq!(told(0, 3, &[(0, 0.7)]), [(0, 2)], "a screen that knows few values");
     }
 
     #[test]
-    fn a_small_change_takes_few_writes_and_none_twice() {
-        assert_eq!(told(50, 100, &[(0, 0.52)], 0), [(0, 52)]);
-        assert_eq!(told(50, 100, &[(0, 0.6)], 0).len(), 3);
-        assert_eq!(told(50, 100, &[(0, 0.503)], 0), []);
-        // A screen that knows three values only is told each of them once.
-        assert_eq!(told(0, 3, &[(0, 1.0)], 0).iter().map(|s| s.1).collect::<Vec<_>>(), [1, 2, 3]);
-    }
-
-    #[test]
-    fn a_new_wish_counts_from_where_the_walk_stands() {
-        let turned = told(20, 100, &[(0, 1.0), (300, 0.2)], 0);
-        let top = turned.iter().map(|s| s.1).max().unwrap();
-        let i = turned.iter().position(|s| s.1 == top).unwrap();
-        assert!((60..=80).contains(&top) && turned.last().unwrap().1 == 20, "{turned:?}");
-        assert!(turned[..=i].is_sorted_by(|a, b| a.1 < b.1) && turned[i..].is_sorted_by(|a, b| a.1 > b.1), "{turned:?}");
-        assert!(turned.windows(2).all(|s| s[1].0 - s[0].0 >= 66), "{turned:?}");
-    }
-
-    #[test]
-    fn a_walk_keeps_up_with_the_hand() {
-        // From 0.1 to 0.9 in 1.6 s, one wish a frame.
-        let hand = |ms: u64| 0.1 + 0.8 * (ms.min(1600) as f32 / 1600.0);
-        let wished: Vec<_> = (0..=1600).step_by(16).map(|ms| (ms, hand(ms))).collect();
-        for slow in [0, 50] {
-            for (ms, v) in told(10, 100, &wished, slow) {
-                assert!((v as f32 / 100.0 - hand(ms)).abs() < 0.03, "{v} at {ms}");
-            }
-        }
-        // Clicked far away, then moved on at once: caught up with after one walk.
-        let wished: Vec<_> = (0..=1600).step_by(16).map(|ms| (ms, 0.9 - 0.2 * (ms as f32 / 1600.0))).collect();
-        let all = told(10, 100, &wished, 0);
-        assert!(all[0].1 < 25, "no jump: {all:?}");
-        assert!(all.iter().filter(|s| s.0 >= 528).all(|s| (s.1 as f32 / 100.0 - (0.9 - 0.2 * (s.0 as f32 / 1600.0))).abs() < 0.03), "{all:?}");
-    }
-
-    #[test]
-    fn without_motion_it_is_there_at_once() {
-        let mut h = Held::new(A, None, 10, 100);
-        h.walk.wish(0.9, h.next, true);
-        assert_eq!(h.due(h.next), Some(90));
-        assert!(h.walk.rests());
+    fn a_hand_that_moves_is_followed_now_and_then_and_to_the_end() {
+        let wished: Vec<_> = (0..=1200).step_by(10).map(|ms| (ms, 0.2 + ms as f32 / 2000.0)).collect();
+        let all = told(10, 100, &wished);
+        assert_eq!(all.iter().map(|s| s.0).collect::<Vec<_>>(), [0, 500, 1000, 1500]);
+        assert_eq!(all.last(), Some(&(1500, 80)));
     }
 
     #[test]
@@ -589,13 +489,11 @@ mod tests {
         let mut held = [Held::new(A, None, 10, 100), Held::new([100, 0, 200, 100], None, 10, 100)];
         let t = held[1].next;
         assert_eq!((wait(&held, false, t), wait(&held, true, t)), (None, Some(Duration::ZERO)));
-        held[1].walk.wish(0.12, t, false);
-        assert_eq!(held[1].due(t), Some(12));
+        held[1].wish = Some(0.11);
+        assert_eq!(held[1].due(t), Some(11));
         assert_eq!((wait(&held, false, t), wait(&held, true, t)), (None, Some(APART)), "it takes in its value first");
-        held[0].walk.wish(0.9, t, false);
-        held[0].due(t);
+        held[1].wish = Some(0.9);
         assert_eq!(wait(&held, true, t + APART / 2), Some(APART / 2));
-        assert!(!held[0].walk.rests());
     }
 
     #[test]
@@ -638,7 +536,7 @@ mod tests {
 
     #[test]
     #[ignore = "briefly changes brightness on connected monitors and restores it"]
-    fn connected_screens_glide_and_return() {
+    fn connected_screens_go_and_return() {
         let mut held = look();
         assert!(!held.is_empty());
         let original: Vec<_> = held.iter().map(|h| h.told).collect();
@@ -648,22 +546,43 @@ mod tests {
         };
         let mut results = Vec::new();
         for back in [false, true] {
-            let start = Instant::now();
             for (h, &v) in held.iter_mut().zip(&original) {
                 let was = v as f32 / h.most as f32;
-                h.walk.wish(if back { was } else if was > 0.5 { was - 0.18 } else { was + 0.18 }, start, false);
+                h.wish = Some(if back { was } else if was > 0.5 { was - 0.18 } else { was + 0.18 });
             }
             while let Some(delay) = wait(&held, false, Instant::now()) {
                 std::thread::sleep(delay);
                 for h in &mut held { h.step(Instant::now()); }
             }
-            std::thread::sleep(Duration::from_millis(240));
+            std::thread::sleep(APART);
             for h in &held {
                 results.push((h.told, query(h)));
             }
         }
         println!("before {original:?}, targets and readings {results:?}");
         assert!(results.iter().all(|(v, reading)| Some(*v) == *reading));
+    }
+
+    /// How soon after one value a monitor takes the next: one step down and up again, twelve times, and then as it was.
+    #[test]
+    #[ignore = "changes brightness by one step on connected monitors and restores it"]
+    fn how_fast_they_take_it() {
+        for h in look() {
+            let Some(handle) = h.handle else { continue };
+            for apart in [0, 20, 40] {
+                let (mut took, mut bad) = (Vec::new(), 0);
+                for n in 0..12 {
+                    let v = if n % 2 == 0 { h.told.max(1) - 1 } else { h.told };
+                    let t = Instant::now();
+                    // SAFETY: a handle of our own.
+                    bad += u32::from(unsafe { SetVCPFeature(handle, LIGHT, v) } == 0);
+                    took.push(t.elapsed().as_millis());
+                    std::thread::sleep(Duration::from_millis(apart));
+                }
+                std::thread::sleep(Duration::from_millis(150));
+                println!("{:?} at {} of {}: {apart} ms apart, took {took:?}, {bad} refused, reads {:?}", h.at, h.told, h.most, asked(handle));
+            }
+        }
     }
 
     /// The second screen, left of the first: set, read back, and set as it was, whatever happens.

@@ -5,6 +5,7 @@
 
 use super::procs;
 use super::{quit, services, startup, users};
+use crate::tidy;
 use windows::Win32::Foundation::{CloseHandle, ERROR_CANCELLED, WAIT_OBJECT_0};
 use windows::Win32::System::Threading::{GetExitCodeProcess, WaitForSingleObject};
 use windows::Win32::UI::Shell::{SEE_MASK_NOCLOSEPROCESS, SHELLEXECUTEINFOW, ShellExecuteExW};
@@ -23,6 +24,10 @@ pub enum Admin {
     Service(services::Verb, String),
     Startup(startup::From, bool, String),
     Session(users::Verb, u32),
+    /// What Windows does unasked: which of the list, and whether it does. See `tidy`.
+    Tidy(Vec<(usize, bool)>),
+    /// All of that as it was before us.
+    Back,
 }
 
 impl Admin {
@@ -38,6 +43,8 @@ impl Admin {
             Admin::Service(verb, name) => vec!["service".into(), verb.word().into(), name.clone()],
             Admin::Startup(from, is, value) => vec!["startup".into(), from.word().into(), on(*is), value.clone()],
             Admin::Session(verb, id) => vec!["session".into(), verb.word().into(), id.to_string()],
+            Admin::Tidy(all) => std::iter::once("tidy".into()).chain(all.iter().map(|(i, is)| format!("{}:{}", tidy::ALL[*i].key, on(*is)))).collect(),
+            Admin::Back => vec!["back".into()],
         }
     }
 
@@ -62,6 +69,15 @@ impl Admin {
             ["service", verb, name] => Admin::Service(services::Verb::of(verb)?, services::valid(name)?),
             ["startup", from, is, value] if !value.is_empty() => Admin::Startup(startup::From::of(from)?, on(is)?, (*value).into()),
             ["session", verb, id] => Admin::Session(users::Verb::of(verb)?, u32::try_from(number(id)?).ok()?),
+            ["tidy", all @ ..] if !all.is_empty() && all.len() <= tidy::ALL.len() => Admin::Tidy(
+                all.iter()
+                    .map(|s| {
+                        let (key, is) = s.split_once(':')?;
+                        Some((tidy::of(key)?, on(is)?))
+                    })
+                    .collect::<Option<_>>()?,
+            ),
+            ["back"] => Admin::Back,
             _ => return None,
         };
         Some(done)
@@ -79,6 +95,8 @@ impl Admin {
             // Only one that is on the list is switched.
             Admin::Startup(from, on, value) => startup::list().iter().find(|e| e.from == *from && e.value == *value).map_or(Err("It is not there."), |e| startup::switch(e, *on)),
             Admin::Session(verb, id) => users::act(*verb, *id),
+            Admin::Tidy(all) => if tidy::act(all) { Ok(()) } else { Err("It could not be done.") },
+            Admin::Back => if tidy::act_back() { Ok(()) } else { Err("It could not be done.") },
         }
     }
 }
@@ -165,11 +183,13 @@ mod tests {
             Admin::Service(services::Verb::Restart, "Spooler".into()),
             Admin::Startup(startup::From::All32, false, "My \"App\"".into()),
             Admin::Session(users::Verb::SignOut, 3),
+            Admin::Tidy(vec![(0, true), (2, false)]),
+            Admin::Back,
         ];
         for a in all {
             assert_eq!(Admin::parse(&a.args()), Some(a));
         }
-        for bad in [&["end"][..], &["end", "10"], &["end", "10:-1"], &["end", "+1:2"], &["priority", "1:2", "7"], &["affinity", "1:2", "0"], &["service", "delete", "x"], &["service", "stop", r"a\b"], &["startup", "user", "maybe", "x"], &["run", "cmd"], &["session", "signout", "x"], &[]] {
+        for bad in [&["end"][..], &["end", "10"], &["end", "10:-1"], &["end", "+1:2"], &["priority", "1:2", "7"], &["affinity", "1:2", "0"], &["service", "delete", "x"], &["service", "stop", r"a\b"], &["startup", "user", "maybe", "x"], &["run", "cmd"], &["session", "signout", "x"], &["tidy"], &["tidy", "defender:off"], &["tidy", "usage"], &["back", "x"], &[]] {
             assert_eq!(Admin::parse(&words(bad)), None, "{bad:?}");
         }
     }

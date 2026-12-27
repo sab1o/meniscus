@@ -5,8 +5,8 @@
 //! The layers are drawn into a picture first, then shown: a pane must read what lies under it, which
 //! a window's own buffer does not allow.
 
-use super::geometry::Rect;
-use super::gpu::{Canvas, Frame, Gpu, Shown, made, texture, view};
+use super::geometry::{Point, Rect};
+use super::gpu::{Canvas, Frame, Gpu, Shown, form, made, rows, texture, view};
 use super::morph::Layer;
 use super::recipe::{Recipe, Tone};
 use crate::surface::Rows;
@@ -21,29 +21,45 @@ use windows_core::{Interface, Result};
 use windows_numerics::Matrix3x2;
 
 /// How far a pane reads outside its outline, in DIPs: the widest bend and the widest blur.
-const READ: f32 = 48.0;
+const READ: f32 = 64.0;
+/// Copies begin on multiples of so many pixels.
+const GRID: f32 = 32.0;
+/// The same for the part of a picture that has no smaller sizes of its own. It begins and ends where all the sizes
+/// that are read have whole points, so they are the ones all of the picture would have.
+const EVEN: f32 = 64.0;
 /// The copies of what lies under a pane are made at steps of this size, so a moving pane does not
 /// ask for a new texture at every frame.
 const STEP: f32 = 256.0;
+
+/// A light in a glass: where it stands, how far it reaches, how bright it is there, and how much all of the glass is lit
+/// with it. See `Ui::light`.
+#[derive(Clone, Copy, Debug)]
+pub struct Light {
+    pub at: Point,
+    pub reach: f32,
+    pub glow: f32,
+    pub wash: f32,
+}
 
 /// One pane of glass. Every length is in DIPs.
 #[derive(Clone, Copy)]
 pub struct Pane<'a> {
     pub rect: Rect,
     pub radius: f32,
-    /// A second drop, joined to the first by a gaussian of `melt`.
+    /// A second drop, which merges with the first where they are closer than about `melt`.
     pub other: Option<(Rect, f32)>,
     pub melt: f32,
     pub look: Recipe,
     pub opacity: f32,
     /// What it stands on: a picture of the whole surface, or what was drawn so far.
     pub under: Option<&'a Canvas>,
-    /// What it carries while it moves, the lower one first: drawn once, and shown through a lens.
+    /// What it carries while it moves, the lower one first, drawn once.
     pub faces: [Option<(&'a Canvas, Layer)>; 2],
-    /// How far the edges push the faces, and how deep that reaches.
-    pub bend: (f32, f32),
     /// How much of the glass has dissolved from around its faces, which stay.
     pub gone: f32,
+    pub light: Option<Light>,
+    /// How high a lens it is on its way, contents and all: see [`super::morph::Morph::lens`].
+    pub lens: f32,
 }
 
 impl<'a> Pane<'a> {
@@ -53,12 +69,13 @@ impl<'a> Pane<'a> {
             radius,
             other: None,
             melt: 0.0,
-            look: Recipe::regular(rect.shorter(), tone),
+            look: Recipe::panel(tone),
             opacity: 1.0,
             under: None,
             faces: [None; 2],
-            bend: (0.0, 1.0),
             gone: 0.0,
+            light: None,
+            lens: 0.0,
         }
     }
 
@@ -80,6 +97,14 @@ struct Copy {
     shown: Shown,
 }
 
+/// A part of a picture with its smaller sizes.
+struct Part {
+    of: Canvas,
+    /// Where it lies in it, in pixels.
+    at: Rect,
+    shown: Shown,
+}
+
 pub struct Board {
     gpu: Gpu,
     /// Draw with it between [`Board::begin`] and [`Board::end`], in DIPs.
@@ -91,6 +116,8 @@ pub struct Board {
     /// Nothing is drawn above this row: see [`Board::only`].
     top: Cell<u32>,
     under: RefCell<Option<Copy>>,
+    /// What glass stood on last, where that was a picture without its smaller sizes.
+    part: RefCell<Option<Part>>,
 }
 
 /// A part of an earlier frame, and where it was.
@@ -101,7 +128,7 @@ impl Board {
         let ctx = dev.create_context()?;
         // SAFETY: plain state of a context made here.
         unsafe { ctx.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
-        let board = Self { gpu: Gpu::new(dev)?, ctx, scale, size, stage: RefCell::default(), top: Cell::new(0), under: RefCell::default() };
+        let board = Self { gpu: Gpu::new(dev)?, ctx, scale, size, stage: RefCell::default(), top: Cell::new(0), under: RefCell::default(), part: RefCell::default() };
         board.aim();
         Ok(board)
     }
@@ -122,7 +149,7 @@ impl Board {
     /// Nothing moves: the pictures only frames are made with go, as large as the surface each. What the
     /// window shows stays, and the next frame makes them again.
     pub fn rest(&self) {
-        (self.stage.take(), self.under.take());
+        (self.stage.take(), self.under.take(), self.part.take());
         self.aim();
     }
 
@@ -137,7 +164,7 @@ impl Board {
     pub fn resize(&mut self, size: (u32, u32), scale: f32) -> Result<()> {
         if self.size != size {
             self.size = size;
-            (self.stage.take(), self.under.take());
+            (self.stage.take(), self.under.take(), self.part.take());
         }
         self.scale = scale;
         self.aim();
@@ -209,6 +236,12 @@ impl Board {
     pub fn narrow(&self, on: &Surface, top: u32) -> Result<()> {
         let Ok(stage) = self.stage() else { return Ok(()) };
         on.narrow(&self.rows(&stage), top)
+    }
+
+    /// [`Surface::settle`] with the last frame. False where there is none.
+    pub fn settle(&self, on: &Surface, top: u32, boxes: &[Rect]) -> Result<bool> {
+        let Ok(stage) = self.stage() else { return Ok(false) };
+        on.settle(&self.rows(&stage), top, boxes).map(|()| true)
     }
 
     /// [`Surface::share`] with the last frame. False where there is none, or the surface shows it otherwise.
@@ -375,7 +408,7 @@ impl Board {
         if let Some((other, _)) = pane.other {
             whole = whole.union(&other);
         }
-        let Some(room) = self.cut(px(whole.grown(pane.look.reach() + 2.0 * pane.melt + 1.0))) else { return Ok(()) };
+        let Some(room) = self.cut(px(whole.grown(pane.look.reach(whole.shorter()) + pane.melt + 1.0))) else { return Ok(()) };
         // The glass is drawn on the same context as Direct2D, which must have handed over what it has. Ending its
         // drawing and beginning anew does that too, at twice the cost.
         {
@@ -383,53 +416,42 @@ impl Board {
             // SAFETY: between `begin` and `end`.
             self.gpu.dev.check(unsafe { self.ctx.Flush(None, None) })?;
         }
-        self.lay(pane, room, px)
+        self.lay(pane, room)
     }
 
-    fn lay(&self, pane: &Pane, room: Rect, px: impl Fn(Rect) -> Rect) -> Result<()> {
+    fn lay(&self, pane: &Pane, room: Rect) -> Result<()> {
         let _part = crate::meter::part("glass draw");
         let s = self.scale;
         // From here on places are those in the picture that is drawn into, which may begin further down.
-        let first = self.first() as f32;
-        let place = |r: Rect| {
-            let r = px(r).shifted(0.0, -first);
-            let c = r.center();
-            [c.x, c.y, r.w / 2.0, r.h / 2.0]
-        };
+        let first = self.first() as f32 / s;
+        let place = |(r, round): (Rect, f32)| (r.shifted(0.0, -first), round);
         let (under, behind) = match pane.under {
-            Some(picture) => {
-                let size = picture.shown.size;
-                (picture.shown.clone(), [0.0, picture.top as f32 - first, size.0 as f32, size.1 as f32])
-            }
-            None => {
-                let (copy, [x, y, w, h]) = self.copy(room.grown(READ * s))?;
-                (copy, [x, y - first, w, h])
-            }
+            Some(picture) => match form(&picture.shown)? {
+                (rows, true) => (picture.shown.clone(), [0.0, picture.top as f32, picture.shown.size.0 as f32, rows as f32]),
+                _ => self.part(picture, room.grown(READ * s))?,
+            },
+            None => self.copy(room.grown(READ * s))?,
         };
-        let (other, joint) = pane.other.unwrap_or_default();
-        let mut frame = Frame {
-            sheet: place(pane.rect),
-            button: if pane.other.is_some() { place(other) } else { [0.0; 4] },
-            outline: [pane.radius * s, joint * s, pane.melt * s, s],
-            refraction: pane.look.refraction,
-            face: pane.look.face,
-            fill: pane.look.fill,
-            shade: [pane.look.shadow[0], pane.look.shadow[1], pane.look.shadow[2], pane.opacity],
-            behind,
-            ..Default::default()
-        };
-        let map = |l: Layer| [l.origin.x * s, l.origin.y * s - first, l.scale.x, l.scale.y];
+        let shapes = [Some(place((pane.rect, pane.radius))), pane.other.map(place)];
+        let mut frame = Frame::new(&pane.look, shapes, pane.melt, s, pane.opacity * (1.0 - pane.gone), pane.opacity);
+        let [x, y, w, h] = behind.map(|v| v / s);
+        frame.behind = [x, y - first, w, h];
+        let map = |l: Layer| [l.origin.x, l.origin.y - first, l.scale.x, l.scale.y];
         if let Some((_, l)) = pane.faces[0] {
             frame.from_map = map(l);
-            (frame.fade[0], frame.fade[1]) = (l.opacity, l.blur * s);
+            (frame.fade[0], frame.fade[1]) = (l.opacity, l.blur);
         }
         if let Some((_, l)) = pane.faces[1] {
             frame.into_map = map(l);
-            (frame.fade[2], frame.fade[3]) = (l.opacity, l.blur * s);
+            (frame.fade[2], frame.fade[3]) = (l.opacity, l.blur);
         }
-        frame.bend = [pane.bend.0, pane.bend.1, 0.0, pane.gone];
+        if let Some(l) = pane.light {
+            frame.touch = [l.at.x, l.at.y - first, l.reach.max(1.0), l.glow];
+            frame.flight[1] = l.wash;
+        }
+        frame.flight[0] = pane.lens;
         let [from, into] = pane.faces.map(|f| f.map(|(canvas, _)| &canvas.shown));
-        self.gpu.lay(&self.stage()?.texture, room.shifted(0.0, -first), &frame, [Some(&under), from, into], true)
+        self.gpu.lay(&self.stage()?.texture, room.shifted(0.0, -first * s), &frame, pane.look.lens > 0.0, [Some(&under), from, into])
     }
 
     /// `r` on whole pixels, inside what is drawn of the surface.
@@ -446,9 +468,12 @@ impl Board {
         let Stage { texture: from, top: first, .. } = self.stage()?;
         let (w, h, up) = (self.size.0 as f32, self.size.1 as f32, first as f32);
         let round = |v: f32, most: f32| ((v / STEP).ceil() * STEP).min(most);
-        let (cw, ch) = (round(area.w, w), round(area.h, h - up));
+        // It begins at one of few places: its small sizes are the same then wherever the pane goes, and do not swim.
+        let start = |v: f32, least: f32| ((v / GRID).floor() * GRID).max(least);
+        let (x, y) = (start(area.x, 0.0), start(area.y, up));
+        let (cw, ch) = (round(area.right() - x, w), round(area.bottom() - y, h - up));
         // Moved inside rather than cut: the copy never holds anything but the surface.
-        let (x, y) = (area.x.min(w - cw).max(0.0).floor(), area.y.min(h - ch).max(up).floor());
+        let (x, y) = (x.min(w - cw), y.min(h - ch));
         let size = (cw as u32, ch as u32);
         let mut kept = self.under.borrow_mut();
         if kept.as_ref().is_none_or(|c| c.shown.size != size) {
@@ -475,6 +500,23 @@ impl Board {
             Ok(())
         })?;
         Ok((copy.shown.clone(), [x, y, cw, ch]))
+    }
+
+    /// The part of a picture around `area` with its smaller sizes, and where it lies. Such a picture never changes, so
+    /// the part does for as long as nothing beyond it is asked for: then it grows.
+    fn part(&self, of: &Canvas, area: Rect) -> Result<(Shown, [f32; 4])> {
+        let _part = crate::meter::part("glass part under");
+        let (w, h, top) = (of.shown.size.0 as f32, of.shown.size.1 as f32, of.top as f32);
+        let area = within(area.shifted(0.0, -top), w, h);
+        let mut kept = self.part.borrow_mut();
+        let old = kept.take_if(|p| !p.of.same(of) || p.at.union(&area) != p.at);
+        if kept.is_none() {
+            let at = old.filter(|p| p.of.same(of)).map_or(area, |p| p.at.union(&area));
+            let shown = of.cut(&self.gpu.dev, (at.x as u32, at.y as u32), (at.w as u32, at.h as u32))?;
+            *kept = Some(Part { of: of.clone(), at, shown });
+        }
+        let p = made(kept.as_ref())?;
+        Ok((p.shown.clone(), [p.at.x, p.at.y + top, p.at.w, rows(&p.shown)? as f32]))
     }
 
     /// The finished layers as premultiplied BGRA, for a picture file or a test.
@@ -512,6 +554,14 @@ impl Board {
             Ok(pixels)
         })
     }
+}
+
+/// `r` on whole points of the smaller sizes, inside a picture of `w` by `h` pixels, and never empty.
+fn within(r: Rect, w: f32, h: f32) -> Rect {
+    let from = |v: f32, most: f32| ((v / EVEN).floor() * EVEN).min(((most - 1.0) / EVEN).floor() * EVEN).max(0.0);
+    let to = |v: f32, from: f32, most: f32| ((v / EVEN).ceil() * EVEN).max(from + EVEN).min(most);
+    let (x, y) = (from(r.x, w), from(r.y, h));
+    Rect::new(x, y, to(r.right(), x, w) - x, to(r.bottom(), y, h) - y)
 }
 
 fn stage(dev: &Device, ctx: &ID2D1DeviceContext, (w, h): (u32, u32)) -> Result<Stage> {

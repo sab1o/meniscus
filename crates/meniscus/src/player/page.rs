@@ -678,7 +678,7 @@ impl Page {
         self.over[2] = at.glass;
         let _ = ui.board.pane(&Pane::new(at.glass, 25.0, ui.tone()));
         let play = if self.plays { (Icon::Pause, "Pause") } else { (Icon::Play, "Play") };
-        let sound = (if self.loud.muted { Icon::Mute } else { Icon::Sound }, if self.loud.muted { "Sound on" } else { "Mute" });
+        let sound = (Icon::loud(if self.loud.muted { 0.0 } else { self.loud.volume }), if self.loud.muted { "Sound on" } else { "Mute" });
         let full = if self.win.full { (Icon::Exit, "Leave full screen") } else { (Icon::Full, "Full screen") };
         let left = [play, (Icon::Back10, "Back 10 seconds"), (Icon::On10, "Forward 10 seconds"), sound];
         let short = [play, sound];
@@ -695,7 +695,7 @@ impl Page {
                 Icon::Play | Icon::Pause => self.play(!self.plays),
                 Icon::Back10 => self.jump(self.now - 10.0, true),
                 Icon::On10 => self.jump(self.now + 10.0, true),
-                Icon::Sound | Icon::Mute => self.mute(),
+                Icon::Sound | Icon::Soft | Icon::Mute => self.mute(),
                 Icon::Dots => {
                     let from = Rect::around(point(at.right.right() - 26.0, at.right.center().y), 36.0, 36.0);
                     self.menu.open(&self.ui, from, self.entries(), 234.0);
@@ -808,7 +808,7 @@ impl Page {
         let r = Rect::around(point(b.center().x, b.center().y), 340.0_f32.min(b.w - 40.0), 172.0);
         self.over[3] = r;
         let ui = &self.ui;
-        let _ = ui.board.pane(&Pane { look: Recipe::panel(ui.tone()), ..Pane::new(r, 30.0, ui.tone()) });
+        let _ = ui.board.pane(&Pane::new(r, 30.0, ui.tone()));
         ui.paint.icon(point(r.center().x, r.y + 40.0), Icon::Video, 30.0, ui.ink.second, 0.0);
         ui.paint.text(Rect::new(r.x + 16.0, r.y + 64.0, r.w - 32.0, 26.0), "Windows has no codec for this video.", 15.0, Weight::Bold, Side::Middle, ui.ink.text);
         if button(ui, id("play-with"), Rect::around(point(r.center().x, r.bottom() - 40.0), 150.0, 38.0), "Open with\u{2026}", true) {

@@ -18,6 +18,20 @@ pub fn on() -> Result<(), &'static str> {
     on_at(CLASSES, &library.to_string_lossy())
 }
 
+/// At the start: what Windows was told can be gone or lead to another folder, while the switch still says on.
+pub fn mend() {
+    let Some(library) = beside().filter(|l| crate::config::Config::load().dialogs && l.is_file()) else { return };
+    if !mended(CLASSES, &library.to_string_lossy()) {
+        // Another program has them: the switch says so.
+        crate::config::Config::change(|c| c.dialogs = false);
+        crate::config::tell();
+    }
+}
+
+fn mended(root: &str, library: &str) -> bool {
+    MADE.into_iter().all(|class| get(&key(root, class), "").is_some_and(|is| is.eq_ignore_ascii_case(library))) || on_at(root, library).is_ok()
+}
+
 pub fn off() {
     if let Some(library) = beside() {
         off_at(CLASSES, &library.to_string_lossy());
@@ -83,8 +97,15 @@ mod tests {
         assert_eq!(get(&open, "").as_deref(), Some(ours));
         off_at(root, ours);
         assert_eq!((get(&open, ""), get(&save, "ThreadingModel")), (None, None));
+        // Taken away by another hand, or left over from another folder: it is there again.
+        assert!(mended(root, ours));
+        unset(&save, "");
+        set(&open, "", r"C:\Before\meniscus_dialog.dll");
+        assert!(mended(root, ours));
+        assert_eq!((get(&open, "").as_deref(), get(&save, "").as_deref()), (Some(ours), Some(ours)));
+        off_at(root, ours);
         set(&save, "", r"C:\Other\theirs.dll");
-        assert!(on_at(root, ours).is_err());
+        assert!(on_at(root, ours).is_err() && !mended(root, ours));
         off_at(root, ours);
         assert_eq!((get(&open, ""), get(&save, "").as_deref()), (None, Some(r"C:\Other\theirs.dll")));
     }

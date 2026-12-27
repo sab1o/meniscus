@@ -4,7 +4,6 @@
 use crate::files::folder::{Got, Post, bytes};
 use render::glass::Canvas;
 use render::glass::board::Pane;
-use render::glass::recipe::Recipe;
 use std::cell::RefCell;
 use std::io::{Read, Result};
 use std::os::windows::io::{FromRawHandle, OwnedHandle};
@@ -265,18 +264,16 @@ pub fn cards(ui: &Ui, jobs: &mut Vec<Arc<Job>>, under: Option<&Canvas>, right: f
         let title = if job.ended() { "Stopping\u{2026}" } else if job.paused() { "Paused" } else { &job.title };
         ui.paint.text(Rect { w: line.w - wide, ..line }, title, 15.0, Weight::Bold, Side::Left, text);
         ui.paint.text(line, &say, 13.5, Weight::Medium, Side::Right, second);
-        let bar = Rect::new(r.x + 18.0, r.y + 45.0, r.w - 36.0, 4.0);
-        ui.paint.plate(bar, 2.0, faded(ui.ink.track, seen));
+        let bar = Rect::new(r.x + 18.0, r.y + 45.0, r.w - 36.0, 6.0);
         match part {
             Some(p) => {
                 let p = ui.spring_from(key, 2, 0.0, if job.is_over() && !job.ended() { 1.0 } else { p }, 0.25, 1.0).clamp(0.0, 1.0);
-                ui.paint.plate(Rect { w: (bar.w * p).max(4.0), ..bar }, 2.0, faded(ui.ink.lit, seen));
+                ui::controls::gauge(ui, bar, 0.0, p, ui.ink.lit, seen);
             }
             None => {
                 // Not known yet: a piece of it wanders along.
                 let at = (job.worked() * 0.7).fract() * 1.4 - 0.4;
-                let (from, to) = (at.max(0.0), (at + 0.4).min(1.0));
-                ui.paint.plate(Rect::new(bar.x + bar.w * from, bar.y, (bar.w * (to - from)).max(4.0), bar.h), 2.0, faded(ui.ink.lit, seen));
+                ui::controls::gauge(ui, bar, at.max(0.0), (at + 0.4).min(1.0), ui.ink.lit, seen);
                 ui.go_on(true);
             }
         }
@@ -298,7 +295,7 @@ pub fn cards(ui: &Ui, jobs: &mut Vec<Arc<Job>>, under: Option<&Canvas>, right: f
 
 /// The pane of such a card.
 pub fn glass(ui: &Ui, under: Option<&Canvas>, r: Rect, seen: f32) {
-    let pane = Pane { look: Recipe::panel(ui.tone()), opacity: seen, ..Pane::new(r, 22.0, ui.tone()) };
+    let pane = Pane { opacity: seen, ..Pane::new(r, 22.0, ui.tone()) };
     let _ = ui.board.pane(&match under {
         Some(u) => pane.over(u),
         None => pane,
@@ -313,10 +310,7 @@ pub fn close(ui: &Ui, key: ui::Id, r: Rect, seen: f32, says: &str) -> bool {
 /// One so far from the right edge.
 fn round(ui: &Ui, key: ui::Id, r: Rect, inset: f32, seen: f32, icon: Icon, says: &str) -> bool {
     let x = Rect::around(point(r.right() - inset, r.y + 24.0), 28.0, 28.0);
-    let t = ui.touch(key, x);
-    ui.paint.disc(x.center(), 13.0, faded(ui.ink.fill, seen));
-    ui.paint.disc(x.center(), 13.0, faded(ui.ink.hover, t.wash * seen));
-    ui.paint.icon(x.center(), icon, 11.0, faded(ui.ink.text, seen), 0.0);
+    let t = ui::controls::round(ui, key, x, (icon, 11.5), ui.ink.fill, seen);
     ui.hint(&t, says, x);
     t.clicked
 }

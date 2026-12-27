@@ -24,7 +24,7 @@ impl Page {
         self.panel = Some(Panel { field, admin: false, back: usize::from(!last.is_empty()), typed: String::new(), history, from, open: true });
         self.popup.close();
         self.asks = false;
-        self.ui.put(id("run"), 0, 0.0);
+        ui::sheet::anew(&self.ui, id("run"));
     }
 
     pub fn running(&self) -> bool {

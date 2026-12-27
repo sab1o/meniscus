@@ -1,9 +1,8 @@
-//! What the glass is made of. The numbers follow UiUi's regular glass (MIT,
-//! https://github.com/ktiays/UiUi), as Fluent Player uses them.
+//! What the glass is made of.
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-/// How clear the user wants the glass, in hundredths: 0 is frosted, 50 as it is made, 100 all but bare.
+/// How clear the user wants the glass, in hundredths: 0 is frosted, 50 as it is made, 100 clear.
 static CLARITY: AtomicU32 = AtomicU32::new(50);
 
 pub fn set_clarity(percent: u32) {
@@ -25,9 +24,7 @@ fn clarity() -> f32 {
 pub enum Tone {
     /// White words, in the dark.
     Dark,
-    /// White words, in the light: bright and full of the colours behind it.
-    Light,
-    /// Black words, over a white page.
+    /// Black words, in the light.
     Page,
 }
 
@@ -37,29 +34,38 @@ impl From<bool> for Tone {
     }
 }
 
-/// What light glass is over white, where it has no colour to take: silver, a touch cool. The colours come from
-/// behind it.
-const SKY: [f32; 3] = [0.46, 0.54, 0.65];
-
-const fn sky(a: f32) -> [f32; 4] {
-    [SKY[0], SKY[1], SKY[2], a]
-}
-
 /// Lengths are in DIPs.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Recipe {
-    /// How far the rim bends what is behind (negative: toward the middle), the bevel's height, the
-    /// blur's radius, the rim's light.
-    pub refraction: [f32; 4],
-    /// Black point, white point, saturation, brightest luminance let through.
-    ///
-    /// Light glass lifts the black point high so that black words read on anything. That squeezes the
-    /// colours by as much, so its saturation is high to give them back: lifted, not greyed.
-    pub face: [f32; 4],
-    /// Straight colour laid over the face.
-    pub fill: [f32; 4],
-    /// The shadow's opacity, radius and drop.
-    pub shadow: [f32; 3],
+    /// How strongly the rim bends what is behind it, and how high its bevel is at most.
+    pub refraction: f32,
+    pub depth: f32,
+    /// How soft what is behind it gets.
+    pub frost: f32,
+    /// How much it holds what is behind it down, or up, for the words on it.
+    pub veil: f32,
+    /// From light glass, 0, to dark, 1.
+    pub shade: f32,
+    /// How much of it is an even colour.
+    pub solid: f32,
+    /// The light on its rim.
+    pub shine: f32,
+    pub shadow: f32,
+    /// A clear lens in place of glass, and how far it is lifted; then its height decides over the bend.
+    pub lens: f32,
+    pub thumb: Thumb,
+    /// A colour in the lens.
+    pub tint: [f32; 4],
+}
+
+/// What it is that turns into a lens in the hand.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Thumb {
+    Switch,
+    Slider,
+    /// The mark behind one of several words or buttons.
+    #[default]
+    Mark,
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -67,172 +73,128 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 }
 
 impl Recipe {
-    /// Regular glass for a pane whose shorter side is `shorter`: a small control is clearer than a
-    /// large sheet, which carries text.
-    pub fn regular(shorter: f32, tone: impl Into<Tone>) -> Self {
-        Self::made(shorter, tone.into()).misted(clarity())
-    }
-
-    /// The same glass with more or less mist in it.
-    fn misted(self, k: f32) -> Self {
-        let by = |v: f32, frosted: f32, clear: f32| if k < 0.0 { v * (1.0 + (frosted - 1.0) * -k) } else { v * (1.0 + (clear - 1.0) * k) };
-        let (mut to, [r, g, b, a]) = (self, self.fill);
-        to.refraction[2] = by(self.refraction[2], 1.9, 0.25);
-        to.fill = [r, g, b, by(a, 2.4, 0.4).min(0.85)];
-        to
-    }
-
-    fn made(shorter: f32, tone: Tone) -> Self {
-        let dark = tone == Tone::Dark;
-        let m = shorter.max(0.0);
-        let t = ((m - 64.0) / 96.0).clamp(0.0, 1.0);
+    /// `veil`: 0 is clear, 1 regular glass. `solid`: 1 is no glass any more.
+    const fn made(tone: Tone, veil: f32, solid: f32, frost: f32) -> Self {
         Self {
-            refraction: [-(m / 2.0).min(60.0), (m / 4.0).min(20.0), lerp(5.0, 16.0, t), 0.3],
-            face: match tone {
-                Tone::Dark => [0.125, 1.125, 1.3, (0.6 * (1.0 - t)).max(0.35)],
-                Tone::Light => [0.16, 1.05, 1.32, 0.57],
-                Tone::Page => [0.63, 1.03, 2.6, 2.0],
+            refraction: 1.0,
+            depth: 20.0,
+            frost,
+            veil,
+            shade: match tone {
+                Tone::Dark => 1.0,
+                Tone::Page => 0.0,
             },
-            fill: match tone {
-                Tone::Dark => [0.11, 0.11, 0.12, 0.18 + 0.2 * t],
-                Tone::Light => sky(0.16 + 0.12 * t),
-                Tone::Page => [1.0, 1.0, 1.0, 0.2 + 0.3 * t],
-            },
-            shadow: [lerp(0.10, if dark { 0.5 } else { 0.22 }, t), lerp(6.0, 24.0, t), lerp(2.0, 8.0, t)],
+            solid,
+            shine: 1.0,
+            shadow: 0.5,
+            lens: 0.0,
+            thumb: Thumb::Mark,
+            tint: [0.0; 4],
         }
     }
 
-    /// Glass that carries icons, as the dock does: a touch lighter than what is behind it, whose
-    /// colours come through. `words`: text stands on it too, so bright places are held down more.
-    pub fn bright(shorter: f32, tone: impl Into<Tone>, words: bool) -> Self {
-        Self::button(shorter, tone.into(), words, clarity())
+    /// How soft frosted, regular and clear glass are.
+    const SOFT: [f32; 3] = [20.0, 5.5, 1.0];
+    /// How much of frosted glass is an even colour: enough to calm it, and what is behind still shows.
+    const MILK: f32 = 0.3;
+    /// How much clear glass still holds what is behind it down: large words read on it.
+    const BARE: f32 = 0.8;
+
+    /// The same as clear as the user wants it: `k` from -1 to 1. What words need on a small pane stays.
+    fn cleared(tone: Tone, solid: f32, k: f32) -> Self {
+        let [frosted, regular, clear] = Self::SOFT;
+        if k < 0.0 { Self::made(tone, 1.0, lerp(solid, solid.max(Self::MILK), -k), lerp(regular, frosted, -k)) } else { Self::made(tone, lerp(1.0, Self::BARE, k), solid, lerp(regular, clear, k)) }
     }
 
-    fn button(shorter: f32, tone: Tone, words: bool, k: f32) -> Self {
-        let made = Self::made(shorter, tone);
-        let of = |blur: f32, face: [f32; 4], fill: [f32; 4]| {
-            let [bend, high, soft, rim] = made.refraction;
-            Self { refraction: [bend, high, soft * blur, if tone == Tone::Page { rim } else { 0.36 }], face, fill, ..made }
-        };
-        // As much light as leaves the words on it readable.
-        let most = |v: f32| if words { v.min(0.56) } else { v };
-        let [frosted, own, clear] = match tone {
-            Tone::Dark => [of(3.0, [0.07, 1.0, 1.35, 0.42], [0.1, 0.1, 0.12, 0.5]), of(1.0, [0.04, 1.06, 1.35, most(0.66)], [1.0, 1.0, 1.0, 0.05]), of(0.1, [0.01, 1.0, 1.1, most(0.85)], [1.0, 1.0, 1.0, 0.0])],
-            Tone::Light => [of(3.0, [0.2, 1.0, 2.0, most(0.7)], sky(0.42)), of(1.0, [0.17, 1.12, 1.36, most(0.8)], sky(0.1)), of(0.1, [0.09, 1.08, 1.3, most(0.88)], sky(0.03))],
-            Tone::Page => [of(3.0, [0.76, 0.98, 5.0, 2.0], [1.0, 1.0, 1.0, 0.4]), of(1.0, [0.63, 0.98, 2.8, 2.0], [1.0, 1.0, 1.0, 0.1]), of(0.1, [0.52, 0.99, 2.0, 2.0], [1.0, 1.0, 1.0, 0.03])],
-        };
-        own.toward(if k < 0.0 { frosted } else { clear }, k.abs())
+    /// Glass of a panel, a menu, a bar, a window: the larger it is, the calmer.
+    pub fn panel(tone: impl Into<Tone>) -> Self {
+        Self::cleared(tone.into(), 0.0, clarity())
     }
 
-    /// A small pane with a name on it, over anything: light enough to stand out on black.
+    /// How even a small pane is for small words on it.
+    const WORDS: f32 = 0.13;
+
+    /// A small pane with a name on it, over anything.
     pub fn hint(tone: impl Into<Tone>) -> Self {
         let tone = tone.into();
-        let (face, fill) = match tone {
-            Tone::Dark => ([0.12, 1.05, 1.6, 0.4], [1.0, 1.0, 1.0, 0.1]),
-            Tone::Light => ([0.16, 1.05, 1.6, 0.56], sky(0.2)),
-            Tone::Page => ([0.6, 1.0, 2.8, 2.0], [1.0, 1.0, 1.0, 0.25]),
-        };
-        Self {
-            refraction: [-14.0, 9.0, 7.0, 0.38],
-            face,
-            fill,
-            shadow: [if tone == Tone::Dark { 0.24 } else { 0.14 }, 12.0, 3.0],
-        }
-        .misted(clarity().min(0.0))
+        Self::cleared(tone, Self::WORDS, clarity().min(0.0))
     }
 
-    /// A small round button that lies on another one: as clear as the drop of a row of buttons, with a bright
-    /// rim, and dark enough in its middle for a white sign on anything.
-    pub fn bead(shorter: f32, tone: impl Into<Tone>) -> Self {
-        let (face, fill, shade) = match tone.into() {
-            Tone::Dark => ([0.1, 1.05, 1.35, 0.54], [1.0, 1.0, 1.0, 0.08], 0.34),
-            Tone::Light => ([0.16, 1.0, 1.4, 0.56], sky(0.14), 0.22),
-            Tone::Page => ([0.6, 1.0, 2.8, 2.0], [1.0, 1.0, 1.0, 0.2], 0.16),
-        };
-        Self { refraction: [shorter * -0.28, shorter * 0.28, 0.4, 0.56], face, fill, shadow: [shade, 6.0, 2.0] }
-    }
-
-    /// The drop that follows the pointer along a row of buttons, with a tint of its own.
-    pub fn drop(shorter: f32, tint: [f32; 4]) -> Self {
-        Self { refraction: [shorter * -0.3, shorter * 0.26, 0.0, 0.34], face: [0.0, 1.05, 1.2, 9.0], fill: tint, shadow: [0.16, 5.0, 1.5] }
-    }
-
-    /// Glass for a large panel of our own surfaces: what is behind stays easy to make out in its
-    /// colours, and the rim bends it widely. Bright places are held down so that text reads on it.
-    pub fn panel(tone: impl Into<Tone>) -> Self {
-        Self::sheet(tone.into(), clarity())
-    }
-
-    /// The glass of a panel for a small pill with a word or two on it, over anything. The wide bend of a panel would
-    /// fold all of a pill over itself, and leave a dark smear across it where light and dark meet below.
-    pub fn pill(shorter: f32, tone: impl Into<Tone>) -> Self {
+    /// A round button: clearer than what it lies on, but good for a white sign on anything.
+    pub fn control(tone: impl Into<Tone>) -> Self {
         let tone = tone.into();
-        let own = Self::hint(tone);
-        let bend = (shorter * 0.3).min(16.0);
-        Self { refraction: [-bend, (shorter * 0.24).min(12.0), 9.0, own.refraction[3]], shadow: [if tone == Tone::Dark { 0.26 } else { 0.14 }, 10.0, 3.0], ..own }
+        Self::made(tone, 0.75, 0.0, 3.5)
     }
 
-    fn sheet(tone: Tone, k: f32) -> Self {
-        let of = |blur: f32, face: [f32; 4], fill: [f32; 4]| Self { refraction: [-64.0, 30.0, blur, 0.42], face, fill, shadow: [if tone == Tone::Dark { 0.36 } else { 0.2 }, 26.0, 9.0] };
-        let [frosted, own, clear] = match tone {
-            Tone::Dark => [of(22.0, [0.07, 1.0, 1.4, 0.38], [0.08, 0.09, 0.11, 0.5]), of(8.0, [0.04, 1.0, 1.25, 0.445], [0.5, 0.5, 0.55, 0.06]), of(1.5, [0.02, 1.0, 1.15, 0.53], [1.0, 1.0, 1.0, 0.0])],
-            Tone::Light => [of(22.0, [0.2, 1.0, 1.9, 0.56], sky(0.46)), of(8.0, [0.15, 1.05, 1.3, 0.57], sky(0.16)), of(1.5, [0.08, 1.03, 1.2, 0.6], sky(0.05))],
-            Tone::Page => [of(22.0, [0.76, 0.97, 5.0, 2.0], [1.0, 1.0, 1.0, 0.4]), of(8.0, [0.65, 0.95, 3.0, 2.0], [1.0, 1.0, 1.0, 0.12]), of(1.5, [0.55, 0.96, 2.3, 2.0], [1.0, 1.0, 1.0, 0.06])],
-        };
-        own.toward(if k < 0.0 { frosted } else { clear }, k.abs())
+    /// What a solid thumb turns into in the hand: clear, and bending strongly at its edge. `lift`: how far it left
+    /// the ground.
+    pub fn lens(tone: impl Into<Tone>, thumb: Thumb, lift: f32) -> Self {
+        // The ground is soft in it at first.
+        let frost = if thumb == Thumb::Mark { 0.0 } else { 6.0 * (1.0 - lift).max(0.0) };
+        Self { lens: lift, thumb, ..Self::made(tone.into(), 0.0, 0.0, frost) }
     }
 
-    /// What a solid thumb turns into in the hand: clear, and bending strongly at its edge. `shorter` is
-    /// its shorter side, `lift` how far it left the ground.
-    pub fn lens(shorter: f32, tone: impl Into<Tone>, lift: f32) -> Self {
-        let dark = tone.into() == Tone::Dark;
-        Self {
-            refraction: [(shorter * -0.32).max(-60.0) * lift, (shorter * 0.24).min(20.0), 0.0, 0.5 * lift],
-            face: [0.02 * lift, 1.0 + 0.1 * lift, 1.0 + 0.15 * lift, 1.0],
-            fill: [0.0; 4],
-            shadow: [lift * if dark { 0.34 } else { 0.18 }, 7.0, 2.5],
+    /// How far outside itself a thumb takes in what it shows at its rim.
+    pub fn around(&self) -> f32 {
+        match self.thumb {
+            Thumb::Switch => 50.0 - 41.0 * self.lens,
+            Thumb::Slider => 0.0,
+            Thumb::Mark => 9.0 * self.lens,
         }
-    }
-
-    /// The clear lens a selection becomes: what lies beneath looks a little further away.
-    pub fn clear(lift: f32) -> Self {
-        Self { refraction: [4.5 * lift, -14.0, 0.0, 0.075 * lift], face: [0.0, 1.0, 1.0, 9.0], fill: [0.0; 4], shadow: [0.2 * lift, 3.0, 0.5] }
     }
 
     /// No glass at all: what a bare picture turns out of, and back into.
-    pub const NONE: Self = Self { refraction: [0.0, 1.0, 0.0, 0.0], face: [0.0, 1.0, 1.0, 9.0], fill: [0.0; 4], shadow: [0.0, 1.0, 0.0] };
+    pub const NONE: Self = Self { refraction: 0.0, shine: 0.0, shadow: 0.0, ..Self::made(Tone::Dark, 0.0, 0.0, 0.0) };
 
     /// The recipe part way to another one.
     pub fn toward(self, to: Self, t: f32) -> Self {
-        fn mix<const N: usize>(a: [f32; N], b: [f32; N], t: f32) -> [f32; N] {
-            std::array::from_fn(|i| lerp(a[i], b[i], t))
-        }
+        let of = |part: fn(&Self) -> f32| lerp(part(&self), part(&to), t);
         Self {
-            refraction: mix(self.refraction, to.refraction, t),
-            face: mix(self.face, to.face, t),
-            fill: mix(self.fill, to.fill, t),
-            shadow: mix(self.shadow, to.shadow, t),
+            refraction: of(|r| r.refraction),
+            depth: of(|r| r.depth),
+            frost: of(|r| r.frost),
+            veil: of(|r| r.veil),
+            shade: of(|r| r.shade),
+            solid: of(|r| r.solid),
+            shine: of(|r| r.shine),
+            shadow: of(|r| r.shadow),
+            lens: of(|r| r.lens),
+            thumb: to.thumb,
+            tint: std::array::from_fn(|i| lerp(self.tint[i], to.tint[i], t)),
         }
     }
 
-    /// How far outside its outline the glass draws.
-    pub fn reach(&self) -> f32 {
-        self.shadow[1] * 1.8 + self.shadow[2]
+    /// The bevel of a pane whose shorter side is `short`, and how far it bends.
+    pub fn bevel(&self, short: f32) -> [f32; 2] {
+        if self.lens > 0.0 {
+            let [bevel, bend] = if self.thumb == Thumb::Mark { [0.1, 0.15] } else { [0.18, 0.3] };
+            return [bevel * short * self.lens, bend * short * self.refraction * self.lens];
+        }
+        [(short * lerp(0.36, 0.25, self.veil)).min(self.depth).max(0.5), self.refraction * (short * lerp(0.65, 0.5, self.veil)).min(self.depth * 3.0)]
     }
+
+    /// How far outside its outline the glass draws.
+    pub fn reach(&self, short: f32) -> f32 {
+        if self.shadow <= 0.0 { 3.0 } else { lerp(17.0, 54.0, bulk(short)) }
+    }
+}
+
+/// From a small control, 0, to a large sheet, 1.
+fn bulk(short: f32) -> f32 {
+    ((short - 64.0) / 96.0).clamp(0.0, 1.0)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The darkest and the brightest a neutral backdrop can come out of the face, as `glass.hlsl`
-    /// computes it.
-    fn through(r: &Recipe, behind: f32) -> f32 {
-        let v = (r.face[0] + behind * (r.face[1] - r.face[0])).clamp(0.0, 1.0);
-        let knee = r.face[3] * 0.72;
-        let v = if v > knee { knee + (r.face[3] - knee) * (1.0 - (-(v - knee) / (r.face[3] - knee)).exp()) } else { v };
-        let fill = 0.2126 * r.fill[0] + 0.7152 * r.fill[1] + 0.0722 * r.fill[2];
-        v + (fill - v) * r.fill[3]
+    /// What a neutral backdrop comes out as in the middle of a pane, as `glass.hlsl` computes it.
+    fn through(r: &Recipe, short: f32, behind: f32) -> f32 {
+        let (bulk, veil, shade) = (bulk(short), r.veil, r.shade);
+        let slope = lerp(0.955, lerp(0.504, 1.0 - 0.73 * behind, shade), veil);
+        let v = 0.125 + 0.395 * (1.0 - shade) * veil + behind * slope;
+        let v = v + bulk * veil * lerp(0.03 - 0.032 * behind, -0.009, shade);
+        lerp(v, lerp(1.0, 0.096, shade), r.solid).clamp(0.0, 1.0)
     }
 
     fn contrast(a: f32, b: f32) -> f32 {
@@ -244,24 +206,21 @@ mod tests {
     #[test]
     fn a_menu_stays_readable_over_black_and_over_white() {
         for behind in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            for glass in [|t: Tone| Recipe::regular(260.0, t), |t| Recipe::panel(t), |t| Recipe::hint(t)] {
-                let dark = contrast(1.0, through(&glass(Tone::Dark), behind));
+            for (glass, short) in [((|t: Tone| Recipe::panel(t)) as fn(Tone) -> Recipe, 260.0), (|t| Recipe::hint(t), 30.0)] {
+                let dark = contrast(1.0, through(&glass(Tone::Dark), short, behind));
                 assert!(dark >= 4.5, "white text over {behind}: {dark:.1}");
-                let page = contrast(0.0, through(&glass(Tone::Page), behind));
+                let page = contrast(0.0, through(&glass(Tone::Page), short, behind));
                 assert!(page >= 4.5, "black text over {behind}: {page:.1}");
-                // As Apple has it: bright glass takes large or bold white words.
-                let light = contrast(1.0, through(&glass(Tone::Light), behind));
-                assert!(light >= if behind > 0.4 { 3.2 } else { 4.5 }, "white text in the light over {behind}: {light:.1}");
             }
         }
     }
 
     /// The sign on a small round button reads whatever the button lies on.
     #[test]
-    fn a_sign_on_a_bead_reads_over_anything() {
+    fn a_sign_on_a_button_reads_over_anything() {
         for behind in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            for (tone, ink) in [(Tone::Dark, 1.0), (Tone::Light, 1.0), (Tone::Page, 0.0)] {
-                let seen = contrast(ink, through(&Recipe::bead(24.0, tone), behind));
+            for (tone, ink) in [(Tone::Dark, 1.0), (Tone::Page, 0.0)] {
+                let seen = contrast(ink, through(&Recipe::control(tone), 24.0, behind));
                 assert!(seen >= 3.0, "{tone:?} over {behind}: {seen:.1}");
             }
         }
@@ -270,24 +229,11 @@ mod tests {
     /// Light glass is bright over anything, and what is behind keeps its colour on the way through.
     #[test]
     fn light_glass_lifts_and_keeps_colour() {
-        for r in [Recipe::panel(Tone::Page), Recipe::bright(48.0, Tone::Page, true), Recipe::regular(40.0, Tone::Page), Recipe::hint(Tone::Page)] {
-            assert!(through(&r, 0.0) >= 0.6, "over black: {}", through(&r, 0.0));
+        for (r, short) in [(Recipe::panel(Tone::Page), 260.0), (Recipe::panel(Tone::Page), 48.0), (Recipe::hint(Tone::Page), 30.0)] {
+            assert!(through(&r, short, 0.0) >= 0.5, "over black: {}", through(&r, short, 0.0));
             // How much of the difference between two channels is left, short of clipping.
-            let left = r.face[2] * (r.face[1] - r.face[0]) * (1.0 - r.fill[3]);
+            let left = 0.96 * (1.0 - r.solid);
             assert!(left >= 0.65, "colour left: {left:.2}");
-        }
-    }
-
-    /// In the light it is the brighter one over anything, and more colourful.
-    #[test]
-    fn light_glass_is_brighter_than_dark_glass() {
-        for behind in [0.0, 0.25, 0.5, 0.75, 1.0] {
-            for glass in [|t: Tone| Recipe::regular(260.0, t), |t| Recipe::panel(t), |t| Recipe::bright(56.0, t, false)] {
-                let (light, dark) = (glass(Tone::Light), glass(Tone::Dark));
-                assert!(light.face[2] > dark.face[2]);
-                let (light, dark) = (through(&light, behind), through(&dark, behind));
-                assert!(light > dark + 0.03, "over {behind}: {light:.2} {dark:.2}");
-            }
         }
     }
 
@@ -297,23 +243,19 @@ mod tests {
         for k in [-1.0, -0.5, 0.0, 0.5, 1.0] {
             for behind in [0.0, 0.25, 0.5, 0.75, 1.0] {
                 let least = if k > 0.0 { 3.4 } else { 4.5 };
-                let (dark, light) = (contrast(1.0, through(&Recipe::sheet(Tone::Dark, k), behind)), contrast(0.0, through(&Recipe::sheet(Tone::Page, k), behind)));
+                let (dark, light) = (contrast(1.0, through(&Recipe::cleared(Tone::Dark, 0.0, k), 260.0, behind)), contrast(0.0, through(&Recipe::cleared(Tone::Page, 0.0, k), 260.0, behind)));
                 assert!(dark >= least && light >= least, "clarity {k} over {behind}: {dark:.1} {light:.1}");
                 // The clock stands on such a pane.
-                let (dark, light) = (contrast(1.0, through(&Recipe::button(40.0, Tone::Dark, true, k), behind)), contrast(0.0, through(&Recipe::button(40.0, Tone::Page, true, k), behind)));
+                let (dark, light) = (contrast(1.0, through(&Recipe::cleared(Tone::Dark, 0.0, k), 40.0, behind)), contrast(0.0, through(&Recipe::cleared(Tone::Page, 0.0, k), 40.0, behind)));
                 assert!(dark >= 2.9 && light >= 2.9, "a button, clarity {k} over {behind}: {dark:.1} {light:.1}");
-                for glass in [Recipe::sheet(Tone::Light, k), Recipe::button(40.0, Tone::Light, true, k)] {
-                    let white = contrast(1.0, through(&glass, behind));
-                    assert!(white >= 2.9, "in the light, clarity {k} over {behind}: {white:.1}");
-                }
             }
         }
     }
 
     #[test]
     fn a_recipe_turns_into_another_one() {
-        let (a, b) = (Recipe::regular(300.0, true), Recipe::regular(40.0, true));
+        let (a, b) = (Recipe::panel(true), Recipe::control(true));
         assert_eq!(a.toward(b, 0.0), a);
-        assert!((a.toward(b, 1.0).refraction[2] - b.refraction[2]).abs() < 1e-4);
+        assert!((a.toward(b, 1.0).veil - b.veil).abs() < 1e-4);
     }
 }

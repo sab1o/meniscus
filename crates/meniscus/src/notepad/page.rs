@@ -7,7 +7,6 @@ use crate::field::{Field, held};
 use crate::tabs;
 use render::Device;
 use render::glass::board::Pane;
-use render::glass::recipe::Recipe;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -1329,7 +1328,7 @@ impl Page {
         crate::settings::veil(&self.ui, Rect::new(0.0, 0.0, b.w, TOP + 8.0), self.ui.ink.page);
         let win = Rect::new(b.right() - 14.0 - 126.0, 9.0, 126.0, 40.0);
         let icons = [Icon::Min, if self.maximized { Icon::Restore } else { Icon::Max }, Icon::Close];
-        match bar(&self.ui, "window", win, &icons, Some(Icon::Close)) {
+        match bar(&self.ui, "window", win, &icons) {
             Some(Icon::Min) => self.act.push(Do::Min),
             Some(Icon::Close) => self.act.push(Do::Close),
             Some(_) => self.act.push(Do::Max),
@@ -1397,9 +1396,14 @@ impl Page {
         let r = Rect::new(b.right() - 20.0 - w, b.bottom() - 44.0, w, 30.0);
         self.pill = r;
         let touch = self.ui.touch(id("note-pill"), r);
-        let _ = self.ui.board.pane(&Pane::new(r.grown(touch.flex() * 2.0), 15.0 + touch.flex() * 2.0, self.ui.tone()));
-        self.ui.paint.plate(r, 15.0, faded(self.ui.ink.hover, touch.wash));
-        self.ui.paint.text(r, &words, 13.0, Weight::Medium, Side::Middle, self.ui.ink.text);
+        let says = words.clone();
+        if !self.ui.turns(r, touch.clicked, Some(Pane::new(r, r.h / 2.0, self.ui.tone()).look), move |ui, r| ui.paint.text(r, &says, 13.0, Weight::Medium, Side::Middle, ui.ink.text)) {
+            let light = self.ui.light(id("note-pill").with("light"), r);
+            let r = self.ui.give(id("note-pill"), &touch, r);
+            let _ = self.ui.board.pane(&Pane { light, ..Pane::new(r, r.h / 2.0, self.ui.tone()) });
+            self.ui.paint.plate(r, r.h / 2.0, faded(self.ui.ink.hover, touch.wash));
+            self.ui.paint.text(r, &words, 13.0, Weight::Medium, Side::Middle, self.ui.ink.text);
+        }
         if touch.clicked && self.note.take().is_none() {
             self.kind_menu(r);
         }
@@ -1454,7 +1458,7 @@ impl Page {
         self.find.last = full;
         let seen = (k * 1.6).clamp(0.0, 1.0);
         let round = 24.0_f32.min(r.shorter() / 2.0);
-        let _ = ui.board.pane(&Pane { look: Recipe::panel(ui.tone()), opacity: seen, ..Pane::new(r, round, ui.tone()) });
+        let _ = ui.board.pane(&Pane { opacity: seen, ..Pane::new(r, round, ui.tone()) });
         let (typing, n, now) = (self.typing, self.find.hits.len(), self.find.now);
         let (mut act, mut to) = (None, None);
         let find = &mut self.find;
@@ -1463,8 +1467,7 @@ impl Page {
                 let c = Rect::around(point(x, full.y + 24.0), 34.0, 34.0);
                 let t = if open { ui.touch(id(name), c) } else { Default::default() };
                 ui.hint(&t, say, c);
-                ui.paint.disc(c.center(), 16.0, faded(ui.ink.hover, t.wash * 1.4));
-                ui.paint.icon(c.center(), icon, if icon == Icon::Close { 11.0 } else { 16.0 }, ui.ink.text, t.t);
+                ui::controls::knob(ui, id(name), &t, c, (icon, if icon == Icon::Close { 11.0 } else { 16.0 }), ui::ink::white(0.0), 1.0);
                 t.clicked
             };
             if dab("find-shut", Icon::Close, full.right() - 26.0, "Close") {

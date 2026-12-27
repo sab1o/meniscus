@@ -8,8 +8,8 @@ use crate::config::{self, Config};
 use crate::media;
 use crate::notes::{self, Note};
 use crate::radios::Radios;
-use ui::controls::{level, segmented, tile};
-use ui::ink::{faded, mixed};
+use ui::controls::{level, round, segmented, small, tile};
+use ui::ink::{faded, mixed, white};
 use std::collections::HashMap;
 use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 use arrows::Arrow;
@@ -96,7 +96,10 @@ pub enum Ask {
 
 /// What plays, above the calendar, with the room below it.
 const CARD: f32 = 92.0;
-const CARD_SEEK: f32 = 122.0;
+const CARD_LOW: f32 = 122.0;
+const CARD_WIDE: f32 = 172.0;
+/// From one dot to the next, for the players there are.
+const DOTS: f32 = 14.0;
 /// Notifications, below it: their heading, and each.
 const HEAD: f32 = 34.0;
 const NOTE: f32 = 62.0;
@@ -198,18 +201,22 @@ pub struct Now {
     view: Rect,
     /// How high each is then.
     highs: HashMap<u32, f32>,
-    /// Dragging the seek bar (fraction 0..=1), and swipe start on the player card.
-    seeking: Option<f32>,
+    /// Where a pull across what plays began.
     swipe_from: Option<f32>,
     /// App id (`note.from`) of the notification stack currently fanned open.
     pub expanded: Option<String>,
+}
+
+/// Which app it belongs to.
+fn whose(n: &Note) -> &str {
+    if n.from.is_empty() { &n.app } else { &n.from }
 }
 
 /// Groups note indices by app (`note.from`), preserving newest-first group order.
 pub fn grouped(notes: &[Note]) -> Vec<(&str, Vec<usize>)> {
     let mut out: Vec<(&str, Vec<usize>)> = Vec::new();
     for (i, n) in notes.iter().enumerate() {
-        let key = if n.from.is_empty() { n.app.as_str() } else { n.from.as_str() };
+        let key = whose(n);
         match out.iter_mut().find(|(k, _)| *k == key) {
             Some((_, list)) => list.push(i),
             None => out.push((key, vec![i])),
@@ -218,13 +225,32 @@ pub fn grouped(notes: &[Note]) -> Vec<(&str, Vec<usize>)> {
     out
 }
 
+/// The cards of a closed stack look out below the top one: how many of them, how far each below the one before and
+/// how much narrower on each side, and their corner. How much of each is there.
+const LIPS: usize = 2;
+const LIP: (f32, f32) = (14.0, 7.0);
+const LIP_ROUND: f32 = 12.0;
+const LIP_SEEN: [f32; LIPS] = [0.8, 0.5];
+/// The corner of a notification, and how high the line over an open stack is.
+const CARD_ROUND: f32 = 20.0;
+const BAR: f32 = 26.0;
+/// How the cards come out from under the top one, and go back.
+const UNFOLD: (f32, f32) = (0.36, 0.8);
+
 /// Extra peeking room under a collapsed stack of `count` notifications.
 fn stack_extra(count: usize) -> f32 {
-    match count {
-        0 | 1 => 0.0,
-        2 => 8.0,
-        _ => 14.0,
-    }
+    count.saturating_sub(1).min(LIPS) as f32 * LIP.1
+}
+
+/// The card `k` of a stack that is open by `t`, its corner, and how much of its plate is there. `top`: the top one
+/// while it is closed.
+fn card(top: Rect, k: usize, t: f32) -> (Rect, f32, f32) {
+    let (deep, some) = (k.min(LIPS) as f32, t.clamp(0.0, 1.0));
+    let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
+    let inset = mix(deep * LIP.0, 0.0, some);
+    let y = mix(deep * LIP.1, BAR + k as f32 * NOTE, t);
+    let (round, seen) = if k == 0 { (CARD_ROUND, 1.0) } else { (LIP_ROUND, LIP_SEEN.get(k - 1).copied().unwrap_or(0.0)) };
+    (Rect::new(top.x + inset, top.y + y, top.w - 2.0 * inset, top.h), mix(round, CARD_ROUND, some), mix(seen, 1.0, some))
 }
 
 /// Where the day has a notification: its height there, how many it stands for (none: it is inside a closed
@@ -236,16 +262,19 @@ struct Place {
     first: bool,
 }
 
-/// The cards behind the top one: only what looks out below the one before. A card lets through what is
-/// behind it, so a whole one would lie on its words.
+/// What of a card looks out from under the one before it. A card lets through what is behind it, so a whole one would
+/// lie on its words.
+fn under(ui: &Ui, (over, round): (Rect, f32), r: Rect, draw: impl FnOnce()) {
+    if r.y >= over.bottom() { draw() } else { ui.paint.beneath(over, round, r.grown(8.0), draw) }
+}
+
+/// The cards behind the top one of a closed stack.
 fn behind(ui: &Ui, top: Rect, count: usize, seen: f32) {
-    for layer in 1..count.min(3) {
-        let (inset, drop) = (layer as f32 * 12.0, layer as f32 * 7.0);
-        let back = Rect::new(top.x + inset, top.y + drop, top.w - 2.0 * inset, top.h);
-        // Each lies right against the one before: between them the bare glass would be a dark line.
-        let over = Rect::new(back.x - 12.0, back.y - 7.0, back.w + 24.0, back.h);
-        let below = Rect::new(back.x, over.bottom() - 20.0, back.w, 28.0);
-        ui.paint.beneath(over, 20.0, below, || tile(ui, back, 20.0, ui.ink.fill, seen * (1.0 - 0.3 * layer as f32)));
+    for k in 1..count.min(LIPS + 1) {
+        let ((over, before, _), (r, round, there)) = (card(top, k - 1, 0.0), card(top, k, 0.0));
+        // As glass ends: its rim catches the light, or nothing would tell it from the card before it.
+        let (rim, fill) = (white(if ui.dark() { 0.15 } else { 0.42 }), faded(ui.ink.fill, 1.7));
+        under(ui, (over, before), r, || ui.paint.tile(r, round, faded(fill, seen * there), faded(rim, seen * there)));
     }
 }
 
@@ -304,8 +333,9 @@ impl Now {
     fn card_h(&self) -> f32 {
         match &self.plays {
             None => 0.0,
-            Some(p) if p.end.is_some_and(|e| e > 0.0) => CARD_SEEK,
-            Some(_) => CARD,
+            Some(p) if p.end.is_none_or(|e| e <= 0.0) => CARD,
+            Some(_) if self.tight() => CARD_LOW,
+            Some(_) => CARD_WIDE,
         }
     }
 
@@ -327,7 +357,7 @@ impl Now {
         let mut h = 0.0;
         for (i, (key, ids)) in groups.into_iter().take(MOST).enumerate() {
             let need = if ids.len() >= 2 && self.expanded.as_deref() == Some(key) {
-                26.0 + ids.len() as f32 * NOTE
+                BAR + ids.len() as f32 * NOTE
             } else {
                 NOTE + stack_extra(ids.len())
             };
@@ -359,7 +389,7 @@ impl Now {
         let (mut h, mut n) = (0.0, 0);
         for (key, ids) in groups.into_iter().take(MOST) {
             let need = if ids.len() >= 2 && self.expanded.as_deref() == Some(key) {
-                26.0 + ids.len() as f32 * NOTE
+                BAR + ids.len() as f32 * NOTE
             } else {
                 NOTE + stack_extra(ids.len())
             };
@@ -400,12 +430,9 @@ impl Now {
         let (left, wide) = (r.x + PAD, r.w - 2.0 * PAD);
         let mut ask = None;
         let late = ((turned - 0.4) / 0.6).max(0.0);
-        let back = point(left + 18.0, r.y + 38.0);
-        let t = ui.touch(id("notes back"), Rect::around(back, 44.0, 44.0));
-        ui.paint.disc(back, 18.0 + 1.5 * t.flex(), faded(ui.ink.fill, late));
-        ui.paint.disc(back, 18.0 + 1.5 * t.flex(), faded(ui.ink.hover, t.wash * late));
-        ui.paint.icon(back, Icon::Left, 17.0, faded(ui.ink.text, late), t.t);
-        ui.hint(&t, "Back", Rect::around(back, 36.0, 36.0));
+        let back = Rect::around(point(left + 18.0, r.y + 38.0), 36.0, 36.0);
+        let t = round(ui, id("notes back"), back, (Icon::Left, 17.0), ui.ink.fill, late);
+        ui.hint(&t, "Back", back);
         if t.clicked {
             ask = Some(Ask::All(false));
         }
@@ -414,7 +441,6 @@ impl Now {
         let title = Rect::new(mix(left + 4.0, left + 50.0), r.y + mix(from, 22.0), wide - 130.0, mix(HEAD - 6.0, 32.0));
         ui.paint.text(title, "Notifications", size, Weight::Bold, Side::Left, mixed(ui.ink.second, ui.ink.text, turned));
         let clear = Rect::new(left + wide - 60.0, r.y + mix(from + 1.0, 25.0), 60.0, 26.0);
-        let t = ui.touch(id("notes gone"), clear);
         // What only the day has beside its heading, there before it is back.
         let early = 1.0 - (turned / 0.4).min(1.0);
         if early > 0.0 {
@@ -424,12 +450,12 @@ impl Now {
                 ui.paint.text(Rect::new(title.x + on, title.y, 80.0, title.h), &words, 13.0, Weight::Bold, Side::Left, faded(ui.ink.second, early));
             }
             if let Some(at) = all {
-                ui.paint.text(at, "Show all", 13.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9 * early));
+                let asleep = ui.asleep.replace(true);
+                small(ui, id("notes all"), at, "Show all", early);
+                ui.asleep.set(asleep);
             }
         }
-        ui.paint.plate(clear, 13.0, faded(ui.ink.hover, t.wash));
-        ui.paint.text(clear, "Clear", 13.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9));
-        if t.clicked {
+        if small(ui, id("notes gone"), clear, "Clear", 1.0) {
             ask = Some(Ask::Drop(None));
         }
         self.view = Rect::new(left, r.y + mix(from + HEAD, FIRST), wide, 0.0);
@@ -442,14 +468,18 @@ impl Now {
         ui.put(id("notes head"), 0, 1.0);
         for p in day.iter().filter(|p| p.count > 0) {
             ui.put(id(("note", self.notes[p.note].id)), 0, 1.0);
-            ui.put(id(("note", self.notes[p.note].id)), 1, p.y);
         }
-        ui.paint.clipped(self.view, || {
+        for group in day.chunk_by(|a, b| whose(&self.notes[a.note]) == whose(&self.notes[b.note])) {
+            let (of, p) = (id(("stack", whose(&self.notes[group[0].note]))), &group[0]);
+            ui.put(of, 0, if p.first { p.y - BAR } else { p.y });
+            ui.put(of, 1, if p.first { 1.0 } else { 0.0 });
+        }
+        ui.paint.dissolved(self.view, off, more - off, || {
             if early > 0.0
                 && let Some(p) = day.iter().find(|p| p.first)
             {
                 let asleep = ui.asleep.replace(true);
-                self.open_bar(ui, Rect::new(left, self.view.y - off + p.y - 26.0 - HEAD, wide, 24.0), &self.notes[p.note], early);
+                self.open_bar(ui, Rect::new(left, self.view.y - off + p.y - BAR - HEAD, wide, 24.0), &self.notes[p.note], early);
                 ui.asleep.set(asleep);
             }
             for (k, n) in self.read().enumerate() {
@@ -462,10 +492,7 @@ impl Now {
                 if to.bottom() > self.view.y && to.y < self.view.bottom() {
                     // Those that were not told before come in, a stack's from under its top card.
                     let count = p.map_or(0, |p| p.count);
-                    if count > 1 && early > 0.0 {
-                        behind(ui, Rect { h: NOTE - 6.0, ..to }, count, early);
-                    }
-                    ask = self.note(ui, to, n, if count > 0 { 1.0 } else { late }, (count, if count > 1 { early } else { 0.0 })).or(ask);
+                    ask = self.note(ui, to, n, if count > 0 { 1.0 } else { late }, (count, if count > 1 { early } else { 0.0 }), count).or(ask);
                 }
             }
         });
@@ -521,7 +548,7 @@ impl Now {
                 track.w -= at.loud + 10.0;
                 self.opener(ui, Which::Sound, button, Icon::Headphones, "Speakers and apps");
             }
-            if let Some(v) = level(ui, id("sound"), track, if shown > 0.005 { Icon::Sound } else { Icon::Mute }, s.sound.map(|_| shown))
+            if let Some(v) = level(ui, id("sound"), track, Icon::loud(shown), s.sound.map(|_| shown))
                 && (v - shown).abs() > 0.002
             {
                 ask = Some(Ask::Level(v));
@@ -551,49 +578,67 @@ impl Now {
         for (app_key, ids) in groups.into_iter().take(shown_groups) {
             let count = ids.len();
             let is_open = count >= 2 && self.expanded.as_deref() == Some(app_key.as_str());
-            if count >= 2 && !is_open {
-                let extra = stack_extra(count);
-                let there = more + grown >= y + cur_y + NOTE * 0.8;
-                let top_id = self.notes[ids[0]].id;
-                let key = id(("note", top_id));
-                let seen = ui.spring_from(key, 0, 0.0, if there { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
-                let yy = ui.spring(key, 1, cur_y, 0.28, 1.0);
-                let base_r = row(y + yy, NOTE - 6.0);
-                behind(ui, base_r, count, seen);
-                match self.note(ui, base_r, ids[0], seen, (count, 1.0)) {
-                    Some(Ask::Note(_)) => expand_to = Some(Some(app_key.clone())),
-                    Some(Ask::Drop(Some(n))) => ask = Some(Ask::DropStack(n)),
-                    other => ask = other.or(ask),
+            let of = id(("stack", &app_key));
+            let yy = ui.spring(of, 0, cur_y, 0.28, 1.0);
+            let t = ui.spring(of, 1, if is_open { 1.0 } else { 0.0 }, UNFOLD.0, UNFOLD.1);
+            let top = row(y + yy, NOTE - 6.0);
+            let asleep = ui.asleep.get();
+            if t > 0.01 && count >= 2 {
+                let first = &self.notes[ids[0]];
+                ui.asleep.set(asleep || !is_open);
+                let (less, clear) = self.open_bar(ui, row(y + yy, 24.0), first, ((t - 0.4) / 0.6).clamp(0.0, 1.0));
+                if less {
+                    expand_to = Some(None);
                 }
-                cur_y += NOTE + extra;
-            } else {
-                if is_open {
-                    let first = &self.notes[ids[0]];
-                    let (less, clear) = self.open_bar(ui, row(y + cur_y, 24.0), first, 1.0);
-                    if less {
-                        expand_to = Some(None);
-                    }
-                    if clear {
-                        ask = Some(Ask::DropStack(first.id));
-                    }
-                    cur_y += 26.0;
-                }
-                for n in ids {
-                    let there = more + grown >= y + cur_y + NOTE * 0.8;
-                    let key = id(("note", self.notes[n].id));
-                    let seen = ui.spring_from(key, 0, 0.0, if there { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
-                    let yy = ui.spring(key, 1, cur_y, 0.28, 1.0);
-                    ask = self.note(ui, row(y + yy, NOTE - 6.0), n, seen, (1, 0.0)).or(ask);
-                    cur_y += NOTE;
+                if clear {
+                    ask = Some(Ask::DropStack(first.id));
                 }
             }
+            for (k, &n) in ids.iter().enumerate() {
+                let (r, round, plate) = card(top, k, if count >= 2 { t } else { 0.0 });
+                let key = id(("note", self.notes[n].id));
+                let there = more + grown >= r.y - row(0.0, 0.0).y + (NOTE - 6.0) * 0.8;
+                let seen = ui.spring_from(key, 0, 0.0, if there { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
+                if k == 0 {
+                    let stack = if count >= 2 { 1.0 - t.clamp(0.0, 1.0) } else { 0.0 };
+                    // At rest what looks out below it goes along when it is pressed.
+                    let shut = if t.abs() < 0.001 { count } else { 1 };
+                    if shut > 1 {
+                        ids[1..].iter().for_each(|n| ui.put(id(("note", self.notes[*n].id)), 0, seen));
+                    }
+                    match self.note(ui, r, n, seen, (count, stack), shut) {
+                        Some(Ask::Note(_)) if count >= 2 && !is_open => expand_to = Some(Some(app_key.clone())),
+                        Some(Ask::Drop(Some(n))) if count >= 2 && !is_open => ask = Some(Ask::DropStack(n)),
+                        other => ask = other.or(ask),
+                    }
+                } else if t.abs() >= 0.001 {
+                    // It is a bare card under the top one, and has words once it is out.
+                    let words = ((t - 0.3) / 0.6).clamp(0.0, 1.0);
+                    let (over, before, _) = card(top, k - 1, t);
+                    ui.asleep.set(asleep || !is_open || t < 0.8);
+                    under(ui, (over, before), r, || {
+                        tile(ui, r, round, ui.ink.fill, seen * plate * (1.0 - words));
+                        ask = self.note(ui, r, n, seen * words, (1, 0.0), 1).or(ask.take());
+                    });
+                }
+                ui.asleep.set(asleep);
+            }
+            cur_y += if is_open { BAR + count as f32 * NOTE } else { NOTE + stack_extra(count) };
         }
         if let Some(next) = expand_to {
             self.expanded = next;
             ui.go_on(true);
         }
+        // It comes back once the cards that lay there are in their stack again.
+        let clear = ui.spring_from(id("now month"), 0, 1.0, if at.month.is_some() { 1.0 } else { 0.0 }, 0.4, 1.0);
+        let seen = ((clear - 0.55) / 0.45).clamp(0.0, 1.0);
         if let Some(y) = at.month {
-            self.month.draw(ui, row(y - (at.high - at.bare) + grown, at.cal));
+            let to = row(y - (at.high - at.bare) + grown, at.cal);
+            if seen > 0.99 {
+                self.month.draw(ui, to);
+            } else if seen > 0.0 {
+                ui.paint.rounded(r, 0.0, seen, || self.month.draw(ui, to));
+            }
         }
         // Last: its thumb is glass in the hand, over all the rest.
         if let Some(y) = at.theme
@@ -626,26 +671,18 @@ impl Now {
         let more = self.notes.len().saturating_sub(shown);
         let cut = |n: &Note| ui.paint.width(&n.body, 13.0, Weight::Regular) > r.w - 110.0;
         let all = more > 0 || self.notes.iter().take(shown).any(cut);
-        ((more > 0).then(|| format!("  +{more}")), all.then(|| Rect::new(r.right() - 142.0, r.y + 1.0, 78.0, 26.0)))
+        ((more > 0).then(|| format!("  +{more}")), all.then(|| Rect::new(r.right() - 150.0, r.y + 1.0, 78.0, 26.0)))
     }
 
     fn heading(&self, ui: &Ui, r: Rect, seen: f32) -> Option<Ask> {
         let (more, all) = self.beside(ui, r);
         let words = format!("Notifications{}", more.unwrap_or_default());
         ui.paint.text(Rect::new(r.x + 4.0, r.y, r.w - 80.0, r.h - 6.0), &words, 13.0, Weight::Bold, Side::Left, faded(ui.ink.second, seen));
-        let at = Rect::new(r.right() - 60.0, r.y + 1.0, 60.0, 26.0);
-        let touch = ui.touch(id("notes gone"), at);
-        ui.paint.plate(at, 13.0, faded(ui.ink.hover, touch.wash * seen));
-        ui.paint.text(at, "Clear", 13.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9 * seen));
-        if let Some(at) = all {
-            let touch = ui.touch(id("notes all"), at);
-            ui.paint.plate(at, 13.0, faded(ui.ink.hover, touch.wash * seen));
-            ui.paint.text(at, "Show all", 13.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9 * seen));
-            if touch.clicked {
-                return Some(Ask::All(true));
-            }
+        let gone = small(ui, id("notes gone"), Rect::new(r.right() - 60.0, r.y + 1.0, 60.0, 26.0), "Clear", seen);
+        if all.is_some_and(|at| small(ui, id("notes all"), at, "Show all", seen)) {
+            return Some(Ask::All(true));
         }
-        touch.clicked.then_some(Ask::Drop(None))
+        gone.then_some(Ask::Drop(None))
     }
 
     /// Where the day has the notifications it shows. Those inside a closed stack have no count.
@@ -655,7 +692,7 @@ impl Now {
             let stack = ids.len() >= 2;
             let open = stack && self.expanded.as_deref() == Some(key);
             if open {
-                y += 26.0;
+                y += BAR;
             }
             for (k, note) in ids.iter().copied().enumerate() {
                 let count = if open || !stack { 1 } else if k == 0 { ids.len() } else { 0 };
@@ -673,34 +710,28 @@ impl Now {
 
     /// The line over an open stack. Whether it was closed, and whether it was cleared.
     fn open_bar(&self, ui: &Ui, bar: Rect, of: &Note, seen: f32) -> (bool, bool) {
-        let key = if of.from.is_empty() { &of.app } else { &of.from };
+        let key = whose(of);
         ui.paint.text(Rect::new(bar.x + 4.0, bar.y, bar.w - 150.0, bar.h), &of.app, 12.5, Weight::Bold, Side::Left, faded(ui.ink.second, seen));
-        let button = |what: &str, r: Rect, words: &str| {
-            let t = ui.touch(id((what, key)), r);
-            ui.paint.plate(r, 11.0, faded(ui.ink.hover, t.wash * seen));
-            ui.paint.text(r, words, 12.0, Weight::Medium, Side::Middle, faded(ui.ink.text, 0.9 * seen));
-            t.clicked
-        };
-        let less = button("stack less", Rect::new(bar.right() - 134.0, bar.y, 74.0, 22.0), "Show less");
-        (less, button("stack clear", Rect::new(bar.right() - 56.0, bar.y, 56.0, 22.0), "Clear"))
+        let button = |what: &str, r: Rect, words: &str| small(ui, id((what, key)), r, words, seen);
+        let less = button("stack less", Rect::new(bar.right() - 146.0, bar.y - 1.0, 78.0, 24.0), "Show less");
+        (less, button("stack clear", Rect::new(bar.right() - 56.0, bar.y - 1.0, 56.0, 24.0), "Clear"))
     }
 
     /// One of them. `stack`: how many it stands for, and how far it is the top of a stack: that has their
-    /// number in place of its age.
-    fn note(&self, ui: &Ui, r: Rect, n: usize, seen: f32, (count, stack): (usize, f32)) -> Option<Ask> {
+    /// number in place of its age. `shut`: how many of them it has under it.
+    fn note(&self, ui: &Ui, r: Rect, n: usize, seen: f32, (count, stack): (usize, f32), shut: usize) -> Option<Ask> {
         let note = &self.notes[n];
         let key = id(("note", note.id));
         // What is scrolled away is not under the pointer.
         let on = !self.all || ui.over(self.view);
-        let line = r.y + (NOTE - 6.0) / 2.0;
-        let gone = Rect::around(point(r.right() - 22.0, line), 28.0, 28.0);
         let over = on && ui.over(r);
         let near = ui.spring(key, 2, if over { 1.0 } else { 0.0 }, 0.16, 1.0).clamp(0.0, 1.0);
-        let none = ui::Touch::default();
-        let close = if on { ui.touch(id(("note gone", note.id)), gone) } else { none };
-        let whole = if on { ui.touch(key, Rect { w: r.w - 40.0, ..r }) } else { none };
-        tile(ui, r, 20.0, ui.ink.fill, seen);
-        ui.paint.plate(r, 20.0, faded(ui.ink.hover, near * seen));
+        let whole = if on { ui.touch(key, Rect { w: r.w - 40.0, ..r }) } else { ui::Touch::default() };
+        let r = ui.give(key, &whole, r);
+        let line = r.y + (NOTE - 6.0) / 2.0;
+        behind(ui, r, shut, seen * stack);
+        tile(ui, r, CARD_ROUND, ui.ink.fill, seen);
+        ui.paint.plate(r, CARD_ROUND, faded(ui.ink.hover, near * seen));
         let art = Rect::around(point(r.x + 28.0, line), 32.0, 32.0);
         match self.faces.get(&note.from) {
             Some(pic) => ui.paint.image(art, pic, seen),
@@ -726,101 +757,112 @@ impl Now {
             ui.paint.plate(badge, 9.5, faded(ui.ink.pick, seen * (1.0 - near) * stack));
             ui.paint.text(badge, &count.to_string(), 11.5, Weight::Bold, Side::Middle, faded(ui.ink.text, seen * (1.0 - near) * stack));
         }
-        ui.paint.disc(gone.center(), 13.0 + close.flex(), faded(ui.ink.pick, close.wash * seen));
-        ui.paint.icon(gone.center(), Icon::Close, 11.0, faded(ui.ink.text, near * seen), 0.0);
-        if close.clicked {
+        let gone = Rect::around(point(r.right() - 22.0, line), 26.0, 26.0);
+        if round(ui, id(("note gone", note.id)), gone, (Icon::Close, 11.0), ui.ink.fill, near * seen).clicked {
             Some(Ask::Drop(Some(note.id)))
         } else {
             whole.clicked.then_some(Ask::Note(note.id))
         }
     }
 
+    /// What plays, and what can be done to it. Where the screen is low, or nothing tells how long it is, the buttons
+    /// stand beside its name.
     fn card(&mut self, ui: &Ui, r: Rect) -> Option<media::Do> {
         let p = self.plays.as_ref()?.clone();
-        let has_bar = p.end.is_some_and(|e| e > 0.0);
-        let art_sz = if has_bar { 56.0 } else { r.h - 24.0 };
-        tile(ui, r, 24.0, ui.ink.fill, 1.0);
-        let art = Rect::new(r.x + 12.0, r.y + 12.0, art_sz, art_sz);
+        let end = p.end.filter(|e| *e > 0.0);
+        let wide = end.is_some() && !self.tight();
+        tile(ui, r, 26.0, ui.ink.fill, 1.0);
+        // Another player's comes in from its side. Part 1: which is on show, counted from 1. 2: where it comes from.
+        let key = id("media");
+        let (was, is) = (ui.kept(key, 1), p.index as f32 + 1.0);
+        if was != is {
+            ui.put(key, 1, is);
+            ui.put(key, 2, if was == 0.0 { 0.0 } else { (is - was).signum() });
+            ui.put(key, 0, if was == 0.0 { 1.0 } else { 0.0 });
+        }
+        let seen = ui.spring(key, 0, 1.0, 0.3, 1.0).clamp(0.0, 1.0);
+        let slide = 26.0 * ui.kept(key, 2) * (1.0 - seen);
+
+        let size = if wide { 60.0 } else { 56.0 };
+        let art = Rect::new(r.x + 12.0 + slide, r.y + 12.0, size, size);
+        // It steps back while nothing plays.
+        let face = art.grown(-3.5 * ui.spring(key, 3, if p.on { 0.0 } else { 1.0 }, 0.4, 0.8));
         match &self.cover {
-            Some(c) => ui.paint.rounded(art, 13.0, 1.0, || ui.paint.image(art, c, 1.0)),
+            Some(c) => ui.paint.rounded(face, 14.0, seen, || ui.paint.image(face, c, 1.0)),
             None => {
-                ui.paint.plate(art, 13.0, ui.ink.hover);
-                ui.paint.icon(art.center(), Icon::Music, 22.0, ui.ink.second, 0.0);
+                ui.paint.plate(face, 14.0, faded(ui.ink.fill, seen));
+                ui.paint.icon(face.center(), Icon::Music, 24.0, faded(ui.ink.second, seen), 0.0);
             }
         }
         let keys = [
-            (Icon::Prev, media::Do::Prev),
-            (if p.on { Icon::Pause } else { Icon::Play }, media::Do::Toggle),
-            (Icon::Next, media::Do::Next),
+            (Icon::Prev, "Previous", media::Do::Prev),
+            if p.on { (Icon::Pause, "Pause", media::Do::Toggle) } else { (Icon::Play, "Play", media::Do::Toggle) },
+            (Icon::Next, "Next", media::Do::Next),
         ];
-        let ctrl_w = 112.0;
-        let words = Rect::new(art.right() + 12.0, r.y + 16.0, (r.right() - art.right() - 12.0 - ctrl_w).max(40.0), 20.0);
-        for (n, (text, size, weight, ink)) in [(&p.title, 14.5, Weight::Bold, ui.ink.text), (&p.artist, 12.5, Weight::Regular, ui.ink.second)].into_iter().enumerate() {
-            let line = words.shifted(0.0, 20.0 * n as f32);
+        // Where the middle button stands, how far the others are from it, and how large the three are.
+        let (middle, step, sizes) = if wide {
+            (point(r.center().x, r.bottom() - 34.0), 62.0, [42.0, 50.0, 42.0])
+        } else {
+            (point(r.right() - 66.0, art.center().y), 40.0, [36.0; 3])
+        };
+        let dots = ui::controls::dots(p.count, DOTS);
+        let left = r.x + 12.0 + size + 14.0;
+        let right = if wide { r.right() - 16.0 - if p.count > 1 { dots + 8.0 } else { 0.0 } } else { middle.x - step - 24.0 };
+        let words = Rect::new(left + slide, art.center().y - 21.0, right - left, 22.0);
+        for (n, (text, size, weight, ink)) in [(&p.title, 15.5, Weight::Bold, ui.ink.text), (&p.artist, 14.0, Weight::Regular, ui.ink.second)].into_iter().enumerate() {
+            let line = words.shifted(0.0, 21.0 * n as f32);
+            let ink = faded(ink, seen);
             if !crate::menu::slide(ui, id(("plays", n, text)), line, text, size, weight, ink, ui.over(r)) {
                 ui.paint.text(line, text, size, weight, Side::Left, ink);
             }
         }
         let mut did = None;
-        let cy = r.y + 12.0 + art_sz / 2.0;
-        for (n, (icon, what)) in keys.into_iter().enumerate() {
-            let at = point(r.right() - 94.0 + 36.0 * n as f32, cy);
-            let touch = ui.touch(id(("media", n)), Rect::around(at, 34.0, 34.0));
-            ui.paint.disc(at, 16.0 + touch.flex() * 2.0, faded(ui.ink.hover, touch.wash * 1.5));
-            ui.paint.icon(at, icon, 17.0, ui.ink.text, touch.t);
+        for (n, ((icon, says, what), size)) in keys.into_iter().zip(sizes).enumerate() {
+            let at = Rect::around(point(middle.x + step * (n as f32 - 1.0), middle.y), size, size);
+            let ground = if wide && n == 1 { ui.ink.fill } else { white(0.0) };
+            let touch = ui::controls::round(ui, id(("media", n)), at, (icon, 0.5 * size), ground, 1.0);
+            ui.hint(&touch, says, at);
             if touch.clicked {
                 did = Some(what);
             }
         }
-        // Session switcher arrows when more than one player is active.
         if p.count > 1 {
-            let pill = Rect::new(r.x + 12.0, r.bottom() - 34.0, art_sz, 20.0);
-            ui.paint.text(pill, &format!("{}/{}", p.index + 1, p.count), 10.5, Weight::Medium, Side::Middle, ui.ink.third);
-            for (n, (icon, delta)) in [(Icon::Left, -1isize), (Icon::Right, 1)].into_iter().enumerate() {
-                let at = point(if n == 0 { pill.x + 6.0 } else { pill.right() - 6.0 }, pill.center().y);
-                let t = ui.touch(id(("media-sess", n)), Rect::around(at, 20.0, 20.0));
-                ui.paint.icon(at, icon, 10.0, faded(ui.ink.second, 0.7 + 0.3 * t.wash), t.t);
-                if t.clicked {
-                    did = Some(media::Do::Session(delta));
-                }
+            let at = if wide { point(r.right() - 14.0 - dots / 2.0, r.y + 24.0) } else { point(middle.x, r.y + 9.0) };
+            let shown = ui.spring(key, 4, p.index as f32, 0.3, 1.0);
+            if let Some(to) = ui::controls::pages(ui, id("media page"), at, p.count, DOTS, shown, "").filter(|to| *to != p.index) {
+                did = Some(media::Do::Session(to as isize - p.index as isize));
             }
         }
-        // Seek bar, counted locally while playing (no polling).
-        let mut on_bar = false;
-        if let Some(end) = p.end.filter(|e| *e > 0.0) {
-            // The times stand at its two ends, all of it on one line with the players.
-            let time = ui.paint.width(&media::time_text(end), 11.0, Weight::Medium).ceil() + 2.0;
-            let line = Rect::new(if p.count > 1 { art.right() + 12.0 } else { r.x + 14.0 }, r.bottom() - 34.0, 0.0, 20.0);
-            let bar = Rect::new(line.x + time + 8.0, line.center().y - 3.0, r.right() - 14.0 - line.x - 2.0 * (time + 8.0), 6.0);
-            let hit = bar.grown(10.0);
-            on_bar = ui.over(hit) || self.seeking.is_some();
-            if p.can_seek && ui.pointer.pressed && ui.over(hit) {
-                self.seeking = ui.pointer.at.map(|a| ((a.x - bar.x) / bar.w).clamp(0.0, 1.0));
-            }
-            if let Some(s) = &mut self.seeking {
-                if ui.pointer.down {
-                    if let Some(a) = ui.pointer.at {
-                        *s = ((a.x - bar.x) / bar.w).clamp(0.0, 1.0);
-                    }
-                } else {
-                    did = Some(media::Do::Seek(*s as f64 * end));
-                    self.seeking = None;
+        // Counted here while it plays: nobody is asked for it.
+        let mut on_line = false;
+        if let Some(end) = end {
+            let long = ui.paint.width(&media::time_text(end), 12.0, Weight::Medium).ceil() + 2.0;
+            let line = if wide {
+                Rect::new(r.x + 16.0, art.bottom() + 8.0, r.w - 32.0, 22.0)
+            } else {
+                Rect::new(r.x + 24.0 + long, r.bottom() - 34.0, r.w - 48.0 - 2.0 * long, 22.0)
+            };
+            let now = p.elapsed().unwrap_or(0.0);
+            let asleep = ui.asleep.get();
+            ui.asleep.set(asleep || !p.can_seek);
+            let slid = ui::controls::track(ui, id("media line"), line, (now / end).clamp(0.0, 1.0) as f32);
+            ui.asleep.set(asleep);
+            on_line = ui.over(line) || slid.held.is_some();
+            if let Some(to) = slid.dropped.map(|to| f64::from(to) * end) {
+                did = Some(media::Do::Seek(to));
+                // It is there already until the player says so.
+                if let Some(p) = &mut self.plays {
+                    (p.pos, p.at) = (Some(to), Some(std::time::Instant::now()));
                 }
             }
-            let cur = self.seeking.map_or_else(|| p.elapsed().unwrap_or(0.0), |f| f as f64 * end);
-            let frac = (cur / end).clamp(0.0, 1.0) as f32;
-            ui.paint.plate(bar, 3.0, ui.ink.groove);
-            if frac > 0.002 {
-                ui.paint.plate(Rect { w: (bar.w * frac).max(6.0), ..bar }, 3.0, ui.ink.text);
+            let now = slid.held.or(slid.dropped).map_or(now, |at| f64::from(at) * end);
+            let (y, out) = if wide { (line.bottom() - 2.0, 0.0) } else { (line.center().y - 9.0, long + 8.0) };
+            for (x, side, time) in [(line.x - out, Side::Left, now), (line.right() + out - long, Side::Right, end)] {
+                ui.paint.text(Rect::new(x, y, long, 18.0), &media::time_text(time), 12.0, Weight::Medium, side, ui.ink.second);
             }
-            if p.can_seek && (on_bar || self.seeking.is_some()) {
-                ui.paint.disc(point(bar.x + bar.w * frac, bar.center().y), 6.0, ui.ink.text);
-            }
-            ui.paint.text(Rect { w: time, ..line }, &media::time_text(cur), 11.0, Weight::Medium, Side::Left, ui.ink.second);
-            ui.paint.text(Rect { x: bar.right() + 8.0, w: time, ..line }, &media::time_text(end), 11.0, Weight::Medium, Side::Right, ui.ink.second);
         }
-        // Horizontal swipe across the card switches between players.
-        if p.count > 1 && !on_bar {
+        // A pull across the card goes to the next player.
+        if p.count > 1 && !on_line {
             if ui.pointer.pressed && ui.over(r) {
                 self.swipe_from = ui.pointer.at.map(|a| a.x);
             } else if !ui.pointer.down
@@ -866,7 +908,7 @@ impl Now {
         // Those that are left share the width.
         let count = shown.len().max(1);
         let step = r.w / count as f32;
-        let radius_base = if count >= 5 { 26.0 } else { 28.0 };
+        let size = if count >= 5 { 52.0 } else { 56.0 };
         let mut ask = None;
         for (n, (i, (icon, name, state, what))) in shown.into_iter().enumerate() {
             let middle = point(r.x + step * (n as f32 + 0.5), r.y + 29.0);
@@ -895,12 +937,14 @@ impl Now {
             }
             let on = ui.spring(key, 0, if state == Some(true) { 1.0 } else { 0.0 }, 0.34, 0.7);
             // It fills from its middle, like a drop that spreads.
-            let radius = radius_base + 3.0 * touch.flex();
-            tile(ui, Rect::around(middle, 2.0 * radius, 2.0 * radius), radius, ui.ink.fill, 1.0);
-            ui.paint.disc(middle, radius * on.max(0.0), faded(ui.ink.lit, on * 2.0));
-            ui.paint.disc(middle, radius, faded(ui.ink.hover, touch.wash));
+            let at = ui.give(key, &touch, Rect::around(middle, size, size));
+            let radius = at.shorter() / 2.0;
+            tile(ui, at, radius, ui.ink.fill, 1.0);
+            ui.paint.disc(at.center(), radius * on.max(0.0), faded(ui.ink.lit, on * 2.0));
+            ui.paint.plate(at, radius, faded(ui.ink.hover, touch.wash));
+            ui.shine(key.with("shine"), if there { at } else { Rect::default() }, radius);
             let ink = if there { mixed(ui.ink.text, ui.ink.on_lit, on) } else { ui.ink.third };
-            ui.paint.icon(middle, icon, if count >= 5 { 22.0 } else { 24.0 }, ink, touch.t);
+            ui.paint.icon(at.center(), icon, 0.43 * at.w, ink, touch.t);
             let words = Rect::new(middle.x - step / 2.0, r.y + 64.0, step, 18.0);
             // Do not disturb says until when.
             let quiet = (i == 4 && s.dnd).then(|| crate::quiet::words().unwrap_or_else(|| "On".into()));
@@ -930,16 +974,16 @@ mod tests {
             [true, true, true, true, false, true, false, true, false, true],
         ];
         for shows in mixes {
-            for (plays, told) in [(false, 0), (true, 0), (false, 2), (true, MOST)] {
-                let at = Layout::of(&shows, if plays { CARD } else { 0.0 }, NOTE * told as f32);
+            for (card, told) in [(0.0, 0), (CARD, 0), (0.0, 2), (CARD_LOW, 1), (CARD_WIDE, MOST)] {
+                let at = Layout::of(&shows, card, NOTE * told as f32);
                 let told = if shows[NOTES] { told } else { 0 };
-                let parts = [(at.toggles, TOGGLES), (at.sound, LOUD), (at.light, LOUD), (at.theme, THEMES), (at.card, CARD - 12.0), (at.notes, HEAD + NOTE * told as f32 - 6.0), (at.month, CALENDAR)];
+                let parts = [(at.toggles, TOGGLES), (at.sound, LOUD), (at.light, LOUD), (at.theme, THEMES), (at.card, card - 12.0), (at.notes, HEAD + NOTE * told as f32 - 6.0), (at.month, CALENDAR)];
                 let mut end = DAY;
                 for (y, high) in parts.into_iter().filter_map(|(y, h)| Some((y?, h))) {
-                    assert!(y >= end + 10.0, "{shows:?} {plays} {told}: {y} over {end}");
+                    assert!(y >= end + 10.0, "{shows:?} {card} {told}: {y} over {end}");
                     end = y + high;
                 }
-                assert!((end + 12.0..=end + 20.0).contains(&at.high), "{shows:?} {plays} {told}: {end} in {}", at.high);
+                assert!((end + 12.0..=end + 20.0).contains(&at.high), "{shows:?} {card} {told}: {end} in {}", at.high);
             }
         }
         // All of it stands where it always stood.

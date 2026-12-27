@@ -46,6 +46,32 @@ fn shield(size: i32) -> Option<Image> {
     }
 }
 
+/// The Recycle Bin, empty or not, as Windows is told to draw it. Which of both it is Windows itself notices late.
+pub fn bin(empty: bool, size: i32) -> Option<Image> {
+    use windows::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    use windows_core::w;
+    let own = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon");
+    let all = w!(r"CLSID\{645FF040-5081-101B-9F08-00AA002F954E}\DefaultIcon");
+    let told = [(HKEY_CURRENT_USER, own), (HKEY_CLASSES_ROOT, all)].into_iter().find_map(|(root, key)| {
+        let mut text = [0u16; 520];
+        let mut bytes = size_of_val(&text) as u32;
+        // SAFETY: a buffer of the size that is told; names in it come back spelled out.
+        let read = unsafe { RegGetValueW(root, key, if empty { w!("empty") } else { w!("full") }, RRF_RT_REG_SZ, None, Some(text.as_mut_ptr().cast()), Some(&mut bytes)) };
+        read.is_ok().then(|| String::from_utf16_lossy(&text).trim_end_matches('\0').to_string())
+    })?;
+    let (file, at) = told.rsplit_once(',').and_then(|(file, at)| Some((file, at.trim().parse().ok()?))).unwrap_or((&told, 0));
+    // SAFETY: the name outlives the call; the icon and its bitmaps are ours to end.
+    unsafe {
+        let mut icon = HICON::default();
+        SHDefExtractIconW(&HSTRING::from(file.trim_matches('"')), at, 0, Some(&mut icon), None, u32::try_from(size).ok()?).ok().ok()?;
+        let icon = Owned::new(icon);
+        let mut parts = ICONINFO::default();
+        GetIconInfo(*icon, &mut parts).ok()?;
+        let (_mask, colour) = (Owned::new(parts.hbmMask), Owned::new(parts.hbmColor));
+        Some(finished(multiplied(pixels(*colour)?), size))
+    }
+}
+
 /// The picture of what is in a file. None where there is only an icon.
 pub fn thumb_for_path(path: &str, size: i32) -> Option<Image> {
     Some(finished(multiplied(drawn(&item(path)?, size, SIIGBF_THUMBNAILONLY)?), size))

@@ -3,6 +3,7 @@
 #   powershell -NoProfile -ExecutionPolicy Bypass -File dev\benchmark.ps1                     copying, ZIP, search, folders, memory
 #   powershell -NoProfile -ExecutionPolicy Bypass -File dev\benchmark.ps1 -Only copy,search   some of them
 #   powershell -NoProfile -ExecutionPolicy Bypass -File dev\benchmark.ps1 -All                and what restarts Meniscus or presses keys
+#   powershell -NoProfile -ExecutionPolicy Bypass -File dev\benchmark.ps1 -Short              only what the README shows, five runs of each: a third of the time
 #   powershell -NoProfile -ExecutionPolicy Bypass -File dev\benchmark.ps1 -Quick              does it work at all? Its numbers are no result
 #
 # What comes out is in target\benchmark\<day>-<version>: runs.jsonl, environment.json, runs.csv and SUMMARY.md. How each part
@@ -11,7 +12,7 @@
 # that is installed: say with -AppIs what that is, as "the setup of release 1.0.0".
 param(
     [string[]]$Only,  # copy, zip, search, folders, memory, frames
-    [switch]$All, [switch]$Quick, [switch]$NoBuild,
+    [switch]$All, [switch]$Quick, [switch]$Short, [switch]$NoBuild,
     [int]$Trials = 0, [int]$Warmups = 1, [int]$Seed = 7,
     [string]$OtherDrive = '',  # as D: to copy to a second drive too
     [int]$Soak = 0,  # with memory: so many minutes of rest at the end
@@ -52,7 +53,7 @@ if ('copy' -in $parts -or 'zip' -in $parts) {
 }
 Write-Host "Looking at this PC ..."
 $here = & "$PSScriptRoot\benchmark-environment.ps1" -Exe $Exe -OtherDrive $OtherDrive -AppIs $AppIs
-$here.asked = [ordered]@{ parts = @($parts); trial_run = [bool]$Quick; trials = $Trials; warmups = $Warmups; seed = $Seed }
+$here.asked = [ordered]@{ parts = @($parts); trial_run = [bool]$Quick; short = [bool]$Short; trials = $Trials; warmups = $Warmups; seed = $Seed }
 [IO.File]::WriteAllText("$Out\environment.json", (ConvertTo-Json $here -Depth 6) + "`n", $utf)
 if ($here.power.source -eq 'Offline') { Write-Warning 'This PC runs on its battery. That makes everything slower.' }
 if ($here.defender.real_time_protection -eq $false) { Write-Warning "Defender's real-time protection is off. Copying and ZIP are then faster than on a usual PC: it stands in the results." }
@@ -105,17 +106,20 @@ function Test([string]$Program, [string]$Name, [hashtable]$With) {
     }
     finally { foreach ($k in $With.Keys) { Remove-Item "env:$k" -ErrorAction SilentlyContinue } }
 }
-function Of([int]$Usual) { if ($Trials) { $Trials } elseif ($Quick) { 2 } else { $Usual } }
+function Of([int]$Usual) { if ($Trials) { $Trials } elseif ($Quick) { 2 } elseif ($Short) { [math]::Min($Usual, 5) } else { $Usual } }
+$shown = @{ copy = 'small-5000,small-10000,one-large'; zip = 'small-5000' }  # of all that is copied and packed, what -Short takes
 $files = @{ MENISCUS_OUT = $runs; MENISCUS_WARMUPS = $Warmups; MENISCUS_SEED = $Seed; MENISCUS_SOURCE = "$root\crates" }
 if ($Quick) { $files.MENISCUS_SMALL = 1 }
 
 [Bm]::Awake($true)
 try {
     if ('copy' -in $parts) {
+        if ($Short) { $files.MENISCUS_WORKLOADS = $shown.copy }
         Part 'copy' { Test $tests.meniscus 'measure::suite' ($files + @{ MENISCUS_SUITE = 'copy'; MENISCUS_TRIALS = Of 10 }) }
         if ($OtherDrive) { Part 'copy to another drive' { Test $tests.meniscus 'measure::suite' ($files + @{ MENISCUS_SUITE = 'copy'; MENISCUS_TRIALS = Of 5; MENISCUS_OTHER_DRIVE = "$($OtherDrive[0]):\" }) } }
     }
     if ('zip' -in $parts) {
+        if ($Short) { $files.MENISCUS_WORKLOADS = $shown.zip }
         Part 'pack' { Test $tests.meniscus 'measure::suite' ($files + @{ MENISCUS_SUITE = 'pack'; MENISCUS_TRIALS = Of 5 }) }
         Part 'unpack' { Test $tests.meniscus 'measure::suite' ($files + @{ MENISCUS_SUITE = 'unpack'; MENISCUS_TRIALS = Of 5 }) }
     }
@@ -133,9 +137,21 @@ try {
             }
             finally { $env:LOCALAPPDATA = $was; Remove-Item $data -Recurse -Force }
         }
+        # Three of the same words, looked for with what every Windows has. It reads all folders each time. What it finds goes nowhere: only the time is kept.
+        Part 'search, with dir /s' {
+            $drives = @(Get-Volume | Where-Object { $_.DriveLetter -and $_.FileSystem -eq 'NTFS' -and $_.DriveType -eq 'Fixed' } | ForEach-Object DriveLetter)
+            foreach ($round in 0..$(if ($Short) { 2 } else { Of 3 })) {
+                foreach ($word in 'readme', 'invoice', 'screenshot') {
+                    $clock = [Diagnostics.Stopwatch]::StartNew(); $found = $false
+                    foreach ($d in $drives) { cmd /d /c "dir /s /b /a ${d}:\*$word* >nul 2>nul"; if ($LASTEXITCODE -eq 0) { $found = $true } }
+                    Write-Line $runs ([ordered]@{ kind = 'run'; bench = 'search-dir'; drive = 'real'; asked = $word; round = $round; warmup = $round -eq 0; ms = [math]::Round($clock.Elapsed.TotalMilliseconds, 1); ok = $found })
+                    Write-Host "  $(if ($round) { "round $round" } else { '(warm-up)' }), $word`: $([math]::Round($clock.Elapsed.TotalSeconds, 1)) s"
+                }
+            }
+        }
     }
-    if ('folders' -in $parts) { Part 'folders' { & "$PSScriptRoot\benchmark-files.ps1" -Out $runs -Exe $Exe -Trials (Of 10) -Warmups $Warmups -Sizes $(if ($Quick) { , 1000 } else { 1000, 10000, 100000 }) } }
-    if ('memory' -in $parts) { Part 'memory' { & "$PSScriptRoot\benchmark-memory.ps1" -Out $runs -Exe $Exe -Restart:($All -and -not $Quick) -Replay:$All -Soak $Soak -Looks $(if ($Quick) { 1 } else { 5 }) -Seconds $(if ($Quick) { 2 } else { 10 }) } }
+    if ('folders' -in $parts) { Part 'folders' { & "$PSScriptRoot\benchmark-files.ps1" -Out $runs -Exe $Exe -Trials (Of 10) -Warmups $Warmups -Sizes $(if ($Quick) { , 1000 } elseif ($Short) { 1000, 100000 } else { 1000, 10000, 100000 }) } }
+    if ('memory' -in $parts) { Part 'memory' { & "$PSScriptRoot\benchmark-memory.ps1" -Out $runs -Exe $Exe -Restart:($All -and -not $Quick) -Replay:$All -Soak $Soak -Looks $(if ($Quick) { 1 } elseif ($Short) { 3 } else { 5 }) -Seconds $(if ($Quick) { 2 } else { 10 }) } }
     if ('frames' -in $parts) { Part 'frames' { & "$PSScriptRoot\benchmark-frames.ps1" -Out $runs -Exe $Exe -Trials (Of 10) } }
 }
 finally { [Bm]::Awake($false) }

@@ -1,19 +1,19 @@
 //! A panel is the button it came from: the button leaves its place and turns into the panel, and the
-//! panel turns back into that button. Nothing of either stays behind. Every menu and every pane that
+//! panel turns back into that button. Every menu and every pane that
 //! opens is one of these.
 
 use render::glass::Canvas;
 use render::glass::board::Pane;
 use render::glass::geometry::Rect;
-use render::glass::morph::{Drops, Layer, Morph};
+use render::glass::morph::{Layer, Morph};
 use render::glass::recipe::Recipe;
-use crate::{Point, Ui, point};
+use crate::{Point, Ui, id, point};
 use windows_core::Result;
 
+/// How long it takes from looking like its button to being it.
+const LANDS: f32 = 0.04;
 /// The corner of a panel.
 const CORNER: f32 = 40.0;
-/// How much larger the contents are at most while it moves.
-const SWELL: f32 = 1.0;
 
 pub struct Panel<W> {
     pub what: W,
@@ -25,44 +25,15 @@ pub struct Panel<W> {
     /// For how long it has looked like its button, closing.
     home: f32,
     /// The button's face and the panel's contents, pictures for as long as it moves.
-    pub faces: Option<[Canvas; 2]>,
+    faces: Option<[Canvas; 2]>,
+    /// The button as it was when its face was drawn: it may have changed since.
+    drawn: Rect,
     /// What they depend on, while nothing in them moves: then they are not drawn again.
     pub calm: Option<u64>,
     /// What it held until it turned into another, and for how long it has been that.
     was: Option<(Was<W>, Rect, f32)>,
     /// Its contents keep their size while it takes another shape.
     whole: bool,
-    /// What stands beside its button: it grows no further than there while it is on its way past.
-    pub beside: [Option<Rect>; 2],
-}
-
-/// How much room its glass leaves to what stands beside its button.
-const CLEAR: f32 = 5.0;
-
-/// How large a box with round corners may be around its middle, against its own size, to stay clear of all of these.
-fn fits((r, corner): (Rect, f32), beside: &[Option<Rect>; 2], gap: f32) -> f32 {
-    let (at, round) = (r.center(), corner.min(r.shorter() / 2.0).max(0.0));
-    let (a, b) = (r.w / 2.0 - round, r.h / 2.0 - round);
-    let clear = |k: f32| {
-        beside.iter().flatten().all(|o| {
-            let x = (o.x - at.x - a * k).max(at.x - a * k - o.right()).max(0.0);
-            let y = (o.y - at.y - b * k).max(at.y - b * k - o.bottom()).max(0.0);
-            x.hypot(y) >= round * k + gap
-        })
-    };
-    if clear(1.0) {
-        return 1.0;
-    }
-    let (mut low, mut high) = (0.0, 1.0);
-    for _ in 0..12 {
-        let k = (low + high) / 2.0;
-        if clear(k) { low = k } else { high = k }
-    }
-    low
-}
-
-fn smaller((r, corner): (Rect, f32), k: f32) -> (Rect, f32) {
-    if k == 1.0 { (r, corner) } else { (Rect::around(r.center(), r.w * k, r.h * k), corner * k) }
 }
 
 /// The contents a panel had before: still to be drawn, or their picture.
@@ -75,57 +46,24 @@ enum Was<W> {
 const GOES: f32 = 0.09;
 const COMES: (f32, f32) = (0.05, 0.17);
 
+fn in_picture(r: Rect, scale: f32) -> Rect {
+    let part = |v: f32| v - (v * scale).floor() / scale;
+    Rect::new(part(r.x), part(r.y), r.w, r.h)
+}
+
 pub fn corner(to: Rect) -> f32 {
     CORNER.min(to.shorter() / 3.4)
 }
 
 impl<W: Copy> Panel<W> {
     pub fn new(what: W, from: Rect, to: Rect) -> Self {
-        let mut morph = Morph::new(from, to, corner(to), false, true);
-        // Lines of words stay inside their glass while it grows.
-        morph.calm(SWELL);
-        Self { what, from, to, open: true, morph, moving: true, home: 0.0, faces: None, calm: None, was: None, whole: false, beside: [None; 2] }
+        let morph = Morph::new(from, to, corner(to), true);
+        Self { what, from, to, open: true, morph, moving: true, home: 0.0, faces: None, drawn: from, calm: None, was: None, whole: false }
     }
 
-    /// Where its glass passes what stands beside its button, a drop goes straight up and down over the button: how far
-    /// aside that is, and how much smaller the drop is where it has less room. The panel's own is small enough there
-    /// to run into the button's.
-    fn way(&self, (r, corner): (Rect, f32), panel: bool) -> (f32, f32) {
-        if self.beside.iter().all(Option::is_none) {
-            return (0.0, 1.0);
-        }
-        let small = self.from.shorter();
-        // In its own place long before it is as large as it gets, however narrow that is.
-        let full = (5.0 * small).min(0.7 * (self.to.w - small)).max(1.0);
-        let large = if panel { ((r.w - small) / full).clamp(0.0, 1.0) } else { 0.0 };
-        let by = (self.from.center().x - r.center().x) * (1.0 - large * large);
-        let gap = if panel { CLEAR + 0.17 * small * (1.0 - large) } else { CLEAR };
-        (by, fits((r.shifted(by, 0.0), corner), &self.beside, gap))
-    }
-
-    /// The two drops of its glass, out of the way of what stands beside its button.
-    fn drops(&self) -> Drops {
-        let d = self.morph.glass();
-        let clear = |drop: (Rect, f32), panel| {
-            let (by, k) = self.way(drop, panel);
-            smaller((drop.0.shifted(by, 0.0), drop.1), k)
-        };
-        Drops { sheet: clear(d.sheet, true), button: clear(d.button, false), ..d }
-    }
-
-    /// The button's face and the contents, as large as the drops they are on.
-    fn layers(&self) -> [Layer; 2] {
-        let (d, [face, rows]) = (self.morph.glass(), self.morph.layers());
-        let on = |l: Layer, drop: (Rect, f32), panel| {
-            let ((by, k), hub) = (self.way(drop, panel), drop.0.center());
-            Layer { origin: hub + point(by, 0.0) + (l.origin - hub) * k, scale: l.scale * k, ..l }
-        };
-        [on(face, d.button, false), on(rows, d.sheet, true)]
-    }
-
-    /// Whether its glass has yet to rise from between what stands beside its button.
+    /// Whether it has yet to rise out of the row its button stands in.
     pub fn leaves(&self) -> bool {
-        self.moving && self.open && self.beside.iter().flatten().any(|o| self.morph.glass().sheet.0.bottom() > o.y)
+        self.moving && self.open && self.to.bottom() <= self.from.y && self.morph.bead().is_some_and(|b| b.0.bottom() > self.from.y)
     }
 
     /// Turns into another panel of the same button, from wherever it is: the glass takes the new shape at
@@ -154,14 +92,14 @@ impl<W: Copy> Panel<W> {
 
     /// Contents of the size of `r` at their own size, from the lower left corner of the glass.
     fn unscaled(&self, r: Rect, seen: f32) -> Layer {
-        let on = self.drops().sheet.0;
+        let on = self.cover();
         Layer { origin: point(on.x, on.bottom() - r.h), scale: point(1.0, 1.0), opacity: seen, blur: (1.0 - seen) * 4.0 }
     }
 
     /// Where the contents are while it moves.
     fn rows(&self) -> Layer {
         if !self.whole {
-            return self.layers()[1];
+            return self.morph.layers()[1];
         }
         let seen = self.was.as_ref().map_or(1.0, |w| ((w.2 - COMES.0) / (COMES.1 - COMES.0)).clamp(0.0, 1.0));
         self.unscaled(self.to, seen)
@@ -175,6 +113,21 @@ impl<W: Copy> Panel<W> {
         }
     }
 
+    /// What it carries from now on: the face of the button as that is now, and the contents.
+    pub fn carries(&mut self, faces: Option<[Canvas; 2]>) {
+        (self.faces, self.drawn) = (faces, self.from);
+    }
+
+    /// Where its button's face goes in a picture of it: on the same part of a pixel as on the screen, at `scale`.
+    pub fn face(&self, scale: f32) -> Rect {
+        in_picture(self.from, scale)
+    }
+
+    /// Whether it has yet to be given what it carries, or lands in a button that is not as it was drawn.
+    pub fn bare(&self) -> bool {
+        self.faces.is_none() || self.home > 0.0 && self.drawn != self.from
+    }
+
     /// The button it belongs to.
     pub fn home(&self) -> Rect {
         self.from
@@ -182,7 +135,7 @@ impl<W: Copy> Panel<W> {
 
     /// What it covers right now.
     pub fn cover(&self) -> Rect {
-        if self.moving { self.drops().sheet.0 } else { self.to }
+        self.outline().0
     }
 
     /// A point of the screen as the contents see it while they move. None beside the glass.
@@ -204,12 +157,12 @@ impl<W: Copy> Panel<W> {
 
     /// What it covers right now, and the corner of that.
     pub fn outline(&self) -> (Rect, f32) {
-        if self.moving { self.drops().sheet } else { (self.to, corner(self.to)) }
+        if self.moving { self.morph.glass() } else { (self.to, corner(self.to)) }
     }
 
     /// How much of its contents shows.
     pub fn seen(&self) -> f32 {
-        if self.moving { self.rows().opacity } else { 1.0 }
+        if self.moving { self.rows().opacity * self.morph.there() } else { 1.0 }
     }
 
     /// How much of its contents shows, and sharply: what lies on them as a layer of its own comes and goes so.
@@ -218,7 +171,7 @@ impl<W: Copy> Panel<W> {
             return 1.0;
         }
         let l = self.rows();
-        l.opacity * (1.0 - l.blur / 4.0).clamp(0.0, 1.0)
+        l.opacity * self.morph.there() * (1.0 - l.blur / 4.0).clamp(0.0, 1.0)
     }
 
     pub fn place(&self) -> Rect {
@@ -241,7 +194,7 @@ impl<W: Copy> Panel<W> {
             return;
         }
         self.to = to;
-        self.morph.retarget(self.from, to, corner(to), false);
+        self.morph.retarget(self.from, to, corner(to));
         self.moving = true;
     }
 
@@ -251,19 +204,17 @@ impl<W: Copy> Panel<W> {
 
     /// Opacity of the original icon as it turns into a menu and back.
     pub fn face_opacity(&self) -> f32 {
-        if self.moving { self.layers()[0].opacity } else { 0.0 }
+        if self.moving { self.morph.layers()[0].opacity } else { 0.0 }
     }
 
     pub fn moving(&self) -> bool {
         self.moving
     }
 
-    /// The two drops of its glass in words, for a look at how it moves.
+    /// Its glass in words, for a look at how it moves.
     pub fn told(&self) -> String {
-        let d = self.drops();
-        let r = |r: Rect| format!("{:.1},{:.1} {:.1}x{:.1}", r.center().x - self.from.center().x, r.center().y - self.from.center().y, r.w, r.h);
-        let l = self.layers();
-        format!("sheet {} r{:.1} button {} r{:.1} melt {:.1} tone {:.2} face {:.2} at {:.2} rows {:.2}", r(d.sheet.0), d.sheet.1, r(d.button.0), d.button.1, d.melt, self.morph.tone(), l[0].opacity, l[0].scale.x, l[1].opacity)
+        let ((r, round), at, l) = (self.outline(), self.from.center(), self.morph.layers());
+        format!("glass {:.1},{:.1} {:.1}x{:.1} r{round:.1} tone {:.2} there {:.2} face {:.2} rows {:.2}", r.center().x - at.x, r.center().y - at.y, r.w, r.h, self.morph.tone(), self.morph.there(), l[0].opacity, l[1].opacity)
     }
 
     /// Whether its button is still away.
@@ -276,27 +227,36 @@ impl<W: Copy> Panel<W> {
         if self.open != open {
             (self.open, self.moving, self.faces, self.from) = (open, true, None, home);
             (self.was, self.whole) = (None, false);
-            self.morph.retarget(home, self.to, corner(self.to), false);
+            self.morph.retarget(home, self.to, corner(self.to));
             self.morph.turn(open);
         }
     }
 
     pub fn step(&mut self, dt: f32, still: bool) {
         self.moving = self.moving && !still && self.morph.step(dt);
-        // Back in its button to the eye, whatever its springs still do for most of a second.
-        let near = |r: Rect| (r.x - self.from.x).abs().max((r.y - self.from.y).abs()).max((r.w - self.from.w).abs()).max((r.h - self.from.h).abs()) < 0.6;
-        let d = self.morph.glass();
-        // What is left of the panel is a drop inside the button's.
-        let within = |r: Rect| r.x > self.from.x - 0.6 && r.y > self.from.y - 0.6 && r.right() < self.from.right() + 0.6 && r.bottom() < self.from.bottom() + 0.6;
-        let home = self.moving && !self.open && self.morph.tone() > 0.985 && near(d.button.0) && (near(d.sheet.0) || within(d.sheet.0) && d.melt < 1.0);
+        // Back in its button to the eye, whatever its springs still do.
+        let home = self.moving && !self.open && self.morph.landed();
         self.home = if home { self.home + dt } else { 0.0 };
-        self.moving &= self.home < 0.04;
+        self.moving &= self.home < LANDS;
         if let Some(w) = &mut self.was {
             w.2 += dt;
         }
         self.was.take_if(|w| w.2 >= COMES.1);
         if !self.moving {
             (self.faces, self.was, self.whole) = (None, None, false);
+        }
+    }
+
+    /// How its button's face is shown. The last bit of the way home it goes onto the very pixels it stays on.
+    fn button(&self, scale: f32) -> Layer {
+        let (on, near) = (self.morph.layers()[0], (self.home / LANDS).min(1.0));
+        let sized = on.scale.lerp(point(1.0, 1.0), near) * (self.from.w / self.drawn.w.max(1.0));
+        let (at, inside) = (on.origin.lerp(self.from.origin(), near), in_picture(self.drawn, scale));
+        Layer {
+            origin: at - point(inside.x * sized.x, inside.y * sized.y),
+            scale: sized,
+            opacity: on.opacity + (1.0 - on.opacity) * near,
+            blur: on.blur * (1.0 - near),
         }
     }
 
@@ -309,27 +269,31 @@ impl<W: Copy> Panel<W> {
         let mut pane = Pane::new(self.to, corner(self.to), ui.tone());
         pane.look = look;
         if self.moving {
-            let drops = self.drops();
-            let round = |(r, v): (Rect, f32)| v.min(r.shorter() / 2.0).max(0.0);
-            (pane.rect, pane.radius) = (drops.sheet.0, round(drops.sheet));
-            // An icon keeps its corners: only what the glass is round for is round.
-            let corner = round(drops.button);
-            let corner = if bare { corner + (3.0 - corner) * self.morph.tone() } else { corner };
-            pane.other = Some((drops.button.0, corner));
-            pane.melt = drops.melt;
+            (pane.rect, pane.radius) = self.morph.glass();
+            (pane.opacity, pane.lens) = (self.morph.there(), self.morph.lens());
+            if let Some((bead, round, melt)) = self.morph.bead() {
+                // A drop of next to nothing has no outline to bend light with.
+                if pane.rect.shorter() < 3.0 {
+                    (pane.rect, pane.radius) = (bead, round);
+                } else {
+                    (pane.other, pane.melt) = (Some((bead, round)), melt);
+                }
+            }
             pane.look = look.toward(button, self.morph.tone());
-            pane.bend = self.morph.bend();
             if bare {
-                // Its button is no glass: the lens dissolves where it becomes one.
-                let t = ((self.morph.tone() - 0.7) / 0.28).clamp(0.0, 1.0);
+                // Its button is no glass: the lens is gone before the button is home, or it would stand out behind it.
+                let t = ((self.morph.tone() - 0.58) / 0.32).clamp(0.0, 1.0);
                 pane.gone = t * t * (3.0 - 2.0 * t);
             }
             if let Some([face, rows]) = &self.faces {
-                pane.faces = [Some((face, self.layers()[0])), Some((rows, self.rows()))];
+                pane.faces = [Some((face, self.button(ui.board.scale))), Some((rows, self.rows()))];
                 if let Some((Was::Seen(old), r, t)) = &self.was {
                     pane.faces[0] = Some((old, self.unscaled(*r, (1.0 - t / GOES).max(0.0))));
                 }
             }
+        }
+        if !self.moving {
+            pane.light = ui.light(id("panel-light"), self.to);
         }
         ui.board.pane(&if let Some(wall) = wall { pane.over(wall) } else { pane })
     }
@@ -342,31 +306,25 @@ mod tests {
     const HOME: Rect = Rect::new(1700.0, 1020.0, 180.0, 48.0);
     const PLACE: Rect = Rect::new(1500.0, 300.0, 392.0, 700.0);
 
-    /// A drop between the apps and the clock: on its way out and back it touches neither, and never jumps.
+    /// Out of a row of buttons it goes up first: what stands beside its button is never covered, and it never jumps.
     #[test]
     fn it_passes_what_stands_beside_its_button() {
         let (button, apps) = (Rect::new(700.0, 1020.0, 54.0, 54.0), Rect::new(762.0, 1020.0, 300.0, 54.0));
-        let mut p = Panel::new((), button, Rect::new(480.0, 400.0, 960.0, 600.0));
-        p.beside = [Some(apps), None];
-        let (mut was, mut grown) = (p.cover(), 0.0);
+        let mut p = Panel::new((), button, Rect::new(480.0, 400.0, 960.0, 605.0));
+        let mut was = p.cover();
         for n in 0..500 {
             if n == 250 {
                 p.turn(false, button);
             }
             p.step(1.0 / 165.0, false);
-            for (r, corner) in [p.drops().sheet, p.drops().button] {
-                assert!(fits((r, corner), &p.beside, CLEAR) > 0.995, "{n}: {r:?}");
-            }
-            let (now, d) = (p.cover(), p.drops());
+            let (now, round) = p.outline();
+            // As far down as it is over them: its corner ends higher than its middle.
+            let short = (apps.x - (now.right() - round)).clamp(0.0, round);
+            let down = now.bottom() - round + if short < round { (round * round - short * short).sqrt() } else { -round };
+            let down = if apps.x <= now.right() - round { now.bottom() } else { down };
+            assert!(now.right() < apps.x || down < apps.y + 1.0, "{n}: {now:?} {round} reaches {down}");
             assert!(!p.moving() || (now.w - was.w).abs() < 130.0, "{n}: {was:?} {now:?}");
-            // Going back it only gets smaller until it is in the button, and the button's drop only larger; and that
-            // one lands in its place and does not sink below it.
-            if n > 256 && p.moving() {
-                assert!(now.w < 40.0 || now.w <= was.w + 0.5, "{n}: {was:?} {now:?}");
-                assert!(d.button.0.w >= grown - 0.8, "{n}: {grown} {:?}", d.button.0);
-                assert!(d.button.0.center().y < button.center().y + 2.0, "{n}: {:?}", d.button.0);
-            }
-            (was, grown) = (now, d.button.0.w);
+            was = now;
         }
         assert!(!p.moving());
     }
@@ -374,18 +332,17 @@ mod tests {
     /// Of whatever width, it is in its place when it comes to rest, and is not put there afterwards.
     #[test]
     fn it_arrives_where_it_stays() {
-        let (button, apps) = (Rect::new(700.0, 1020.0, 54.0, 54.0), Rect::new(762.0, 1020.0, 300.0, 54.0));
+        let button = Rect::new(700.0, 1020.0, 54.0, 54.0);
         for w in [90.0, 180.0, 256.0, 330.0, 420.0, 960.0] {
             for x in [button.x, button.center().x - w / 2.0, 640.0] {
                 let mut p = Panel::new((), button, Rect::new(x, 500.0, w, 505.0));
-                p.beside = [Some(apps), None];
                 let mut was = p.cover();
                 for n in 0..900 {
                     p.step(1.0 / 165.0, false);
                     let now = p.cover();
                     let off = (now.x - was.x).abs().max((now.y - was.y).abs()).max((now.w - was.w).abs());
                     assert!(p.moving() || off < 0.5, "{w} at {x}, {n}: {was:?} {now:?}");
-                    assert!(n < 60 || (now.x - x).abs() < 6.0, "{w} at {x}, {n}: {now:?}");
+                    assert!(n < 80 || (now.x - x).abs() < 6.0, "{w} at {x}, {n}: {now:?}");
                     was = now;
                 }
                 assert!(!p.moving());

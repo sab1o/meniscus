@@ -3,7 +3,9 @@
 
 mod kinds;
 mod lists;
+mod press;
 mod shown;
+mod video;
 
 use crate::art;
 use crate::config::Config;
@@ -109,11 +111,17 @@ pub fn run(folder: &Path, dark: bool) -> Result<()> {
     if folder.ends_with("settings") {
         return settings(dark, folder);
     }
+    if folder.ends_with("press") {
+        return press::film(dark, folder);
+    }
     if folder.ends_with("shown") {
         return shown::run(folder, dark);
     }
     if folder.ends_with("acts") {
         return acts(dark, folder);
+    }
+    if folder.ends_with("turns") {
+        return turns(dark, folder);
     }
     if folder.ends_with("start") {
         return crate::starting::run(folder, dark);
@@ -223,11 +231,26 @@ pub fn run(folder: &Path, dark: bool) -> Result<()> {
     if folder.ends_with("merge") {
         return merge(&mut film);
     }
+    if folder.ends_with("floats") {
+        return floats(&mut film);
+    }
+    if folder.ends_with("motion") {
+        return motion(&mut film);
+    }
+    if folder.ends_with("video") {
+        return video::film(&mut film);
+    }
     if folder.ends_with("swap") {
         return swap(&mut film);
     }
     if folder.ends_with("launch") {
         return launch(&mut film);
+    }
+    if folder.ends_with("glass") {
+        return glass(&mut film);
+    }
+    if folder.ends_with("joined") {
+        return joined(&mut film);
     }
     if folder.ends_with("hill") {
         return hill(&mut film);
@@ -238,11 +261,17 @@ pub fn run(folder: &Path, dark: bool) -> Result<()> {
     if folder.ends_with("run") {
         return run_box(&mut film);
     }
+    if folder.ends_with("boxes") {
+        return box_shots(&mut film);
+    }
     if folder.ends_with("emoji") {
         return emoji_shots(&mut film);
     }
     if folder.ends_with("now") {
         return now_extra_shots(&mut film);
+    }
+    if folder.ends_with("plays") {
+        return plays(&mut film);
     }
     if folder.ends_with("arrow") {
         film.scene.config.corner = [true; 7];
@@ -792,6 +821,54 @@ fn find(film: &mut Film) -> Result<()> {
 }
 
 /// The launcher: what its search answers and offers, and its measures at their ends.
+/// The launcher's button goes onto the glass of the apps, is pointed at, opens the launcher, comes back and leaves again.
+fn joined(film: &mut Film) -> Result<()> {
+    const PART: (usize, usize) = (640, 90);
+    let mut sheet = vec![0u8; PART.0 * 3 * PART.1 * 6 * 4];
+    for step in 0..6 {
+        film.scene.ui.pointer.at = None;
+        match step {
+            0 => film.scene.config.joined = true,
+            1 => film.scene.ui.pointer.at = Some(film.scene.dock().launcher.center()),
+            2 => film.scene.toggle(Some(Open::Launcher)),
+            3 => film.scene.toggle(None),
+            4 => film.scene.ui.pointer.at = Some(film.scene.dock().cell(1).center()),
+            _ => film.scene.config.joined = false,
+        }
+        for n in 0..3 {
+            film.run([0.08, 0.12, 0.8][n])?;
+            let all = film.scene.ui.board.read()?;
+            for row in 0..PART.1 {
+                let from = ((SIZE.1 as usize - PART.1 + row) * SIZE.0 as usize + (SIZE.0 as usize - PART.0) / 2) * 4;
+                let to = ((step * PART.1 + row) * PART.0 * 3 + n * PART.0) * 4;
+                sheet[to..to + PART.0 * 4].copy_from_slice(&all[from..from + PART.0 * 4]);
+            }
+        }
+        if step == 2 {
+            film.save("open")?;
+        }
+    }
+    write(&film.folder.join("joined.png"), (PART.0 as u32 * 3, PART.1 as u32 * 6), &sheet)
+}
+
+/// The launcher and the control center on frosted, regular and clear glass.
+fn glass(film: &mut Film) -> Result<()> {
+    use render::glass::recipe;
+    let was = recipe::percent();
+    for (name, what) in [("home", Open::Launcher), ("now", Open::Now)] {
+        film.scene.toggle(Some(what));
+        for percent in [0, 50, 100] {
+            recipe::set_clarity(percent);
+            film.run(1.2)?;
+            film.save(&format!("{name}-{percent}"))?;
+        }
+        film.scene.toggle(None);
+        film.run(1.2)?;
+    }
+    recipe::set_clarity(was);
+    Ok(())
+}
+
 fn launch(film: &mut Film) -> Result<()> {
     let open = |film: &mut Film, c: Config, query: &str, enter: bool, name: &str| -> Result<()> {
         film.scene.toggle(None);
@@ -950,7 +1027,22 @@ fn floats(film: &mut Film) -> Result<()> {
         ];
         f.fill(all);
     });
-    shoot(film, hwnd, (clips::W, clips::H), &[("t-early", 0.06, 0), ("t-clips", 1.0, 0)])?;
+    let opens: Vec<_> = (0..12).map(|n| (format!("t-open-{n:02}"), 0.03, 0)).collect();
+    let opens: Vec<_> = opens.iter().map(|(s, t, n)| (s.as_str(), *t, *n)).chain([("t-clips", 1.5, 0)]).collect();
+    shoot(film, hwnd, (clips::W, clips::H), &opens)?;
+    float::with(hwnd, |f| if let View::Clips(v) = &mut f.view { v.film_clear() });
+    shoot(film, hwnd, (clips::W, clips::H), &[("t-clear-0", 0.08, 0), ("t-clear-1", 0.08, 0), ("t-clear-2", 0.1, 0), ("t-clear-3", 0.12, 0), ("t-clear-4", 0.12, 0), ("t-clear-5", 1.0, 0)])?;
+    float::with(hwnd, float::Float::close);
+    float::with(hwnd, |f| -> Result<()> {
+        for n in 0..6 {
+            for _ in 0..(0.04 / FRAME) as usize {
+                f.frame(FRAME)?;
+            }
+            write(&film.folder.join(format!("t-shut-{n}.png")), f.pixels(), &f.ui().board.read()?)?;
+        }
+        Ok(())
+    })
+    .unwrap_or(Ok(()))?;
     float::forget_all();
     use crate::settings::{Settings, Tab};
     let mut s = Settings::new(&dev, (980, 720), 1.0, dark, true)?;
@@ -967,7 +1059,21 @@ fn floats(film: &mut Film) -> Result<()> {
     for _ in 0..40 {
         s.frame(FRAME)?;
     }
-    write(&film.folder.join("u-held.png"), (980, 720), &s.ui.board.read()?)
+    write(&film.folder.join("u-held.png"), (980, 720), &s.ui.board.read()?)?;
+    // The thumb of a choice, picked up and on its way to the next place.
+    s.ui.pointer = ui::touch::Pointer { released: true, ..Default::default() };
+    s.frame(FRAME)?;
+    s.ui.pointer = Default::default();
+    s.tab = Tab::Look;
+    for _ in 0..100 {
+        s.frame(FRAME)?;
+    }
+    for n in 0..60 {
+        let at = Some(point(889.0 - 0.8 * n as f32, 148.0));
+        s.ui.pointer = ui::touch::Pointer { at, down: true, pressed: n == 0, ..Default::default() };
+        s.frame(FRAME)?;
+    }
+    write(&film.folder.join("u-carried.png"), (980, 720), &s.ui.board.read()?)
 }
 
 /// Every page of the settings in full, down to its last row.
@@ -975,7 +1081,7 @@ fn settings(dark: bool, folder: &Path) -> Result<()> {
     use crate::settings::{Settings, Tab};
     let size = (980, 2600);
     let mut s = Settings::new(&render::Device::new()?, size, 1.0, dark, true)?;
-    for tab in [Tab::Dock, Tab::Look, Tab::Launcher, Tab::Switcher, Tab::Clipboard, Tab::Snip, Tab::Replay, Tab::Toasts, Tab::Files, Tab::Notepad, Tab::Tasks, Tab::About] {
+    for tab in [Tab::Setup, Tab::Dock, Tab::Look, Tab::Launcher, Tab::Switcher, Tab::Clipboard, Tab::Snip, Tab::Replay, Tab::Toasts, Tab::Files, Tab::Notepad, Tab::Tasks, Tab::About] {
         s.tab = tab;
         for _ in 0..60 {
             s.frame(FRAME)?;
@@ -1110,6 +1216,117 @@ fn acts(dark: bool, folder: &Path) -> Result<()> {
             write(&folder.join(format!("{name}-{size}.png")), ui.board.size(), &ui.board.read()?)?;
         }
     }
+    Ok(())
+}
+
+/// The button with the three dots of a folder's window turning into its menu, and back: twelve frames of each.
+fn turns(dark: bool, folder: &Path) -> Result<()> {
+    const PART: (usize, usize) = (330, 330);
+    let made = std::env::temp_dir().join("meniscus-turns");
+    ["Music", "Letters", "Garden", "Boats", "Maps", "Recipes"].iter().try_for_each(|n| std::fs::create_dir_all(made.join(n)))?;
+    let (dev, size) = (render::Device::new()?, (1080u32, 680u32));
+    let mut files = crate::files::film_of(&dev, size, dark, &made.to_string_lossy())?;
+    for _ in 0..120 {
+        files.ready();
+        files.frame(FRAME)?;
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    write(&folder.join("before.png"), size, &files.ui.board.read()?)?;
+    let button = point(size.0 as f32 - 36.0, 76.0);
+    for (name, away) in [("open", point(button.x, button.y)), ("close", point(200.0, 600.0))] {
+        files.ui.pointer.at = Some(away);
+        for down in [true, false] {
+            let p = &mut files.ui.pointer;
+            (p.down, p.pressed, p.released) = (down, down, !down);
+            files.frame(FRAME)?;
+        }
+        files.ui.pointer.released = false;
+        let mut sheet = vec![0u8; PART.0 * 6 * PART.1 * 4 * 4];
+        for n in 0..24 {
+            files.frame(FRAME * 2.0)?;
+            let all = files.ui.board.read()?;
+            for y in 0..PART.1 {
+                let from = (y * size.0 as usize + size.0 as usize - PART.0) * 4;
+                let to = ((n / 6 * PART.1 + y) * PART.0 * 6 + n % 6 * PART.0) * 4;
+                sheet[to..to + PART.0 * 4].copy_from_slice(&all[from..from + PART.0 * 4]);
+            }
+        }
+        write(&folder.join(format!("{name}.png")), (PART.0 as u32 * 6, PART.1 as u32 * 4), &sheet)?;
+    }
+    // The buttons of the window: under the pointer, in the hand from one to the next, and too far away.
+    let (left, mid, right) = (size.0 as f32 - 116.0, size.0 as f32 - 77.0, size.0 as f32 - 38.0);
+    let ways = [(left, 29.0, false), (mid, 29.0, false), (right, 29.0, false), (right, 29.0, true), (mid, 29.0, true), (left, 29.0, true), (left, 160.0, true)];
+    const CORNER: (usize, usize) = (160, 70);
+    let mut sheet = vec![0u8; CORNER.0 * 8 * CORNER.1 * ways.len() * 4];
+    let mut was = false;
+    for (row, (x, y, down)) in ways.into_iter().enumerate() {
+        for n in 0..8 {
+            let p = &mut files.ui.pointer;
+            (p.at, p.down, p.pressed) = (Some(point(x, y)), down, down && !was);
+            was = down;
+            files.frame(FRAME * if y > 100.0 { 1.0 } else { 3.0 })?;
+            let all = files.ui.board.read()?;
+            for y in 0..CORNER.1 {
+                let from = (y * size.0 as usize + size.0 as usize - CORNER.0) * 4;
+                let to = ((row * CORNER.1 + y) * CORNER.0 * 8 + n * CORNER.0) * 4;
+                sheet[to..to + CORNER.0 * 4].copy_from_slice(&all[from..from + CORNER.0 * 4]);
+            }
+        }
+    }
+    write(&folder.join("window.png"), (CORNER.0 as u32 * 8, (CORNER.1 * ways.len()) as u32), &sheet)?;
+    // The path makes room for the search, and has it back.
+    let deep = made.join("Projects").join("Summer in the mountains").join("Pictures of the lake");
+    std::fs::create_dir_all(&deep)?;
+    let mut files = crate::files::film_of(&dev, size, dark, &deep.to_string_lossy())?;
+    for _ in 0..60 {
+        files.ready();
+        files.frame(FRAME)?;
+    }
+    const BAR: (usize, usize) = (820, 60);
+    let mut sheet = vec![0u8; BAR.0 * BAR.1 * 24 * 4];
+    for n in 0..24 {
+        if n == 0 || n == 12 {
+            files.ui.pointer.at = Some(point(if n == 0 { size.0 as f32 - 198.0 } else { size.0 as f32 - 220.0 }, 76.0));
+            for down in [true, false] {
+                let p = &mut files.ui.pointer;
+                (p.down, p.pressed, p.released) = (down, down, !down);
+                files.frame(FRAME)?;
+            }
+            files.ui.pointer.released = false;
+        }
+        files.frame(FRAME * 3.0)?;
+        let all = files.ui.board.read()?;
+        for y in 0..BAR.1 {
+            let from = ((y + 48) * size.0 as usize + size.0 as usize - BAR.0) * 4;
+            let to = (n * BAR.1 + y) * BAR.0 * 4;
+            sheet[to..to + BAR.0 * 4].copy_from_slice(&all[from..from + BAR.0 * 4]);
+        }
+    }
+    // The path is typed in, and left by a click above it.
+    let mut typed = vec![0u8; BAR.0 * BAR.1 * 24 * 4];
+    for n in 0..24 {
+        if n == 0 {
+            files.ui.pointer.at = Some(point(size.0 as f32 - 270.0, 76.0));
+            for down in [true, false] {
+                let p = &mut files.ui.pointer;
+                (p.down, p.pressed, p.released) = (down, down, !down);
+                files.frame(FRAME)?;
+            }
+            files.ui.pointer.released = false;
+        } else if n == 12 {
+            files.unfocus();
+        }
+        files.frame(FRAME * 3.0)?;
+        let all = files.ui.board.read()?;
+        for y in 0..BAR.1 {
+            let from = ((y + 48) * size.0 as usize + size.0 as usize - BAR.0) * 4;
+            let to = (n * BAR.1 + y) * BAR.0 * 4;
+            typed[to..to + BAR.0 * 4].copy_from_slice(&all[from..from + BAR.0 * 4]);
+        }
+    }
+    write(&folder.join("typed.png"), (BAR.0 as u32, BAR.1 as u32 * 24), &typed)?;
+    write(&folder.join("search.png"), (BAR.0 as u32, BAR.1 as u32 * 24), &sheet)?;
+    std::fs::remove_dir_all(made)?;
     Ok(())
 }
 
@@ -1521,6 +1738,37 @@ fn swap(film: &mut Film) -> Result<()> {
     Ok(())
 }
 
+/// Panels on their way out of their buttons, two rows, and back, two more: every second frame, a third as large.
+fn motion(film: &mut Film) -> Result<()> {
+    const W: usize = 320;
+    const H: usize = 230;
+    film.scene.config.apart = true;
+    for (name, what) in [("launcher", Open::Launcher), ("now", Open::Now), ("tray", Open::Tray), ("tools", Open::Tools), ("desk", Open::Desk(900, 500, 7))] {
+        let mut sheet = vec![0u8; W * 8 * H * 4 * 4];
+        for (row, open) in [(0, true), (2, false)] {
+            film.scene.ui.pointer.at = None;
+            film.scene.toggle(open.then_some(what));
+            for n in 0..16 {
+                film.run(FRAME * 2.0)?;
+                let all = film.scene.ui.board.read()?;
+                let middle = film.scene.panels.first().map_or(960.0, |p| p.place().center().x) as usize;
+                let left = middle.saturating_sub(W * 3 / 2).min(SIZE.0 as usize - W * 3);
+                let top = if name == "desk" { 380 } else { SIZE.1 as usize - H * 3 };
+                for y in 0..H {
+                    for x in 0..W {
+                        let from = ((top + y * 3 + 1) * SIZE.0 as usize + left + x * 3 + 1) * 4;
+                        let to = (((row + n / 8) * H + y) * W * 8 + n % 8 * W + x) * 4;
+                        sheet[to..to + 4].copy_from_slice(&all[from..from + 4]);
+                    }
+                }
+            }
+            film.run(1.0)?;
+        }
+        write(&film.folder.join(format!("{name}.png")), (W as u32 * 8, H as u32 * 4), &sheet)?;
+    }
+    Ok(())
+}
+
 /// Start going back into its button, every frame of the end of it, close up.
 fn merge(film: &mut Film) -> Result<()> {
     const PART: (usize, usize) = (260, 200);
@@ -1545,26 +1793,29 @@ fn merge(film: &mut Film) -> Result<()> {
         println!("comes to rest {:?} within {most:.2}", cover(film));
         assert!(most < 0.5 && was.is_some_and(|w| !w.1), "snaps");
     }
-    for (opening, on) in [(false, false), (true, false), (false, true)] {
+    for (name, what, opening, on) in [
+        ("in", Open::Launcher, false, false), ("out", Open::Launcher, true, false), ("in-on", Open::Launcher, false, true),
+        ("app-in", Open::Menu(2), false, false), ("app-out", Open::Menu(2), true, false), ("app-in-on", Open::Menu(2), false, true),
+    ] {
         film.scene.ui.pointer.at = None;
         film.scene.toggle(None);
         film.run(1.5)?;
-        film.scene.toggle(Some(Open::Launcher));
+        film.scene.toggle(Some(what));
         film.run(1.5)?;
-        let home = film.scene.panels.iter().find(|p| p.what == Open::Launcher).map(ui::panel::Panel::home).unwrap_or_default();
+        let home = film.scene.panels.iter().find(|p| p.what == what).map(ui::panel::Panel::home).unwrap_or_default();
         // The pointer that closed it stays on its button: the icon settles and does not play again.
         film.scene.ui.pointer.at = on.then(|| home.center());
         film.scene.toggle(None);
         if opening {
             film.run(1.5)?;
-            film.scene.toggle(Some(Open::Launcher));
+            film.scene.toggle(Some(what));
         }
         let (x, y) = ((home.center().x as usize).saturating_sub(PART.0 / 2), SIZE.1 as usize - PART.1);
         let mut sheet = vec![0u8; PART.0 * 8 * PART.1 * 8 * 4];
         for n in 0..64 {
             film.run(FRAME)?;
-            if let Some(p) = film.scene.panels.iter().find(|p| p.what == Open::Launcher) {
-                println!("{opening} {n}: {}", p.told());
+            if let Some(p) = film.scene.panels.iter().find(|p| p.what == what) {
+                println!("{name} {n}: {}", p.told());
             }
             let all = film.scene.ui.board.read()?;
             for row in 0..PART.1 {
@@ -1573,7 +1824,7 @@ fn merge(film: &mut Film) -> Result<()> {
                 sheet[to..to + PART.0 * 4].copy_from_slice(&all[from..from + PART.0 * 4]);
             }
         }
-        write(&film.folder.join(if opening { "out.png" } else if on { "in-on.png" } else { "in.png" }), (PART.0 as u32 * 8, PART.1 as u32 * 8), &sheet)?;
+        write(&film.folder.join(format!("{name}.png")), (PART.0 as u32 * 8, PART.1 as u32 * 8), &sheet)?;
     }
     Ok(())
 }
@@ -2565,6 +2816,60 @@ fn run_box(film: &mut Film) -> Result<()> {
     film.rests()
 }
 
+/// The questions of other programs, in glass, with made-up words.
+fn box_shots(film: &mut Film) -> Result<()> {
+    use crate::boxes::{Asks, Boxed, Choice, own_icon};
+    use crate::float::{self, ROOM, View};
+    let dark = film.scene.ui.dark();
+    let dev = film.scene.ui.board.device().clone();
+    let c = |name: &str, note: &str, id| Choice { name: name.into(), note: note.into(), id };
+    let icon = |n| own_icon(n, 76).map(|p| (76, p));
+    let save = Asks { title: "Paint".into(), text: "Do you want to save the changes to Untitled?".into(), buttons: vec![c("&Save", "", 6), c("Do&n\u{2019}t save", "", 7), c("Cancel", "", 2)], first: 6, picture: icon(0), ..Default::default() };
+    let wrong = Asks { title: "Error".into(), text: "The file could not be opened.\n\nIt may be in use by another program, or it was moved to another folder in the meantime.".into(), buttons: vec![c("OK", "", 2)], first: 2, picture: icon(2), ..Default::default() };
+    let task = Asks {
+        task: true,
+        title: "Setup".into(),
+        head: "The program did not start correctly".into(),
+        text: "Some files are missing or damaged.".into(),
+        links: vec![c("Repair the installation", "Keeps your settings.", 100), c("Install again", "Deletes the settings and starts from nothing.", 101)],
+        radios: vec![c("Download from the internet", "", 200), c("Use the installation disc", "", 201)],
+        radio: Some(200),
+        check: Some(("Send a report about the problem".into(), true)),
+        foot: "You must be an administrator to repair it.".into(),
+        buttons: vec![c("Close", "", 8)],
+        first: 8,
+        picture: icon(4),
+        ..Default::default()
+    };
+    let long = Asks { title: "Backup".into(), text: "Keep both?".into(), buttons: vec![c("Replace all of the files in the folder", "", 1), c("Keep both and rename the new ones", "", 3), c("Cancel", "", 2)], first: 1, ..Default::default() };
+    for (name, asks) in [("1-save", save), ("2-error", wrong), ("3-task", task), ("4-long", long)] {
+        let hwnd = float::make(&dev, false, |_| View::Box(Boxed::new(asks)))?;
+        let size = float::with(hwnd, |f| {
+            f.ui().ink = ui::ink::Ink::of(dark);
+            let View::Box(b) = &f.view else { return (0.0, 0.0) };
+            b.size(f.ui_ref())
+        })
+        .unwrap_or_default();
+        let (w, h) = (size.0 + 2.0 * ROOM, size.1 + 2.0 * ROOM);
+        let under = film.scene.ui.board.canvas(w, h, || {
+            if let Some(sharp) = film.scene.sharp() {
+                film.scene.ui.paint.part(ui::Rect::new(0.0, 0.0, w, h), sharp, ui::Rect::new((SIZE.0 as f32 - w) / 2.0, (SIZE.1 as f32 - h) / 2.0, w, h));
+            }
+        })?;
+        float::with(hwnd, |f| -> Result<()> {
+            f.film(size, under)?;
+            for _ in 0..80 {
+                f.frame(FRAME)?;
+            }
+            let px = f.pixels();
+            write(&film.folder.join(format!("{name}.png")), px, &f.ui().board.read()?)
+        })
+        .unwrap_or(Ok(()))?;
+        float::forget(hwnd);
+    }
+    Ok(())
+}
+
 /// The Emoji & symbols panel with made-up recents (never reads `emoji.txt`).
 fn emoji_shots(film: &mut Film) -> Result<()> {
     use crate::emoji::{self, Emoji};
@@ -2646,6 +2951,89 @@ fn as_picture(film: &mut Film) -> Result<()> {
     Ok(())
 }
 
+/// What plays, in the panel: under the pointer, in the hand, paused, from another player, and where the screen is low.
+fn plays(film: &mut Film) -> Result<()> {
+    use crate::media::Plays;
+    let song = |on, index: usize| Plays { title: ["Paper Boats", "A Long Walk Along the Coast at Night"][index].into(), artist: ["The Lanterns", "Harbor Radio"][index].into(), on, pos: Some(82.0), end: Some(243.0), can_seek: true, at: None, count: 2, index };
+    let px: Vec<u8> = (0..144 * 144).flat_map(|i| [(90 + i / 144) as u8, (40 + i % 144) as u8, 220 - (i / 288) as u8, 255]).collect();
+    let (sound, room) = (film.scene.state.sound, film.scene.now.room);
+    film.scene.state.sound = Some((0.2, false));
+    film.scene.now.cover = film.scene.ui.paint.picture(144, 144, &px).ok();
+    (film.scene.now.plays, film.scene.now.notes) = (Some(song(true, 0)), Vec::new());
+    film.scene.toggle(Some(Open::Now));
+    film.scene.now_fits();
+    film.run(1.2)?;
+    film.save("p0")?;
+    let r = film.scene.panels.first().map(|p| p.place()).unwrap_or_default();
+    // The card stands right below the choice of light and dark.
+    let card = ui::Rect::new(r.x + 22.0, r.y + 372.0, r.w - 44.0, 160.0);
+    film.point(point(card.center().x, card.bottom() - 34.0));
+    film.run(0.4)?;
+    film.save("p1-over-play")?;
+    film.press(true);
+    film.run(0.02)?;
+    film.scene.ui.pointer.pressed = false;
+    film.run(0.14)?;
+    film.save("p2-held")?;
+    film.press(false);
+    film.scene.now.plays = Some(song(false, 0));
+    film.run(0.02)?;
+    film.scene.ui.pointer.released = false;
+    for i in 0..4 {
+        film.run(0.06)?;
+        film.save(&format!("p3-pauses-{i}"))?;
+    }
+    film.point(point(card.x + 120.0, card.y + 91.0));
+    film.run(0.3)?;
+    film.save("p4-over-line")?;
+    film.press(true);
+    film.run(0.02)?;
+    film.scene.ui.pointer.pressed = false;
+    film.point(point(card.x + 200.0, card.y + 91.0));
+    film.run(0.3)?;
+    film.save("p5-line-held")?;
+    film.press(false);
+    film.run(0.02)?;
+    film.scene.ui.pointer.released = false;
+    film.scene.ui.pointer.at = None;
+    film.scene.now.plays = Some(song(true, 1));
+    for i in 0..4 {
+        film.run(0.06)?;
+        film.save(&format!("p6-next-{i}"))?;
+    }
+    // The loudness, drawn past its end.
+    film.point(point(r.x + 60.0, r.y + 215.0));
+    film.press(true);
+    film.run(0.02)?;
+    film.scene.ui.pointer.pressed = false;
+    film.point(point(r.x - 60.0, r.y + 215.0));
+    film.run(0.4)?;
+    film.save("p7-loud-past")?;
+    film.press(false);
+    film.run(0.02)?;
+    film.scene.ui.pointer.released = false;
+    // Days, picked in the calendar.
+    let day = |x: f32, y: f32| point(r.x + 36.0 + 48.0 * x, r.bottom() - 190.0 + 40.0 * y);
+    film.point(day(2.0, 1.0));
+    film.press(true);
+    film.run(0.02)?;
+    film.scene.ui.pointer.pressed = false;
+    film.run(0.3)?;
+    film.save("p8-day")?;
+    film.point(day(4.0, 2.0));
+    film.run(0.4)?;
+    film.save("p9-days")?;
+    film.press(false);
+    film.run(0.02)?;
+    film.scene.ui.pointer = Default::default();
+    film.scene.now.room = 720.0;
+    film.scene.now_fits();
+    film.run(1.0)?;
+    film.save("pa-low")?;
+    (film.scene.now.room, film.scene.state.sound) = (room, sound);
+    Ok(())
+}
+
 /// Now panel extras: Now Playing seek+multi-session, Do not disturb moon, and stacked notifications.
 fn now_extra_shots(film: &mut Film) -> Result<()> {
     use crate::media::Plays;
@@ -2698,11 +3086,15 @@ fn now_extra_shots(film: &mut Film) -> Result<()> {
     film.run(0.6)?;
     film.save("n1-quiet-on")?;
     crate::quiet::film(None);
-    film.scene.now.expanded = Some("mail".into());
-    film.scene.now_fits();
-    film.run(0.12)?;
-    film.save("n2-expanding")?;
-    film.run(1.0)?;
+    for (name, open) in [("n2-unfolds", true), ("n2-folds", false), ("n3", true)] {
+        film.scene.now.expanded = open.then(|| "mail".into());
+        film.scene.now_fits();
+        for i in 0..if name == "n3" { 0 } else { 8 } {
+            film.run(0.036)?;
+            film.save(&format!("{name}-{i}"))?;
+        }
+        film.run(1.0)?;
+    }
     film.save("n3-expanded")?;
     film.scene.toggle(None);
     film.rests()?;

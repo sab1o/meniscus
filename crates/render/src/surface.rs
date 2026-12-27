@@ -35,6 +35,9 @@ struct Chains {
     /// Kept while the full one is shown, for the next time.
     strip: Option<Strip>,
     narrowed: bool,
+    /// Nothing but some boxes of the last picture is up, on surfaces of their own, all below this row: see
+    /// [`Surface::settle`]. Counts as narrowed.
+    settled: Option<u32>,
 }
 
 /// One picture that lies under what several desktops show: the wallpaper, on the card once.
@@ -159,7 +162,7 @@ impl Surface {
             dev.check(target.SetRoot(&visual))?;
             (target, visual)
         };
-        let chains = RefCell::new(Chains { size, full: None, from: 0, desktop: None, shared: None, strip: None, narrowed: false });
+        let chains = RefCell::new(Chains { size, full: None, from: 0, desktop: None, shared: None, strip: None, narrowed: false, settled: None });
         let surface = Self { dev: dev.clone(), composition, group, _target: target, visual, buffers, chains };
         if desktop {
             return Ok(surface);
@@ -170,11 +173,13 @@ impl Surface {
         Ok(surface)
     }
 
-    /// Shows a chain with its first row at `top`, in one step.
+    /// Shows a chain with its first row at `top`, in one step. The card has drawn it by then: the compositor shows a
+    /// new chain empty for a frame if its first picture is still on its way.
     fn put_up(&self, chain: &SwapChain, top: u32) -> Result<()> {
+        self.dev.landed();
         chain.attach(&self.visual)?;
         // SAFETY: our own visual.
-        self.dev.check(unsafe { self.visual.SetOffsetY2(top as f32).and_then(|()| self.composition.Commit()) })
+        self.dev.check(unsafe { self.visual.RemoveAllVisuals().and_then(|()| self.visual.SetOffsetY2(top as f32)).and_then(|()| self.composition.Commit()) })
     }
 
     pub fn resize(&self, width: u32, height: u32) -> Result<()> {
@@ -193,7 +198,7 @@ impl Surface {
                 self.put_back(c);
                 return Err(e);
             }
-            (c.full, c.from, c.narrowed) = (Some(full), 0, false);
+            (c.full, c.from, c.narrowed, c.settled) = (Some(full), 0, false, None);
         } else if let Some(full) = &c.full {
             full.resize(size.0, size.1)?;
         }
@@ -267,6 +272,10 @@ impl Surface {
     /// Shows a finished picture.
     pub(crate) fn lay(&self, rows: &Rows) -> Result<()> {
         let mut c = self.chains.borrow_mut();
+        if let Some(top) = c.settled {
+            drop(c);
+            return self.narrow(rows, top);
+        }
         if !c.narrowed && c.full.is_none() {
             if rows.size == c.size && rows.first == 0 && self.paint_desktop(&mut c, rows.picture).is_ok() {
                 return Ok(());
@@ -306,15 +315,36 @@ impl Surface {
         let c = &mut *self.chains.borrow_mut();
         let Some(group) = self.group.as_ref().filter(|_| c.desktop.is_some() && c.full.is_none() && under.size() == c.size) else { return Ok(false) };
         let base = group.base(under)?;
+        self.put_boxes(c.size, boxes, Some(&base.content), |at, size| self.still(frame, at, size))?;
+        (c.desktop, c.shared) = (None, Some(base));
+        Ok(true)
+    }
+
+    /// A box of a picture to show while it stands still, in a chain of its own: surfaces of the compositor lie on a
+    /// sheet of 4 MB, however small.
+    fn still(&self, from: &ID3D11Texture2D, at: (u32, u32), (w, h): (u32, u32)) -> Result<IUnknown> {
+        let chain = self.dev.create_swap_chain(w, h, 2)?;
+        self.dev.with_dxgi(|| {
+            let part = D3D11_BOX { left: at.0, top: at.1, front: 0, right: at.0 + w, bottom: at.1 + h, back: 1 };
+            // SAFETY: under the lock; the box lies inside the picture and is as large as the buffer.
+            unsafe { self.dev.d3d().GetImmediateContext()?.CopySubresourceRegion(&chain.buffer()?, 0, 0, 0, 0, from, 0, Some(&part)) };
+            Ok(())
+        })?;
+        chain.present()?;
+        chain.content()
+    }
+
+    /// Shows `boxes`, in pixels, each with what `make` has for its place and size, over `under` or nothing.
+    fn put_boxes(&self, room: (u32, u32), boxes: &[Rect], under: Option<&IUnknown>, make: impl Fn((u32, u32), (u32, u32)) -> Result<IUnknown>) -> Result<()> {
         // All of it is there before any of it is shown.
         let mut over = Vec::new();
         for b in boxes {
             let (x, y) = (b.x.floor().max(0.0) as u32, b.y.floor().max(0.0) as u32);
-            let (r, l) = ((b.right().ceil() as u32).min(c.size.0), (b.bottom().ceil() as u32).min(c.size.1));
+            let (r, l) = ((b.right().ceil() as u32).min(room.0), (b.bottom().ceil() as u32).min(room.1));
             if x >= r || y >= l {
                 continue;
             }
-            let part = group.part(frame, (x, y), (r - x, l - y))?;
+            let part = make((x, y), (r - x, l - y))?;
             // SAFETY: a visual of the same device.
             unsafe {
                 let v = self.composition.CreateVisual()?;
@@ -324,22 +354,41 @@ impl Surface {
                 over.push(v);
             }
         }
+        self.dev.landed();
         // SAFETY: our own visuals, changed in one step.
         unsafe {
-            self.visual.SetContent(&base.content)?;
+            self.visual.SetContent(under)?;
+            self.visual.RemoveAllVisuals()?;
+            self.visual.SetOffsetY2(0.0)?;
             for v in &over {
                 self.visual.AddVisual(v, true, None::<&IDCompositionVisual>)?;
             }
-            self.composition.Commit()?;
+            self.composition.Commit()
         }
-        (c.desktop, c.shared) = (None, Some(base));
-        Ok(true)
+    }
+
+    /// Shows only `boxes` of a finished picture until the next one comes, which gets the rows from `top` on: no chain
+    /// is held for a picture that stands still. All beside them must be clear. What was up before stays until
+    /// [`Self::let_go`].
+    pub(crate) fn settle(&self, rows: &Rows, top: u32, boxes: &[Rect]) -> Result<()> {
+        let c = &mut *self.chains.borrow_mut();
+        let top = top.clamp(rows.first, c.size.1 - 1);
+        let below = |b: &Rect| Rect { y: b.y.max(top as f32), h: b.bottom() - b.y.max(top as f32), ..*b };
+        let made = self.put_boxes(rows.size, &boxes.iter().map(below).collect::<Vec<_>>(), None, |(x, y), size| self.still(rows.picture, (x, y - rows.first), size));
+        self.dev.check(made)?;
+        (c.narrowed, c.settled) = (true, Some(top));
+        Ok(())
     }
 
     /// The first row that is shown, where only a strip is.
     pub fn narrowed(&self) -> Option<u32> {
         let c = self.chains.borrow();
-        c.strip.as_ref().filter(|_| c.narrowed).map(|s| s.top)
+        c.settled.or(c.strip.as_ref().filter(|_| c.narrowed).map(|s| s.top))
+    }
+
+    /// Whether it shows no more than boxes: see [`Board::settle`](crate::glass::Board::settle).
+    pub fn settled(&self) -> bool {
+        self.chains.borrow().settled.is_some()
     }
 
     /// From now on only the rows from `top` on are shown, out of a chain no larger than they are. All above them
@@ -362,7 +411,7 @@ impl Surface {
         if new.is_some() {
             c.strip = new;
         }
-        c.narrowed = true;
+        (c.narrowed, c.settled) = (true, None);
         Ok(())
     }
 
@@ -392,7 +441,7 @@ impl Surface {
         if new.is_some() {
             c.full = new;
         }
-        (c.from, c.narrowed) = (top, false);
+        (c.from, c.narrowed, c.settled) = (top, false, None);
         Ok(())
     }
 
@@ -407,15 +456,18 @@ impl Surface {
 
     /// Frees the full chain, once the compositor surely shows the strip.
     pub fn let_go(&self) {
-        if self.group.is_some() {
-            // What a desktop no longer shows is only given back with the steps after the one that took it away: up
-            // to three, some time apart (`--shots .../mem`).
-            // SAFETY: a step without a change.
-            let _ = unsafe { self.composition.Commit() };
-        }
         let c = &mut *self.chains.borrow_mut();
         if c.narrowed {
             c.full = None;
+        }
+        if c.settled.is_some() {
+            c.strip = None;
+        }
+        if self.group.is_some() || c.settled.is_some() {
+            // What is no longer shown is only given back with the steps after the one that took it away: up to three,
+            // some time apart (`--shots .../mem`).
+            // SAFETY: a step without a change.
+            let _ = unsafe { self.composition.Commit() };
         }
     }
 }

@@ -3,6 +3,8 @@
 //! device it draws with: one of its own is 13 MB more on the card. After a crash a process of its own does.
 
 mod film;
+mod inbox;
+mod strip;
 mod heard;
 mod rice;
 mod save;
@@ -68,6 +70,8 @@ pub fn now() -> i64 {
     (i128::from(n) * 10_000_000 / i128::from(a)) as i64
 }
 
+use strip::Strip;
+
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -78,19 +82,20 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Block {
     whole: bool,
     frames: Vec<(i64, usize)>,
-    data: Vec<u8>,
+    data: Strip,
 }
 
 impl Block {
     fn compact(&mut self) {
-        self.data.shrink_to_fit();
         self.frames.shrink_to_fit();
+        self.data.compact();
     }
 
     fn packets(&self) -> impl Iterator<Item = (i64, bool, &[u8])> {
         self.frames.iter().enumerate().map(|(i, &(at, start))| {
-            let end = self.frames.get(i + 1).map_or(self.data.len(), |p| p.1);
-            (at, i == 0 && self.whole, &self.data[start..end])
+            let data = self.data.all();
+            let end = self.frames.get(i + 1).map_or(data.len(), |p| p.1);
+            (at, i == 0 && self.whole, &data[start..end])
         })
     }
 }
@@ -106,15 +111,15 @@ impl Reel {
         if self.all.is_empty() && !whole {
             return;
         }
-        if whole || self.all.back_mut().and_then(Arc::get_mut).is_none_or(|b| b.data.len() >= 256 << 10) {
+        if whole || self.all.back_mut().and_then(Arc::get_mut).is_none_or(|b| b.data.all().len() >= 256 << 10) {
             if let Some(last) = self.all.back_mut().and_then(Arc::get_mut) {
                 last.compact();
             }
             self.all.push_back(Arc::new(Block { whole, ..Block::default() }));
         }
         let block = Arc::get_mut(self.all.back_mut().unwrap()).unwrap();
-        block.frames.push((at, block.data.len()));
-        block.data.extend_from_slice(data);
+        block.frames.push((at, block.data.all().len()));
+        block.data.add(data);
         self.bytes += data.len();
         self.trim(from);
     }
@@ -136,7 +141,7 @@ impl Reel {
                 break;
             }
             for block in self.all.drain(..i) {
-                self.bytes -= block.data.len();
+                self.bytes -= block.data.all().len();
             }
         }
     }
@@ -216,7 +221,7 @@ fn listens(mic: Option<&str>, to: &Sounds, stop: &Receiver<()>) {
 
 /// Films until it is told to stop. An error: the screen is not what it was, or cannot be filmed.
 /// `shared`: the device the windows of this process draw with.
-pub fn film(wish: Wish, shared: Option<render::Device>, to: &Sender<Msg>, from: &Receiver<Msg>) -> Result<()> {
+fn film(wish: Wish, shared: Option<render::Device>, to: &inbox::Post, from: &inbox::Inbox) -> Result<()> {
     KEEPS.store(wish.ticks(), Relaxed);
     let mut film = Film::begin(wish.how, to, shared)?;
     let mut reel = Reel::default();
@@ -228,27 +233,16 @@ pub fn film(wish: Wish, shared: Option<render::Device>, to: &Sender<Msg>, from: 
         ears.push((kept, stop));
     }
     loop {
-        // No polling on a still desktop. Wake at the next keyframe's expiry, even
-        // when the capture API sends no frames at all after a busy scene.
-        let msg = match reel.next_key() {
-            Some((_, at)) => {
-                let left = (at + KEEPS.load(Relaxed) - now()).max(0) as u64;
-                match from.recv_timeout(Duration::from_micros(left.div_ceil(10))) {
-                    Err(RecvTimeoutError::Timeout) => Ok(Msg::Trim),
-                    other => other,
-                }
-            }
-            None => from.recv().map_err(|_| RecvTimeoutError::Disconnected),
-        };
-        match msg {
-            Ok(Msg::Trim) => {
+        let trim = reel.next_key().map(|(_, at)| at + KEEPS.load(Relaxed));
+        match from.next(film.deadline(), trim)? {
+            Msg::Trim => {
                 reel.trim(now() - KEEPS.load(Relaxed));
                 film.tidy();
             }
-            Ok(Msg::Frame) => film.frame()?,
-            Ok(Msg::Wants) => film.wants()?,
-            Ok(Msg::Has) => film.has(&mut reel, now() - KEEPS.load(Relaxed))?,
-            Ok(Msg::Save(path, tell)) => {
+            Msg::Frame => film.frame()?,
+            Msg::Wants => film.wants()?,
+            Msg::Has => film.has(&mut reel, now() - KEEPS.load(Relaxed))?,
+            Msg::Save(path, tell) => {
                 let until = now();
                 reel.trim(until - KEEPS.load(Relaxed));
                 let clip = film.kind().map(|kind| Clip { kind, film: reel.snapshot(), sounds: ears.iter().map(|e| lock(&e.0).iter().cloned().collect::<Vec<Arc<Laid>>>()).collect(), until });
@@ -261,7 +255,7 @@ pub fn film(wish: Wish, shared: Option<render::Device>, to: &Sender<Msg>, from: 
                     let _ = tell.send(clip.and_then(|c| c.save(&path).map(|()| long(&c))));
                 });
             }
-            Ok(Msg::Stop) | Err(_) => return Ok(()),
+            Msg::Stop => return Ok(()),
         }
     }
 }
@@ -287,7 +281,11 @@ impl Drop for Ready {
     }
 }
 
+#[cfg(not(test))]
 const CLASS: PCWSTR = w!("meniscus.Replay");
+/// Beside a Meniscus that runs.
+#[cfg(test)]
+const CLASS: PCWSTR = w!("meniscus.Replay.Test");
 /// The argument that starts the process which films.
 pub const RUN: &str = "--replay";
 /// To its window: the path of the film that is asked for. It answers once that is there.
@@ -312,6 +310,8 @@ pub const ALONE: &str = "--apart";
 pub fn apart() {
     APART.store(true, Relaxed);
 }
+
+pub use strip::kept;
 
 pub fn joined() -> bool {
     JOINED.load(Relaxed)
@@ -546,7 +546,7 @@ fn tell(path: &std::path::Path) -> usize {
 /// The process that films: to its thread, what is wanted now, and how to reach it.
 struct Host {
     wish: Mutex<Option<Wish>>,
-    to: Mutex<Option<Sender<Msg>>>,
+    to: Mutex<Option<inbox::Post>>,
 }
 
 static HOST: Host = Host { wish: Mutex::new(None), to: Mutex::new(None) };
@@ -577,7 +577,7 @@ fn films() {
     if let Ok(_ready) = Ready::new() {
         while short < TRIES {
             let Some(wish) = lock(&HOST.wish).clone() else { break };
-            let (to, from) = channel();
+            let Ok((to, from)) = inbox::pair() else { break };
             *lock(&HOST.to) = Some(to.clone());
             let begun = Instant::now();
             timer(TRIM, 4000);
@@ -781,7 +781,7 @@ mod tests {
         }
         let mut c = Config::default();
         assert_eq!(Wish::of(&c), None, "off until it is wanted");
-        assert_eq!(holds(&c), 55);
+        assert_eq!((holds(&c), holds(&Config { replay_bits: 12, ..Config::default() })), (40, 55));
         // As measured: 1.3, 2.6, 5.1, 3.0, 6.1 and 10.7 %; HEVC 4.8 and 10.1.
         let here = Screen { size: (1920, 1080), rate: 165 };
         let of = |lines, rate, small| effort(&Config { replay_lines: lines, replay_rate: rate, replay_small: small, ..Config::default() }, &here).round() as u32;
@@ -800,7 +800,7 @@ mod tests {
         }
         assert_eq!(here.most().round(), 11.0);
         (c.replay, c.replay_seconds, c.replay_lines, c.replay_rate, c.replay_bits) = (true, 47, 0, 2, 8);
-        assert_eq!(Wish::of(&c), Some(Wish { seconds: 47, how: How { rate: 120, lines: 720, bits: 8_000_000, small: false }, sound: true, mic: None }));
+        assert_eq!(Wish::of(&c), Some(Wish { seconds: 47, how: How { rate: 120, lines: 720, bits: 8_000_000, small: true }, sound: true, mic: None }));
         (c.replay_mic, c.replay_ear) = (true, "one".into());
         assert_eq!(Wish::of(&c).and_then(|w| w.mic).as_deref(), Some("one"));
     }
@@ -816,7 +816,7 @@ mod tests {
         let mb = |b: u64| b as f64 / 1048576.0;
         let before = crate::lean::holds();
         let wish = Wish { seconds: 15, how: How { rate: 60, lines: 1080, bits: 12_000_000, small: std::env::var_os("HEVC").is_some() }, sound: true, mic: None };
-        let (to, from) = channel();
+        let (to, from) = inbox::pair().unwrap();
         let tell = to.clone();
         let films = std::thread::spawn(move || {
             let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };

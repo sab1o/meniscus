@@ -181,11 +181,7 @@ impl Files {
                 }
                 Widget::Combo => {
                     let t = ui.touch(key, feels(r));
-                    let _ = ui.board.pane(&Pane::new(r, round, ui.tone()));
-                    ui.paint.plate(r, round, faded(ui.ink.hover, t.wash));
-                    let words = c.chosen().map_or("", |n| c.items[n].2);
-                    ui::list::label(ui, key.with("words"), Rect::new(r.x + 18.0, r.y, r.w - 50.0, r.h), words, 14.0, ink, t.hover);
-                    ui.paint.icon(point(r.right() - 20.0, r.center().y), Icon::Down, 12.0, ui.ink.second, 0.0);
+                    ui::controls::fold_glass(ui, key, &t, r, c.chosen().map_or("", |n| c.items[n].2));
                     if t.clicked {
                         hit = Some(Hit::Menu(i));
                     }

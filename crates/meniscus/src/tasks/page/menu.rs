@@ -469,7 +469,7 @@ impl Page {
         let (x, y) = (mix(from.x, full.x), mix(from.y, full.y));
         let r = Rect::new(x, y, mix(from.right(), full.right()) - x, mix(from.bottom(), full.bottom()) - y);
         let round = 30.0_f32.min(r.shorter() / 2.0);
-        let _ = ui.board.pane(&Pane { look: Recipe::panel(ui.tone()), opacity: (k * 1.6).min(1.0), ..Pane::new(r, round, ui.tone()) });
+        let _ = ui.board.pane(&Pane { opacity: (k * 1.6).min(1.0), ..Pane::new(r, round, ui.tone()) });
         let (mut toggled, mut done) = (None, None);
         ui.paint.rounded(r, round, ((k - 0.55) / 0.45).clamp(0.0, 1.0), || {
             let c = full.shifted(r.center().x - full.center().x, r.center().y - full.center().y);
@@ -531,7 +531,7 @@ impl Page {
         let words = ui.paint.width(&s.words, 15.0, Weight::Bold) + 40.0;
         let more = if s.admin.is_some() { ui.paint.width(DOES, 15.0, Weight::Bold) + 40.0 } else { 0.0 };
         let r = Rect::around(point(SIDE + (b.w - SIDE) / 2.0, b.bottom() - 46.0 + 8.0 * (1.0 - k)), words + more, 46.0);
-        let _ = ui.board.pane(&Pane { look: Recipe::pill(r.h, ui.tone()), opacity: k, ..Pane::new(r, r.h / 2.0, ui.tone()) });
+        let _ = ui.board.pane(&Pane { look: Recipe::hint(ui.tone()), opacity: k, ..Pane::new(r, r.h / 2.0, ui.tone()) });
         ui.paint.text(Rect::new(r.x, r.y, words, r.h), &s.words, 15.0, Weight::Bold, Side::Middle, faded(ui.ink.text, k));
         if s.admin.is_some() && button(ui, id("as-admin"), Rect::new(r.right() - more - 6.0, r.y + 6.0, more, 34.0), DOES, true) {
             let what = self.said.take().and_then(|s| s.admin);

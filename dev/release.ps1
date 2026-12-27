@@ -41,7 +41,7 @@ if (-not $version) { throw 'Cargo.toml has no version.' }
 
 # Validate the local cache before running any Cargo build scripts. The Windows
 # workflow also checks the public index. Keep this release step offline.
-pwsh.exe -NoProfile -NonInteractive -File "$PSScriptRoot\check-dependencies.ps1"
+powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "$PSScriptRoot\check-dependencies.ps1"
 if ($LASTEXITCODE) { throw 'Dependency verification failed. The release was not built.' }
 
 # The project's own release profile, whatever dev/env.sh or another shell has set. No path of this PC ends up in it.

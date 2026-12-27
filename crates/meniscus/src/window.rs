@@ -24,7 +24,7 @@ use taskbar::appcommand::Volume;
 use taskbar::status::{Net, Watch};
 use ui::point;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::DwmFlush;
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmFlush, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -140,6 +140,8 @@ const WM_BACK: u32 = WM_APP + 12;
 const WM_ALL: u32 = WM_APP + 13;
 /// The services the corner asks are running.
 const WM_WAKE: u32 = WM_APP + 51;
+/// The bin may have to look otherwise; with 1 that is so for the one in the dock.
+const WM_REBIN: u32 = WM_APP + 61;
 /// The screen behind the glass was photographed.
 const WM_BEHIND: u32 = WM_APP + 10;
 /// The window in front moved, grew or shrank.
@@ -343,7 +345,7 @@ fn migrate_primary(old_primary: HWND, new_primary: HWND) {
     }
     keys::listen(new_primary);
     keys::watch_win(new_primary);
-    watch_bin(new_primary, Config::load().dock_bin);
+    watch_bin(new_primary, bin_shown(&Config::load()));
     crate::tray::host::start(new_primary);
     with(new_primary, |w| {
         w.watch = Watch::new(new_primary, WM_STATUS, WM_OUTPUT);
@@ -1294,7 +1296,45 @@ fn held_over_bin(hwnd: HWND, at: Option<POINT>, files: &[String]) -> Option<Stri
     .flatten()
 }
 
-/// Has Windows tell `hwnd` when the bin changes, while the dock shows it; it says nothing otherwise.
+/// Something went into the bin or out of it by our own hand: its icon is looked at now, not when Windows says so.
+pub fn bin_changed() {
+    let to = PRIMARY.load(Ordering::Relaxed);
+    if to != 0 {
+        // SAFETY: a post without pointers.
+        let _ = unsafe { PostMessageW(Some(HWND(to as _)), WM_REBIN, WPARAM(0), LPARAM(0)) };
+    }
+}
+
+/// Whether the bin is on the desktop or in the dock.
+fn bin_shown(c: &Config) -> bool {
+    c.dock_bin || c.show_icons
+}
+
+/// Draws the bin anew where it is shown, if it is full now and was empty, or the other way round.
+fn rebin(hwnd: HWND, dock: bool) {
+    // 2: nobody looked yet.
+    static WAS: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
+    let to = hwnd.0 as isize;
+    // Many things in it take a moment to count.
+    std::thread::spawn(move || {
+        let full = u8::from(crate::fileops::in_bin().0 > 0);
+        if WAS.swap(full, Ordering::Relaxed) == full {
+            return;
+        }
+        let desk = DESK.load(Ordering::Relaxed);
+        // SAFETY: posts without pointers.
+        unsafe {
+            if desk != 0 {
+                let _ = PostMessageW(Some(HWND(desk as _)), WM_FILES, WPARAM(0), LPARAM(0));
+            }
+            if dock {
+                let _ = PostMessageW(Some(HWND(to as _)), WM_REBIN, WPARAM(1), LPARAM(0));
+            }
+        }
+    });
+}
+
+/// Has Windows tell `hwnd` when the bin changes, while it is shown; it says nothing otherwise.
 fn watch_bin(hwnd: HWND, on: bool) {
     use windows::Win32::UI::Shell::*;
     static TOLD: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
@@ -1457,6 +1497,7 @@ fn stand(forced: Option<bool>, dock_only: bool) -> Result<()> {
             keys::watch_win(primary);
             crate::toast::start();
             crate::replay::settings(&Config::load());
+            crate::boxes::settings(&Config::load());
             crate::update::settings(&Config::load());
             crate::quiet::look(primary, WM_STATUS);
         }
@@ -1627,10 +1668,65 @@ fn fills(r: RECT, m: RECT, maximized: bool) -> bool {
     !maximized && r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
 }
 
-/// Each dock leaves a screen that `front` fills, and is back once it does not.
+/// What a window means for the dock of a screen it is on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stands {
+    /// Nothing: it is elsewhere, cannot be seen, or only floats over the others.
+    Beside,
+    Fills,
+    /// An ordinary one: what is beneath it is not in use.
+    Above,
+}
+
+/// Whether `monitor` belongs to a game or a film: the first window there that counts fills it. It need not be the
+/// one in front, which may be on another screen.
+fn taken(front: HWND, monitor: RECT) -> bool {
+    unsafe extern "system" fn look(h: HWND, to: LPARAM) -> windows_core::BOOL {
+        // SAFETY: the pair below, which waits for the last call.
+        let (front, monitor, found) = unsafe { &mut *(to.0 as *mut (HWND, RECT, bool)) };
+        let stands = stands(h, h == *front, *monitor);
+        *found = stands == Stands::Fills;
+        (stands == Stands::Beside).into()
+    }
+    let mut all = (front, monitor, false);
+    // SAFETY: called back only while it runs. It stops at the first window that counts, which is no error.
+    unsafe {
+        let _ = EnumWindows(Some(look), LPARAM((&raw mut all) as isize));
+    }
+    all.2
+}
+
+fn stands(h: HWND, front: bool, monitor: RECT) -> Stands {
+    // SAFETY: queries into sized locals.
+    unsafe {
+        let mut r = RECT::default();
+        if !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || GetWindowRect(h, &mut r).is_err() {
+            return Stands::Beside;
+        }
+        // The rim that can be taken hold of, and a maximized window's, reach onto the next screen.
+        let (w, d) = (r.right.min(monitor.right) - r.left.max(monitor.left), r.bottom.min(monitor.bottom) - r.top.max(monitor.top));
+        if w <= 32 || d <= 32 {
+            return Stands::Beside;
+        }
+        let style = WINDOW_EX_STYLE(GetWindowLongW(h, GWL_EXSTYLE) as u32);
+        let floats = WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+        if cloaked != 0 || !front && (style & floats).0 != 0 {
+            Stands::Beside
+        } else if filled_by(h) == Some(monitor) {
+            Stands::Fills
+        } else if !front && style.contains(WS_EX_TOPMOST) {
+            Stands::Beside
+        } else {
+            Stands::Above
+        }
+    }
+}
+
+/// Each dock leaves a screen that something fills, and is back once nothing does.
 fn shelter(front: HWND) {
-    let full = filled_by(front);
-    each(|w| w.cover(full == Some(w.monitor)));
+    each(|w| w.cover(taken(front, w.monitor)));
 }
 
 /// How far the shadow of a glass reaches, for a look at what is beside it.
@@ -2122,9 +2218,6 @@ impl Window {
             times("near", 0.0, &[]);
         }
         self.near = near;
-        if near {
-            crate::files::standby::near();
-        }
         if near && self.looks() {
             self.eye().near(true);
         } else if let Some(eye) = &self.eye {
@@ -2718,6 +2811,7 @@ fn input_lang() -> Option<[char; 2]> {
         crate::toast::settings(&self.scene.config);
         if self.dock_only {
             crate::replay::settings(&self.scene.config);
+            crate::boxes::settings(&self.scene.config);
             crate::update::settings(&self.scene.config);
         }
         self.scene.arrange();
@@ -2737,7 +2831,7 @@ fn input_lang() -> Option<[char; 2]> {
         self.cover(filled_by(front) == Some(self.monitor));
         if self.hwnd.0 as isize == PRIMARY.load(Ordering::Relaxed) {
             if self.dock_only {
-                watch_bin(self.hwnd, self.scene.config.dock_bin);
+                watch_bin(self.hwnd, bin_shown(&self.scene.config));
             }
             self.read_dock();
             if shape != self.scene.config.shape {
@@ -2812,8 +2906,7 @@ fn input_lang() -> Option<[char; 2]> {
             self.look_behind(false);
         }
         self.nears(near);
-        // What lies on the desktop may be opened with the next click.
-        if self.desktop_only && moved && self.scene.on_file(to) {
+        if moved && ((self.desktop_only && self.scene.on_file(to)) || (near && !self.desktop_only && self.scene.over_files_button(to))) {
             crate::files::standby::near();
         }
         if moved {
@@ -3411,7 +3504,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     // After the first frame: opening these waits for services of Windows that are only just starting.
                     wake(hwnd);
                     if with(hwnd, |w| w.dock_only) == Some(true) {
-                        watch_bin(hwnd, Config::load().dock_bin);
+                        watch_bin(hwnd, bin_shown(&Config::load()));
                     }
                     if let Some(dh) = desk_hwnd {
                         watch_files(dh);
@@ -3560,7 +3653,10 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 read_all(hwnd);
                 with(hwnd, Window::read_dock);
             }
-            WM_BIN => drop(SetTimer(Some(hwnd), REBIN, 500, None)),
+            // Several changes at once are one.
+            WM_BIN => drop(SetTimer(Some(hwnd), REBIN, 80, None)),
+            WM_REBIN if wparam.0 == 1 => drop(with(hwnd, Window::read_dock)),
+            WM_REBIN => rebin(hwnd, Config::load().dock_bin),
             WM_RUNBOX => {
                 let all = crate::runbox::take();
                 let mut refocus = false;
@@ -3578,7 +3674,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             }
             WM_TIMER if wparam.0 == REBIN => {
                 let _ = KillTimer(Some(hwnd), REBIN);
-                with(hwnd, Window::read_dock);
+                rebin(hwnd, Config::load().dock_bin);
             }
             WM_FILES => files(hwnd),
             WM_TIMER if wparam.0 == REREAD => {
@@ -3663,8 +3759,12 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 each(|w| walls.extend(w.scene.hung().filter(|_| w.desktop_only)));
                 with(hwnd, |w| {
                     if w.last.is_none() {
-                        // The dock alone: a strip of the screen holds it, and the rest of the window needs no picture.
-                        if w.surface.narrowed().is_none() && let Some(top) = w.scene.low() && w.scene.ui.board.narrow(&w.surface, top).is_ok() {
+                        // The dock alone: what it covers is all there is a picture of, or a strip of the screen
+                        // while it is pointed at.
+                        let still = w.scene.still().filter(|_| !w.surface.settled());
+                        if let Some((top, boxes)) = still && w.scene.ui.board.settle(&w.surface, top, &boxes).is_ok_and(|did| did) {
+                            SetTimer(Some(hwnd), SHED, 300, None);
+                        } else if w.surface.narrowed().is_none() && let Some(top) = w.scene.low() && w.scene.ui.board.narrow(&w.surface, top).is_ok() {
                             SetTimer(Some(hwnd), SHED, 300, None);
                         }
                         if let Some((wall, boxes)) = w.scene.plain().filter(|p| p.0.0.to_show() || walls.iter().filter(|o| std::rc::Rc::ptr_eq(o, &p.0)).count() > 1) {
@@ -4068,14 +4168,13 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     None
                 };
                 let is_primary = hwnd.0 as isize == PRIMARY.load(Ordering::Relaxed);
-                let full = filled_by(fg);
                 if is_primary {
                     FRONT.store(fg.0 as isize, Ordering::Relaxed);
                     follow(fg);
                     // Once it has drawn itself, how it looks is kept for Alt+Tab.
                     SetTimer(Some(hwnd), LOOKS, 900, None);
                 }
-                with(hwnd, |w| w.cover(full == Some(w.monitor)));
+                with(hwnd, |w| w.cover(taken(fg, w.monitor)));
                 with(hwnd, |w| {
                     if fg != w.hwnd {
                         w.passed();

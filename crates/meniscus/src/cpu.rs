@@ -16,6 +16,56 @@ const SIZE: (u32, u32) = (1920, 1080);
 /// The main screen's.
 const FRAME: f32 = 1.0 / 165.0;
 
+/// Offscreen, including a GPU fence per frame. No desktop capture or display pacing.
+#[test]
+#[ignore = "local GPU and working set measurement"]
+fn launcher_turns() -> Result<()> {
+    use std::time::Instant;
+    let dev = Device::new()?;
+    let mut s = Scene::new(&dev, SIZE, 1.0, true)?;
+    s.dock_only = true;
+    s.ui.still = false;
+    s.config = crate::config::Config {
+        joined: true, apart: true, size: 0, columns: 7, extent: 2, pin_rows: 3,
+        app_icons: 1, app_names: true, start_all: false, most_used: false, ..Default::default()
+    };
+    let app = |n| App {
+        name: format!("Example application {n}"), start: Start::Id(format!("app{n}")), path: format!("{n}.exe"),
+        icon: icon(n), light: [0.4, 0.6, 1.0, 1.0], running: n == 4, active: n == 4, kept: true, far: None,
+    };
+    let mut all: Vec<_> = (0..280).map(app).collect();
+    crate::art::far(&mut all);
+    assert!(all[0].far.is_some());
+    let stock = s.stock(Art { wallpaper: None, docked: (0..5).map(app).collect(), all })?;
+    s.furnish(stock);
+    s.behind((0, 0), SIZE, &ground(SIZE));
+    let frame = |s: &mut Scene| -> Result<f32> {
+        let t = Instant::now();
+        s.frame(1.0 / 240.0)?;
+        dev.landed();
+        Ok(t.elapsed().as_secs_f32() * 1000.0)
+    };
+    let report = |stage: &str| println!("{stage}: {:.2} MiB private WS, {:.2} MiB commit, {:.2} MiB GPU",
+        crate::lean::holds() as f64 / 1048576., crate::lean::commits() as f64 / 1048576., dev.holds().0 as f64 / 1048576.);
+    for _ in 0..30 { frame(&mut s)?; }
+    report("dock");
+    s.toggle(Some(Open::Launcher));
+    for _ in 0..240 { frame(&mut s)?; }
+    report("home");
+    for step in [-1., 1.] {
+        let mut ms = Vec::new();
+        for _ in 0..8 {
+            s.wheel(step);
+            for _ in 0..70 { ms.push(frame(&mut s)?); }
+        }
+        ms.sort_by(f32::total_cmp);
+        println!("{step} p50 {:.3}, p95 {:.3}, p99 {:.3}, max {:.3} ms, {} over 4.17 ms / {}",
+            ms[280], ms[532], ms[554], ms[559], ms.iter().filter(|&&x| x > 1000. / 240.).count(), ms.len());
+        report("paged");
+    }
+    Ok(())
+}
+
 /// A round picture with rings of colour: something a filter has work with.
 fn icon(n: usize) -> Image {
     const S: usize = 128;

@@ -10,12 +10,12 @@ use crate::show::rest::{self, Holds};
 use crate::show::{self, Page as _, State, Win, inside, name};
 use render::Device;
 use render::glass::board::Pane;
-use render::glass::recipe::{Recipe, Tone as Glass};
+use render::glass::recipe::Recipe;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 use ui::alert::{Alert, Tone};
 use ui::controls::{bar_of, button, orb};
-use ui::ink::{Ink, faded, mixed};
+use ui::ink::{Ink, faded, white};
 use ui::list::{List, act};
 use ui::popup::Popup;
 use ui::{Icon, Point, Rect, Side, Ui, Weight, id, point};
@@ -843,21 +843,20 @@ impl Page {
         let (gone, come) = ((1.0 - t / 0.3).clamp(0.0, 1.0), ((t - 0.35) / 0.55).clamp(0.0, 1.0));
         let back = between(Rect::new(r.x, r.y, r.h, r.h), e.back);
         let k = t.clamp(0.0, 1.0);
-        let glass = Recipe::regular(50.0, ui.tone()).toward(Recipe::panel(ui.tone()), k);
         // Once it has parted from the bar, Back is a button like all the others.
         let parted = ((t - 0.6) / 0.4).clamp(0.0, 1.0);
         let drop = (parted == 0.0).then_some((back, back.h / 2.0));
-        let _ = ui.board.pane(&Pane { look: glass, other: drop, melt: 48.0 * k * (1.0 - k), ..Pane::new(r, r.h / 2.0, ui.tone()) });
+        let _ = ui.board.pane(&Pane { other: drop, melt: 48.0 * k * (1.0 - k), ..Pane::new(r, r.h / 2.0, ui.tone()) });
         if parted > 0.0 {
-            let own = Recipe::regular(back.shorter(), ui.tone());
-            let _ = ui.board.pane(&Pane { look: glass.toward(own, parted), ..Pane::new(back, back.h / 2.0, ui.tone()) });
+            let _ = ui.board.pane(&Pane::new(back, back.h / 2.0, ui.tone()));
         }
         let mut picked = None;
         let mut looked = None;
         let pen = view.iter().position(|v| v.0 == Icon::Pen).unwrap_or(0);
-        for (i, (icon, name)) in view.iter().enumerate() {
-            let touch = if writing { Default::default() } else { ui.touch(id(("view-tools", i)), Rect { x: seen_at(i).x - step / 2.0, y: r.y, w: step, h: r.h }) };
-            ui.hint(&touch, name, cell(i));
+        let mut touches: Vec<ui::Touch> = (0..view.len()).map(|i| if writing { Default::default() } else { ui.touch(id(("view-tools", i)), Rect { x: seen_at(i).x - step / 2.0, y: r.y, w: step, h: r.h }) }).collect();
+        ui::controls::mark(ui, id("view-mark"), r, (r.w - 8.0) / view.len() as f32, &mut touches);
+        for (i, ((icon, name), touch)) in view.iter().zip(&touches).enumerate() {
+            ui.hint(touch, name, cell(i));
             if i != pen && gone > 0.0 {
                 ui.paint.icon(seen_at(i), *icon, 19.0 * (0.7 + 0.3 * gone) + touch.flex() * 2.0, faded(ui.ink.text, gone), touch.t);
             }
@@ -878,8 +877,10 @@ impl Page {
             let c = Rect::around(point(here, cy), e.tools[i].w, 44.0);
             let touch = if writing { ui.touch(id(("view-tool", i)), c) } else { Default::default() };
             ui.hint(&touch, name, c);
-            let size = 19.0 + touch.flex() * 2.0;
-            let ink = if *tool == pens.tool && ui.tone() == Glass::Light { mixed(ui.ink.text, ui.ink.lit, k) } else { ui.ink.text };
+            let ink = ui.ink.text;
+            let to = Rect::around(c.center(), 38.0_f32.min(c.w), 38.0_f32.min(c.w));
+            let c = if i == on { ui.give(id(("view-tool", i)), &touch, to) } else { ui::controls::pressed(ui, id(("view-tool", i)), &touch, to, white(0.0), come) };
+            let size = 19.0 * c.w / to.w.max(1.0);
             if i != on {
                 if come > 0.0 {
                     ui.paint.icon(c.center(), *icon, size * (0.7 + 0.3 * come), faded(ink, come), touch.t);
@@ -944,7 +945,8 @@ impl Page {
             let touch = if can && writing { ui.touch(id(("view-step", i)), c) } else { Default::default() };
             ui.hint(&touch, name, c);
             if come > 0.0 {
-                ui.paint.icon(c.center(), icon, (18.0 + touch.flex() * 2.0) * (0.7 + 0.3 * come), faded(ui.ink.text, if can { come } else { 0.3 * come }), touch.t);
+                let c = Rect::around(c.center(), 38.0_f32.min(c.w), 38.0_f32.min(c.w));
+                ui::controls::knob(ui, id(("view-step", i)), &touch, c, (icon, 18.0 * (0.7 + 0.3 * come)), white(0.0), if can { come } else { 0.3 * come });
             }
             if touch.clicked {
                 undone = i + 1;
@@ -978,7 +980,7 @@ impl Page {
             let from = Rect::around(c.center(), 24.0, 24.0);
             colours = Rect::new(mix(from.x, full.x), mix(from.y, full.y), mix(from.w, full.w), mix(from.h, full.h));
             let seen = (open * 1.6).clamp(0.0, 1.0);
-            let _ = ui.board.pane(&Pane { look: Recipe::panel(ui.tone()), opacity: seen, ..Pane::new(colours, colours.h / 2.0, ui.tone()) });
+            let _ = ui.board.pane(&Pane { opacity: seen, ..Pane::new(colours, colours.h / 2.0, ui.tone()) });
             for i in 0..COLOURS.len() {
                 let at = point(mix(c.center().x, full.x + 6.0 + 34.0 * (i as f32 + 0.5)), mix(c.center().y, full.center().y));
                 let t = ui.touch(id(("view-ink", i)), Rect::around(at, 34.0, 44.0));
@@ -1000,10 +1002,9 @@ impl Page {
         // Done with it: the drop that parted from the bar.
         let shows = ((t - 0.5) * 2.0).clamp(0.0, 1.0);
         let touch = if writing { ui.touch(id("view-back"), back) } else { Default::default() };
-        ui.paint.disc(back.center(), back.w / 2.0, faded(ui.ink.hover, touch.wash * shows));
         ui.hint(&touch, "Back to viewing", back);
         if shows > 0.0 {
-            ui.paint.icon(back.center(), Icon::Left, (17.0 + touch.flex() * 2.0) * (0.7 + 0.3 * shows), faded(ui.ink.text, shows), touch.t);
+            ui::controls::knob(ui, id("view-back"), &touch, back, (Icon::Left, 17.0 * (0.7 + 0.3 * shows)), white(0.0), shows);
         }
         if let Some(t) = picked {
             self.tool(t);
@@ -1090,7 +1091,7 @@ impl Page {
             let grown = 0.8 + 0.2 * out;
             let r = Rect::around(full.center(), full.w * grown, full.h * grown);
             let seen = out.clamp(0.0, 1.0);
-            let _ = ui.board.pane(&Pane { look: Recipe::pill(r.h, ui.tone()), opacity: seen, ..Pane::new(r, r.h / 2.0, ui.tone()) });
+            let _ = ui.board.pane(&Pane { look: Recipe::hint(ui.tone()), opacity: seen, ..Pane::new(r, r.h / 2.0, ui.tone()) });
             // How far it is drawn out to hold both words.
             let more = ((full.w - 84.0) / 104.0).clamp(0.0, 1.0);
             let first = r.w * (84.0 - 8.0 * more) / full.w;

@@ -2,7 +2,7 @@
 
 use render::glass::Canvas;
 use render::glass::board::Pane;
-use ui::ink::{black, faded, white};
+use ui::ink::faded;
 use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 
 const SIZE: (f32, f32) = (268.0, 54.0);
@@ -21,12 +21,10 @@ pub fn draw(ui: &Ui, wall: &Canvas, foot: f32, on: bool, sound: Option<(f32, boo
     let r = Rect::around(point(ui.board.bounds().w / 2.0, foot - 22.0 - SIZE.1 / 2.0 + 10.0 * (1.0 - size)), SIZE.0 * k, SIZE.1 * k);
     let _ = ui.board.pane(&Pane { opacity: seen, ..Pane::new(r, r.h / 2.0, ui.tone()) }.over(wall));
     let ink = faded(ui.ink.text, seen);
-    ui.paint.icon(point(r.x + 30.0 * k, r.center().y), if muted || loud < 0.005 { Icon::Mute } else { Icon::Sound }, 21.0 * k, ink, 0.0);
+    let icon = Icon::loud(if muted { 0.0 } else { loud });
+    ui::controls::symbol(ui, me, point(r.x + 30.0 * k, r.center().y), icon, 21.0 * k, ink, 0.0);
     let track = Rect::new(r.x + 56.0 * k, r.center().y - 4.0, r.w - 116.0 * k, 8.0);
-    ui.paint.plate(track, 4.0, faded(if ui.white() { white(0.2) } else { black(0.12) }, seen));
-    if level > 0.002 {
-        ui.paint.plate(Rect { w: (track.w * level).max(8.0), ..track }, 4.0, faded(if ui.white() { white(0.95) } else { black(0.8) }, seen));
-    }
+    ui::controls::gauge(ui, track, 0.0, level, ui.ink.text, seen);
     let words = Rect::new(track.right() + 4.0, r.y, 44.0 * k, r.h);
     ui.paint.text(words, &format!("{:.0}", level * 100.0), 14.0 * k, Weight::Medium, Side::Middle, ink);
 }

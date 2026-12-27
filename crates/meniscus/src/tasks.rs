@@ -21,6 +21,7 @@ use crate::fileops::{self, File};
 use crate::menus;
 use admin::Admin;
 pub use admin::serve;
+pub use services::{starts_as, starts_so};
 pub use page::{COLS, COLUMNS_SHOWN, Options, PROC_COLUMNS_COUNT, PROC_COLUMNS_DEFAULT, ProcLayout, default_proc_order};
 pub use page::{SPEEDS, TABS};
 use page::{Do, Page, Tab};
@@ -55,6 +56,11 @@ const SAID: usize = 2;
 const EVERY: Duration = Duration::from_secs(1);
 /// Sooner than this after one reading, another would say little.
 const SOON: Duration = Duration::from_millis(250);
+
+/// Changes what belongs to the whole PC, as `tidy` knows it, or all of it back. Windows asks the user first.
+pub fn tidy(what: Option<Vec<(usize, bool)>>) -> bool {
+    admin::elevated(&what.map_or(Admin::Back, Admin::Tidy)).is_ok()
+}
 
 /// Opens the task manager, or brings the one that is open forward.
 pub fn open() {

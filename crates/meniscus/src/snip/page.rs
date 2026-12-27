@@ -4,11 +4,10 @@
 use crate::ocr::Read;
 use render::glass::Canvas;
 use render::glass::board::Pane;
-use render::glass::recipe::{Recipe, Tone};
+use render::glass::recipe::Recipe;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use ui::controls::button;
-use ui::ink::{WHITE, faded};
+use ui::ink::{WHITE, faded, white};
 use ui::{Icon, Point, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -392,8 +391,10 @@ impl Page {
             let below = r.bottom() + 42.0 < b.h;
             let y = if below { r.bottom() + 24.0 } else { (r.bottom() - 24.0).max(20.0) };
             let at = Rect::around(point((r.right() - w / 2.0).clamp(w / 2.0 + 6.0, b.w - w / 2.0 - 6.0), y), w, 28.0);
-            let _ = ui.board.pane(&Pane { look: Recipe::hint(ui.tone()), ..Pane::new(at, 14.0, ui.tone()) });
-            ui.paint.text(at, &text, 13.0, Weight::Bold, Side::Middle, ui.ink.text);
+            let k = ui.spring_from(id("size"), 0, 0.0, 1.0, 0.25, 0.92);
+            let (at, seen) = (Rect::around(at.center(), at.w * (0.2 + 0.8 * k), at.h * (0.2 + 0.8 * k)), k.clamp(0.0, 1.0).powi(3));
+            let _ = ui.board.pane(&Pane { look: Recipe::hint(ui.tone()), opacity: seen, ..Pane::new(at, at.h / 2.0, ui.tone()) });
+            ui.paint.text(at, &text, 13.0, Weight::Bold, Side::Middle, faded(ui.ink.text, seen));
         }
     }
 
@@ -444,24 +445,55 @@ impl Page {
         }
     }
 
+    /// The bar drops out of the edge of the screen and pours out to its width; the cross parts from its end, and in
+    /// between comes what there is to do with words. While something is drawn, all of it runs together into one
+    /// small drop, out of the way of the hand.
     fn draw_bar(&mut self) {
+        const TOOLS: f32 = 16.0 + CELL * 5.0;
+        const WORDS: f32 = 138.0;
+        const GAP: f32 = 8.0;
         let ui = &self.ui;
+        let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let screen = self.screens[self.home].0;
-        let k = ui.spring_from(id("bar"), 0, 0.0, 1.0, 0.34, 0.8);
-        // Out of the way of the hand that draws.
-        let away = ui.spring(id("bar"), 1, if self.from.is_some() { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
-        let words = ui.spring(id("bar"), 2, if self.mode == Mode::Words { 1.0 } else { 0.0 }, 0.34, 0.86);
-        let more = 132.0 * words.max(0.0);
-        let w = 8.0 + CELL * 5.0 + more + 13.0 + CELL + 8.0;
-        let r = Rect::around(point(screen.center().x, screen.y + 18.0 + HIGH / 2.0 - (HIGH + 30.0) * (1.0 - k)), w, HIGH);
-        self.bar = r;
-        let seen = 1.0 - 0.85 * away;
-        let _ = ui.board.pane(&Pane { look: Recipe::panel(ui.tone()), opacity: seen, ..Pane::new(r, HIGH / 2.0, ui.tone()) });
-        let cell = |i: usize| Rect::new(r.x + 8.0 + CELL * i as f32, r.y + 4.0, CELL, HIGH - 8.0);
-        let at = MODES.iter().position(|m| m.0 == self.mode).unwrap_or(0);
-        let goal = cell(at).center().x - r.x;
-        let x = ui.spring_from(id("bar"), 3, goal, goal, 0.3, 0.82);
-        ui.paint.plate(Rect::around(point(r.x + x, r.center().y), CELL, HIGH - 10.0), 40.0, faded(ui.ink.fill, seen));
+        let on = |i: u8, goal: bool, law: (f32, f32)| ui.spring_from(id("bar"), i, 0.0, if goal { 1.0 } else { 0.0 }, law.0, law.1);
+        let (come, grown, apart) = (on(0, true, (0.34, 0.8)), on(1, true, (0.42, 0.78)), on(2, true, (0.5, 0.88)));
+        let drawn = self.from.zip(ui.pointer.at).is_some_and(|(a, b)| (a - b).length() > 6.0);
+        let away = on(3, drawn, if drawn { (0.38, 0.78) } else { (0.34, 0.7) });
+        let words = on(4, self.mode == Mode::Words, (0.35, 0.75));
+        // Where everything is while nothing is drawn.
+        let tools = mix(HIGH, TOOLS, grown);
+        let all = tools + (WORDS + GAP) * words + (HIGH + GAP) * apart;
+        let y = screen.y + 18.0 + HIGH / 2.0 - (HIGH + 30.0) * (1.0 - come);
+        let main = Rect::new(screen.center().x - all / 2.0, y - HIGH / 2.0, tools, HIGH);
+        let size = mix(HIGH * 0.6, HIGH, apart);
+        let cross = Rect::around(point(mix(main.right() - HIGH / 2.0, main.right() + (WORDS + GAP) * words + GAP + HIGH / 2.0, apart), y), size, size);
+        let says = Rect::new(mix(main.right() - HIGH, main.right() + GAP, words), y - HIGH / 2.0, mix(HIGH * 0.6, WORDS, words), HIGH);
+        self.bar = main.union(&cross);
+        // And while something is.
+        let spot = Rect::around(point(screen.center().x, screen.y + 12.0), 72.0, 10.0);
+        let gather = |r: Rect| Rect::around(r.center().lerp(spot.center(), away), mix(r.w, spot.w, away).max(1.0), mix(r.h, spot.h, away).max(1.0));
+        let seen = (1.0 - 2.0 * away).clamp(0.0, 1.0);
+        let glass = |r: Rect, other: Option<Rect>, part: f32| {
+            let drop = |r: Rect| (gather(r), gather(r).shorter() / 2.0);
+            let (rect, radius) = drop(r);
+            // Both hang together for as long as they part.
+            let melt = 14.0 * ((1.0 - part) / 0.4).clamp(0.0, 1.0);
+            let _ = ui.board.pane(&Pane { other: other.map(drop), melt, ..Pane::new(rect, radius, ui.tone()) });
+        };
+        let talks = words > 0.01;
+        glass(main, Some(if talks { says } else { cross }), if talks { words } else { apart });
+        if talks && away < 0.6 {
+            glass(cross, None, 1.0);
+        }
+
+        let shown = seen * ((grown - 0.4) / 0.6).clamp(0.0, 1.0);
+        let cell = |i: usize| Rect::new(main.x + main.w * (8.0 + CELL * i as f32) / TOOLS, main.y + 4.0, main.w * CELL / TOOLS, HIGH - 8.0);
+        let goal = MODES.iter().position(|m| m.0 == self.mode).unwrap_or(0) as f32;
+        // Its front runs ahead and its back follows.
+        let ends = [(5, 0.2, 0.84), (6, 0.34, 0.9)].map(|(i, response, damping)| cell(0).center().x + cell(0).w * ui.spring_from(id("bar"), i, goal, goal, response, damping));
+        let (left, right) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+        let thin = (right - left).min(CELL) * 0.14;
+        ui.paint.plate(Rect::around(point((left + right) / 2.0, y), right - left + cell(0).w, HIGH - 10.0 - thin), HIGH / 2.0, faded(ui.ink.fill, shown));
         let mut picked = None;
         let mut near = false;
         for (i, (mode, icon, name)) in MODES.iter().enumerate() {
@@ -469,40 +501,41 @@ impl Page {
             let t = ui.touch(id(("mode", i)), c);
             near |= t.hover;
             ui.hint(&t, name, c);
-            let ink = if *mode == self.mode && ui.tone() == Tone::Light { ui.ink.lit } else if *mode == self.mode { ui.ink.accent } else { ui.ink.text };
-            ui.paint.icon(c.center(), *icon, 20.0 + t.flex() * 2.0, faded(ink, seen), t.t);
+            let ink = if *mode == self.mode { ui.ink.accent } else { ui.ink.text };
+            let at = ui::controls::pressed(ui, id(("mode", i)), &t, Rect::around(c.center(), HIGH - 10.0, HIGH - 10.0), white(0.0), shown);
+            ui.paint.icon(at.center(), *icon, (20.0 + t.flex() * 2.0) * mix(0.8, 1.0, shown), faded(ink, shown), t.t);
             if t.clicked {
                 picked = Some(*mode);
             }
         }
-        let line = r.x + 8.0 + CELL * 5.0 + more + 6.0;
         if words > 0.3 {
-            let k = ((words - 0.3) / 0.7).clamp(0.0, 1.0);
-            let c = Rect::new(cell(4).right() + 6.0, r.y + 10.0, 122.0, HIGH - 20.0);
-            let some = self.read.as_ref().is_some_and(|r| !r.words.is_empty());
+            let k = ((words - 0.3) / 0.7).clamp(0.0, 1.0) * seen;
+            let c = says.grown(-8.0);
             if self.read.is_none() {
                 let wait = ui::controls::wait_seen(ui, id("snip-wait"));
                 if wait > 0.01 {
-                    ui.paint.plate(Rect::around(c.center(), 72.0, 10.0), 5.0, faded(ui.ink.hover, wait * k * seen));
+                    ui.paint.plate(Rect::around(c.center(), 72.0, 10.0), 5.0, faded(ui.ink.hover, wait * k));
                 }
             } else {
+                let some = self.read.as_ref().is_some_and(|r| !r.words.is_empty());
                 let name = if some { "Copy all text" } else { "No text here" };
                 // Other words come in; they do not swap.
                 let k = k * ui.spring_from(id(("bar-words", name)), 0, 0.0, 1.0, 0.24, 1.0).clamp(0.0, 1.0);
-                if some && k > 0.9 {
-                    if button(ui, id("all"), c, name, false) {
+                if some {
+                    let t = ui.touch(id("all"), says);
+                    ui.paint.plate(says.grown(-5.0), HIGH / 2.0, faded(ui.ink.hover, t.wash * k));
+                    if t.clicked {
                         self.act.push(Do::Words(self.read.as_ref().map_or(String::new(), |r| r.all())));
                     }
-                } else {
-                    ui.paint.text(c, name, 14.0, Weight::Medium, Side::Middle, faded(ui.ink.second, k * seen));
                 }
+                ui.paint.text(c, name, 15.0, Weight::Bold, Side::Middle, faded(if some { ui.ink.text } else { ui.ink.second }, k));
             }
         }
-        ui.paint.plate(Rect::new(line, r.y + 15.0, 1.0, HIGH - 30.0), 0.0, faded(ui.ink.text, 0.16 * seen));
-        let c = Rect::new(r.right() - 8.0 - CELL, r.y + 4.0, CELL, HIGH - 8.0);
-        let t = ui.touch(id("bar-close"), c);
-        ui.hint(&t, "Close", c);
-        ui.paint.icon(c.center(), Icon::Close, 15.0 + t.flex() * 2.0, faded(ui.ink.text, seen), t.t);
+        let t = ui.touch(id("bar-close"), cross);
+        ui.hint(&t, "Close", cross);
+        let k = seen * ((apart - 0.27) / 0.5).clamp(0.0, 1.0);
+        let round = Rect::around(cross.center(), HIGH - 10.0, HIGH - 10.0);
+        ui::controls::knob(ui, id("bar-close"), &t, round, (Icon::Close, 16.0 * mix(0.6, 1.0, k)), white(0.0), k);
         if t.clicked || ui.pointer.menu {
             self.act.push(Do::Close);
         }
@@ -520,7 +553,7 @@ impl Page {
     fn draw_copy(&mut self) {
         let ui = &self.ui;
         let on = self.mode == Mode::Words && self.from.is_none() && !self.chosen.is_empty();
-        let k = ui.spring(id("copy"), 0, if on { 1.0 } else { 0.0 }, if on { 0.26 } else { 0.16 }, if on { 0.8 } else { 1.0 });
+        let k = ui.spring(id("copy"), 0, if on { 1.0 } else { 0.0 }, if on { 0.25 } else { 0.26 }, if on { 0.92 } else { 0.86 });
         if on && let Some(first) = self.read.as_ref().and_then(|r| r.marks(&self.chosen).first().copied()) {
             let (s, b) = (ui.board.scale, ui.board.bounds());
             let at = point((first.center().x / s).clamp(60.0, b.w - 60.0), first.y / s - 32.0);
@@ -532,9 +565,9 @@ impl Page {
             self.copy = Rect::default();
             return;
         }
-        let r = Rect::around(self.copy.center(), 92.0 * (0.7 + 0.3 * k), 40.0 * (0.7 + 0.3 * k));
-        let seen = k.clamp(0.0, 1.0);
-        let _ = ui.board.pane(&Pane { look: Recipe::pill(r.h, ui.tone()), opacity: seen, ..Pane::new(r, r.h / 2.0, ui.tone()) });
+        let r = Rect::around(self.copy.center(), 92.0 * (0.2 + 0.8 * k), 40.0 * (0.2 + 0.8 * k));
+        let seen = k.clamp(0.0, 1.0).powi(3);
+        let _ = ui.board.pane(&Pane { look: Recipe::hint(ui.tone()), opacity: seen, ..Pane::new(r, r.h / 2.0, ui.tone()) });
         let t = ui.touch(id("copy-words"), r);
         ui.paint.plate(r, r.h / 2.0, faded(ui.ink.hover, t.wash * seen));
         ui.paint.text(r, "Copy", 15.0, Weight::Bold, Side::Middle, faded(ui.ink.text, seen));
@@ -605,10 +638,8 @@ impl Page {
                 if t.wash > 0.02 && !self.leaving {
                     let k = t.wash;
                     for (i, (icon, says)) in [(Icon::Close, "Close"), (Icon::Folder, "Show in folder")].into_iter().enumerate() {
-                        let c = spots[i].grown(small[i].flex() * 2.0);
-                        let _ = ui.board.pane(&Pane { opacity: k, ..Pane::new(c, c.h / 2.0, ui.tone()) });
-                        ui.paint.icon(c.center(), icon, 13.0, faded(ui.ink.text, k), small[i].t);
-                        ui.hint(&small[i], says, c);
+                        ui::controls::bead(ui, &small[i], spots[i], icon, k);
+                        ui.hint(&small[i], says, spots[i]);
                     }
                     let [shut, show] = small.map(|t| t.clicked);
                     ui.paint.text(Rect::new(r.x, r.bottom() - 34.0, r.w, 28.0), "Click to edit", 13.5, Weight::Bold, Side::Middle, faded(WHITE, k));
@@ -644,7 +675,7 @@ impl Page {
                 let goal = self.bar.w.max(1.0);
                 let w = ui.spring_from(id("said"), 0, goal, w, 0.36, 0.84);
                 let r = Rect::around(point(self.bar.center().x, self.bar.center().y - 26.0 * out), w, HIGH - 6.0);
-                let pane = Pane { look: Recipe::pill(r.h, ui.tone()), opacity: seen, ..Pane::new(r, r.h / 2.0, ui.tone()) };
+                let pane = Pane { look: Recipe::hint(ui.tone()), opacity: seen, ..Pane::new(r, r.h / 2.0, ui.tone()) };
                 if let Some(under) = &self.under {
                     let _ = ui.board.pane(&pane.over(under));
                 }

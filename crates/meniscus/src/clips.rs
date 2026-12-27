@@ -11,7 +11,7 @@ use panels::win::{MSG_HISTORY, input};
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use ui::controls::button;
-use ui::ink::{WHITE, faded};
+use ui::ink::faded;
 use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -50,9 +50,23 @@ pub struct Clips {
     /// Where a pick goes.
     front: isize,
     leave: Option<Leave>,
-    /// The row just thrown away: where it stood and what it said, while it slides out.
-    gone: Option<(String, Rect, String)>,
+    /// Rows just thrown away, while they slide out.
+    gone: Vec<Gone>,
+    /// All of them are to go with the next frame.
+    empties: bool,
 }
+
+/// A row that is no more: where it stood, what it showed, and how long until it goes.
+struct Gone {
+    key: String,
+    row: Rect,
+    words: String,
+    picture: Option<ID2D1Bitmap1>,
+    waits: f32,
+}
+
+/// Rows thrown away together go one after the other, so far apart.
+const AFTER: f32 = 0.035;
 
 impl Clips {
     pub fn new(me: HWND) -> Self {
@@ -71,7 +85,8 @@ impl Clips {
             follow: false,
             front: 0,
             leave: None,
-            gone: None,
+            gone: Vec::new(),
+            empties: false,
         }
     }
 
@@ -212,21 +227,26 @@ impl Clips {
         let off = ui.length(id("clips-scroll"), 0, self.scroll, 0.24, 1.0);
         let (mut removed, mut picked) = (None, None);
         // Under the others, which close up over it.
-        if let Some((key, row, words)) = &self.gone {
-            let k = ui.spring_from(id(("clip-gone", key)), 0, 1.0, 0.0, 0.3, 1.0).clamp(0.0, 1.0);
-            let row = row.shifted(60.0 * (1.0 - k), 0.0);
+        self.gone.retain_mut(|g| {
+            g.waits -= ui.dt();
+            ui.go_on(true);
+            let goal = if g.waits > 0.0 { 1.0 } else { 0.0 };
+            let k = ui.spring_from(id(("clip-gone", &g.key)), 0, 1.0, goal, 0.3, 1.0).clamp(0.0, 1.0);
+            let row = g.row.shifted(60.0 * (1.0 - k), 0.0);
             ui.paint.clipped(list, || {
                 ui.paint.rounded(row, 20.0, k, || {
                     ui::controls::tile(ui, row, 20.0, ui.ink.card, 1.0);
                     let at = Rect::new(row.x + 16.0, row.y + 13.0, WORDS, row.h - 25.0);
-                    ui.paint.lines(at, words, 15.0, Weight::Regular, ui.ink.text);
+                    ui.paint.lines(at, &g.words, 15.0, Weight::Regular, ui.ink.text);
+                    if let Some(p) = &g.picture {
+                        shown(ui, row, p);
+                    }
                 });
             });
-            if k < 0.02 {
-                self.gone = None;
-            }
-        }
-        ui.paint.clipped(list, || {
+            k >= 0.02
+        });
+        let mut seen = Vec::new();
+        ui.paint.dissolved(list, off, most - off, || {
             let mut y = list.y - off;
             for (n, &i) in found.iter().enumerate() {
                 let high = self.height(i);
@@ -239,12 +259,16 @@ impl Clips {
                 if row.bottom() < list.y || row.y > list.bottom() {
                     continue;
                 }
+                seen.push((i, row));
                 let area = Rect { y: row.y.max(list.y), h: row.bottom().min(list.bottom()) - row.y.max(list.y), ..row };
+                // Away with it: the button comes with the pointer.
+                let bin = Rect::around(point(row.right() - 24.0, row.y + 24.0_f32.min(row.h / 2.0)), 30.0, 30.0);
+                let away = if ui.over(area) { ui.touch(key.with("bin"), bin) } else { ui::Touch::default() };
                 let touch = ui.touch(key, area);
-                if touch.hover && ui.pointer.at.is_some() && !self.follow {
+                if (touch.hover || away.hover) && ui.pointer.at.is_some() && !self.follow {
                     self.chosen = n;
                 }
-                let row = row.grown(-1.5 * touch.flex());
+                let row = ui.give(key, &touch, row);
                 let on = ui.spring(key, 1, if n == self.chosen { 1.0 } else { 0.0 }, 0.2, 1.0);
                 ui::controls::tile(ui, row, 20.0, ui.ink.card, 1.0);
                 ui.paint.plate(row, 20.0, faded(ui.ink.pick, on));
@@ -253,31 +277,28 @@ impl Clips {
                         let words = Rect::new(row.x + 16.0, row.y + 13.0, WORDS, row.h - 25.0);
                         _ = ui.paint.lines(words, preview, 15.0, Weight::Regular, ui.ink.text);
                     }
-                    Body::Image { width, height, .. } => {
+                    Body::Image { .. } => {
                         if let Some(p) = self.pictures.get(&e.id) {
-                            let (w, h) = (*width as f32, *height as f32);
-                            let k = ((row.h - 20.0) / h).min((row.w - 64.0) / w);
-                            let at = Rect::new(row.x + 10.0, row.y + (row.h - h * k) / 2.0, w * k, h * k);
-                            ui.paint.rounded(at, 12.0, 1.0, || ui.paint.image(at, p, 1.0));
+                            shown(ui, row, p);
                         }
                     }
                 }
-                // Away with it: the button comes with the pointer.
-                let bin = point(row.right() - 24.0, row.y + 24.0_f32.min(row.h / 2.0));
-                let over = ui.over(Rect::around(bin, 32.0, 32.0)) && ui.over(list);
-                if over {
-                    ui.hint(&touch, "Delete", Rect::around(bin, 32.0, 32.0));
-                }
-                if touch.wash > 0.01 {
-                    ui.paint.disc(bin, 15.0, faded(if over { ui.ink.red } else { ui.ink.fill }, touch.wash));
-                    ui.paint.icon(bin, Icon::Trash, 17.0, faded(if over { WHITE } else { ui.ink.text }, touch.wash), 0.0);
-                }
-                if touch.clicked {
-                    if over { removed = Some((i, row)) } else { picked = Some(i) }
+                ui.hint(&away, "Delete", bin);
+                ui::controls::knob(ui, key.with("bin"), &away, bin, (Icon::Trash, 17.0), ui.ink.fill, touch.wash.max(away.wash));
+                if away.clicked {
+                    removed = Some((i, row));
+                } else if touch.clicked {
+                    picked = Some(i);
                 }
             }
         });
-        self.head(ui, r, &found);
+        if self.head(ui, r, &found) {
+            self.job(Job::Clear);
+            self.empties = true;
+        }
+        if std::mem::take(&mut self.empties) {
+            self.clear(ui, &seen);
+        }
         let middle = Rect::new(r.x + PAD, r.y + TOP + 90.0, r.w - 2.0 * PAD, 26.0);
         match self.state {
             History::Off => {
@@ -289,19 +310,18 @@ impl Clips {
                 }
             }
             History::Denied => ui.paint.text(middle, "Windows did not hand over the history", 15.0, Weight::Medium, Side::Middle, ui.ink.second),
-            History::On if found.is_empty() => {
-                let s = if self.query.is_empty() { "Nothing copied yet" } else { "Nothing like that" };
-                ui.paint.text(middle, s, 15.0, Weight::Medium, Side::Middle, ui.ink.second);
-            }
             _ => {}
         }
+        // It rises as the last rows leave, and sinks when there is something again.
+        let none = self.state == History::On && self.found(c).is_empty() && self.gone.iter().all(|g| g.waits <= 0.0);
+        for (s, now) in [("Nothing copied yet", self.query.is_empty()), ("Nothing like that", !self.query.is_empty())] {
+            let k = ui.spring_from(id(("clips-none", s)), 0, 0.0, if none && now { 1.0 } else { 0.0 }, 0.36, 0.9).clamp(0.0, 1.0);
+            if k > 0.01 {
+                ui.paint.text(middle.shifted(0.0, 14.0 * (1.0 - k)), s, 15.0, Weight::Medium, Side::Middle, faded(ui.ink.second, k));
+            }
+        }
         if let Some((i, row)) = removed {
-            let words = match &self.all[i].body {
-                Body::Text { preview, .. } => preview.clone(),
-                Body::Image { .. } => String::new(),
-            };
-            self.gone = Some((self.all[i].id.clone(), row, words));
-            ui.go_on(true);
+            self.leaves(ui, i, row, 0.0);
             self.remove(i);
         }
         if let Some(i) = picked {
@@ -311,18 +331,48 @@ impl Clips {
         act
     }
 
-    fn head(&mut self, ui: &Ui, r: Rect, found: &[usize]) {
+    /// A row that is thrown away slides out from where it stands.
+    fn leaves(&mut self, ui: &Ui, i: usize, row: Rect, waits: f32) {
+        let e = &self.all[i];
+        let words = match &e.body {
+            Body::Text { preview, .. } => preview.clone(),
+            Body::Image { .. } => String::new(),
+        };
+        self.gone.push(Gone { key: e.id.clone(), row, words, picture: self.pictures.get(&e.id).cloned(), waits });
+        ui.go_on(true);
+    }
+
+    /// All of them go, those in sight one after the other.
+    fn clear(&mut self, ui: &Ui, seen: &[(usize, Rect)]) {
+        for (n, &(i, row)) in seen.iter().enumerate() {
+            self.leaves(ui, i, row, n as f32 * AFTER);
+        }
+        self.all.clear();
+    }
+
+    /// As if all were thrown away, for the shots: Windows is not told.
+    pub fn film_clear(&mut self) {
+        self.empties = true;
+    }
+
+    /// What stands above the list. True if all of it is to be thrown away.
+    fn head(&mut self, ui: &Ui, r: Rect, found: &[usize]) -> bool {
+        let mut clear = false;
         ui.paint.text(Rect::new(r.x + PAD + 4.0, r.y + 20.0, 240.0, 34.0), "Clipboard", 26.0, Weight::Bold, Side::Left, ui.ink.text);
-        if !self.all.is_empty() {
+        let some = !self.all.is_empty();
+        let there = ui.spring(id("clips-some"), 0, if some { 1.0 } else { 0.0 }, 0.26, 1.0).clamp(0.0, 1.0);
+        if there > 0.01 {
             let at = Rect::new(r.right() - PAD - 92.0, r.y + 20.0, 92.0, 34.0);
             // Twice: the first press only asks.
             let armed = id("clips-clear");
             let left = ui.kept(armed, 0);
             let sure = left > 0.0;
-            if button(ui, armed, at, if sure { "Sure?" } else { "Clear all" }, sure) {
+            let mut pressed = false;
+            let mut draw = || pressed = button(ui, armed, at, if sure { "Sure?" } else { "Clear all" }, sure);
+            if there < 0.99 { ui.paint.rounded(at.grown(6.0), 23.0, there, draw) } else { draw() }
+            if pressed && some {
                 if sure {
-                    self.all.clear();
-                    self.job(Job::Clear);
+                    clear = true;
                     ui.put(armed, 0, 0.0);
                 } else {
                     ui.put(armed, 0, 1.0);
@@ -332,17 +382,31 @@ impl Clips {
             }
         }
         let field = Rect::new(r.x + PAD, r.y + 70.0, r.w - 2.0 * PAD, 48.0);
-        let touch = ui.touch(id("clips-search"), field);
-        ui::controls::tile(ui, field, 24.0, ui.ink.fill, 1.0);
-        ui.paint.icon(point(field.x + 26.0, field.center().y), Icon::Search, 20.0, ui.ink.second, touch.t);
-        let words = Rect::new(field.x + 48.0, field.y, field.w - 100.0, field.h);
+        let find = ui::controls::finder(ui, id("clips-search"), field, !self.query.is_empty(), false);
+        let (field, words) = (find.field, Rect { w: find.words.w - 40.0, ..find.words });
         self.field.mouse(ui, field, words, 16.0, Side::Left);
         self.field.draw(ui, words, 16.0, Side::Left, "Search what you copied");
         if !self.query.is_empty() {
             let count = Rect::new(field.right() - 60.0, field.y, 44.0, field.h);
             ui.paint.text(count, &found.len().to_string(), 14.0, Weight::Medium, Side::Right, ui.ink.third);
         }
+        if find.stop {
+            self.field.say("");
+            (self.query, self.chosen, self.scroll) = (String::new(), 0, 0.0);
+            ui.go_on(true);
+        }
+        clear
     }
+}
+
+/// The picture of an entry on its row.
+fn shown(ui: &Ui, row: Rect, p: &ID2D1Bitmap1) {
+    // SAFETY: a query of a bitmap of ours.
+    let size = unsafe { p.GetPixelSize() };
+    let (w, h) = (size.width as f32, size.height as f32);
+    let k = ((row.h - 20.0) / h).min((row.w - 64.0) / w);
+    let at = Rect::new(row.x + 10.0, row.y + (row.h - h * k) / 2.0, w * k, h * k);
+    ui.paint.rounded(at, 12.0, 1.0, || ui.paint.image(at, p, 1.0));
 }
 
 /// Win+V, or the button in the dock: opens it, closes it when it is open.
@@ -362,6 +426,7 @@ pub fn toggle(float: HWND) {
             (v.query, v.chosen, v.scroll, v.leave) = (String::new(), 0, 0.0, None);
             v.field = Field::default();
             v.front = front.0 as isize;
+            v.gone.clear();
         }
         f.show((W, H), 0.62).is_ok()
     });

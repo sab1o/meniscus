@@ -55,12 +55,15 @@ function sum(lines) {
     out.search = [...drives].map((drive) => {
       const mine = search.filter((r) => r.drive === drive), warm = mine.filter((r) => !r.first), of = (bench, f = () => true) => stats(runs.filter((r) => r.bench === bench && r.drive === drive && r.ok && f(r)).map((r) => r.ms));
       const check = lines.find((l) => l.kind === "check" && l.drive === drive);
+      // The words that `dir /s` was given too.
+      const dir = runs.filter((r) => r.bench === "search-dir" && r.drive === drive && counts(r)), asked = new Set(dir.map((r) => r.asked)), same = warm.filter((r) => asked.has(r.asked));
       // Of an older measurement only what it said in the end was kept, not every single look.
       const { median: middle, p95, most, runs: n } = lines.find((l) => l.kind === "told" && l.bench === "search" && l.drive === drive) || {}, told = n ? { runs: n, median: middle, p95, most } : null;
       return {
         drive, index: lines.find((l) => l.kind === "index" && l.drive === drive) || null, checked: check ? check.ok : null,
         build_ms: of("search-build"), open_first_ms: of("search-open", (r) => r.first), open_again_ms: of("search-open", (r) => !r.first),
         first_ms: stats(mine.filter((r) => r.first).map((r) => r.ms)), ms: stats(warm.map((r) => r.ms)) || told, only_told: !warm.length && !!told, refresh_ms: stats(warm.map((r) => r.refresh_ms)),
+        ...(dir.length && same.length ? { dir: { words: [...asked], ms: stats(dir.map((r) => r.ms)), ours: stats(same.map((r) => r.ms)) } } : {}),
         kinds: [...group(warm, (r) => r.sort)].map(([sort, r]) => ({ sort, ms: stats(r.map((x) => x.ms)) })),
       };
     });
@@ -101,7 +104,7 @@ const span = (s) => (s ? `${time(s.least)} to ${time(s.most)}` : "–");
 const table = (head, rows) => [`| ${head.join(" | ")} |`, `|${head.map((_, i) => (i ? "--:" : "---")).join("|")}|`, ...rows.map((r) => `| ${r.join(" | ")} |`)].join("\n");
 const WAYS = {
   meniscus: "**Meniscus**", "windows-shell": "Windows' shell copy engine (`IFileOperation`)", "robocopy-mt16": "`robocopy /E /MT:16`", tar: "Windows' `tar`", "tar-level1": "Windows' `tar`, level 1", "compress-archive": "`Compress-Archive`",
-  "compress-archive-fastest": "`Compress-Archive`, Fastest", "meniscus-marked": "**Meniscus**, a downloaded ZIP", "expand-archive": "`Expand-Archive`", "windows-zip-folder": "Windows' ZIP folder (`IFileOperation`)",
+  "compress-archive-fastest": "`Compress-Archive`, Fastest", "meniscus-marked": "**Meniscus**, a downloaded ZIP", "expand-archive": "`Expand-Archive`", "windows-zip-folder": "Windows' ZIP folder (`IFileOperation`)", "7-zip": "7-Zip", "7-zip-fastest": "7-Zip, level 1",
 };
 const STEPS = { started: "asked", taken: "taken", window: "window made", visible: "visible", answers: "answers", first: "first of the list", names: "names and pictures", opaque: "faded in", still: "still" };
 
@@ -157,6 +160,7 @@ function words(s, e, name) {
       const rows = [], add = (what, m) => m && rows.push([what, time(m.median), time(m.p95), time(m.p99), time(m.most), count(m.runs)]);
       add(d.only_told ? "One lookup, with seeing first what changed" : "One lookup in the index", d.ms); for (const k of d.kinds) add(`&nbsp;&nbsp;${k.sort}`, k.ms); add("Seeing first what changed on the drive", d.refresh_ms); add("The first time each question is asked", d.first_ms); add("Opening the index, first", d.open_first_ms); add("Opening it again", d.open_again_ms); add("Writing it, all folders read", d.build_ms);
       o.push(table(["", "Median", "95 % within", "99 % within", "Slowest", "Times"], rows), "");
+      if (d.dir) o.push(`The words ${d.dir.words.map((w) => `\`${w}\``).join(", ")} by themselves: ${time(d.dir.ours.median)} in the index, ${time(d.dir.ms.median)} with \`dir /s\` (${span(d.dir.ms)}, ${d.dir.ms.runs} runs), which reads every folder each time: ${count(Math.round(d.dir.ms.median / d.dir.ours.median))} times as long.`, "");
       if (d.only_told) o.push("Of the lookups only these three figures were kept, not every single one.", "");
     }
   }

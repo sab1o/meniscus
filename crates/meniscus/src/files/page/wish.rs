@@ -506,10 +506,7 @@ impl Files {
             let c = Rect::new(x, y, wide, high);
             w.kind_at = c;
             let t = ui.touch(id("wish-kind"), c);
-            let _ = ui.board.pane(&Pane::new(c, high / 2.0, ui.tone()));
-            ui.paint.plate(c, high / 2.0, faded(ui.ink.hover, t.wash));
-            ui::list::label(ui, id("wish-kind-name"), Rect::new(c.x + 18.0, c.y, c.w - 50.0, c.h), name, 14.0, ui.ink.text, t.hover);
-            ui.paint.icon(point(c.right() - 20.0, c.center().y), Icon::Down, 12.0, ui.ink.second, 0.0);
+            ui::controls::fold_glass(ui, id("wish-kind"), &t, c, name);
             kinds = t.clicked && w.ask.types.len() > 1;
             if w.focus == Some(Stop::Kind) {
                 ring(ui, c);

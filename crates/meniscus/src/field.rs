@@ -82,6 +82,11 @@ fn a_pair_of_units_makes_one_letter() {
 }
 
 impl Field {
+    /// How it looks, to go on being drawn once it is not typed in any more.
+    pub fn ghost(&self) -> Self {
+        Self { secret: self.secret, text: self.text.clone(), at: self.at, from: self.from, left: self.left.clone(), ..Self::default() }
+    }
+
     /// The first `chosen` letters of it are chosen.
     pub fn new(s: &str, chosen: usize) -> Self {
         let text: Vec<char> = s.chars().collect();

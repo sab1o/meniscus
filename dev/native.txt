@@ -1,71 +1,237 @@
 rest 800
-shot 1-desktop
-point 1500 300
+# Start: out of its button, a sum, and home again
+point 960 700
+rest 400
+film start 360 280 1200 800
 rest 500
-win
+glide 790 1047 300
+rest 100
+click 790 1047
 rest 1500
-shot 2-launcher
+glide 1650 640 200
+type 72 f to c
+rest 1700
+key 1B
+rest 600
+key 1B
+rest 1100
+cut
+# The dock: along its icons, and the menu of one of them
+point 1300 700
+rest 400
+film dock 360 560 1200 520
+rest 300
+glide 1127 1047 350
+glide 860 1047 1300
+glide 991 1047 500
+rest 250
+right 991 1047
+rest 1500
 key 1B
 rest 700
+glide 1350 760 300
+rest 700
+cut
+song
+# The control center: light, dark, and home
+point 1380 700
+rest 400
+film control 1440 90 480 990
+rest 300
+glide 1865 1047 400
+rest 100
 click 1865 1047
 rest 1500
-shot 5-control
+glide 1596 484 400
+click 1596 484
+rest 1500
+glide 1712 484 200
+click 1712 484
+rest 1200
+glide 1380 760 200
 key 1B
-rest 700
+rest 1100
+cut
+# Files with its preview, and the menu of a file
+set files_pane true
 cover
 run --files "C:\Users\Public\Documents\Weekend project"
 rest 1500
-place Files 410 90 1100 760
+place Files 360 80 1200 780
 rest 1200
-point 1700 300
-rest 400
-shot 3-files
-right 1005 400
-rest 1000
-shot 6-menu
+click 795 389
+rest 1500
+film menu 330 50 1260 840
+rest 700
+right 795 389
+rest 1300
+glide 880 470 350
+rest 250
+glide 890 560 450
+rest 700
 key 1B
-rest 500
+rest 700
+glide 795 389 300
+rest 700
+cut
 close
 cover
 run --tasks
 rest 2500
-place Tasks 410 90 1100 760
+place Tasks 360 80 1200 780
 rest 800
-click 518 272
-point 1700 300
-rest 9000
-shot 4-tasks
+click 468 262
+point 1750 300
+rest 24000
+shot tasks
+close
+# Emoji, over the lake
+cover
+run --note "C:\Users\Public\Documents\Weekend project\Shopping.txt"
+rest 800
+place Note 640 70 620 330
+rest 700
+click 720 290
+rest 200
+keys 5B BE
+rest 1600
+shot emoji
+key 1B
+rest 700
+close
+# The smaller windows
+cover
+run --note "C:\Users\Public\Documents\Weekend project\Shopping.txt"
+rest 800
+place Note 510 220 900 600
+rest 900
+point 1750 500
+rest 300
+shot note
 close
 cover
-point 1300 700
-rest 400
-film a 460 0 1000 1080
-rest 300
-glide 1060 1047 500
-glide 925 1047 450
-glide 830 1047 350
-rest 150
-win
-rest 1000
-glide 1150 620 500
-type 72 f to c
+run --view "C:\Users\Public\Documents\Weekend project\Dusk.jpg" --edit
 rest 1500
-key 1B
-rest 300
-key 1B
+place View 510 220 900 600
+rest 600
+# Its tools show while the pointer is over it.
+click 960 420
 rest 900
-cut
+shot edit
+close
 cover
-point 1500 700
-rest 400
-film b 920 0 1000 1080
+run --play "C:\Users\Public\Documents\Weekend project\Along the shore.mp4"
+rest 2500
+place Play 510 240 900 540
+rest 3000
+point 960 600
+rest 500
+shot play
+close
+cover
+run --settings Look
+rest 1500
+place Settings 510 220 900 600
+rest 900
+point 1750 500
 rest 300
-glide 1865 1047 700
-rest 150
-click 1865 1047
-rest 1100
-glide 1700 760 600
+shot look
+close
+cover
+run --settings "Instant Replay"
+rest 1500
+place Settings 510 220 900 600
+rest 900
+shot replay
+close
+cover
+run --settings Setup
+rest 1500
+place Settings 510 220 900 600
+rest 900
+shot setup
+close
+# Alt+Tab over a photo
+cover
+run --note "C:\Users\Public\Documents\Weekend project\Shopping.txt"
+rest 800
+place Note 420 200 700 500
+run --settings Look
+rest 1200
+place Settings 560 120 1000 700
+run --files "C:\Users\Public\Documents\Weekend project"
+rest 1200
+place Files 400 100 1100 760
+run --view "C:\Users\Public\Documents\Weekend project\Treeline.jpg"
+rest 1500
+place View 360 80 1200 750
+rest 900
+point 1750 300
+rest 300
+film switch 330 50 1260 820
+rest 500
+down 12
+key 9
+rest 1000
+key 9
 rest 700
+key 9
+rest 700
+shot switch
+key 9
+rest 900
 key 1B
+up 12
 rest 900
 cut
+close
+# A desk with work on it, and Start: both light and dark
+set files_pane false
+look light
+cover
+run --files "C:\Users\Public\Documents\Weekend project"
+rest 1500
+place Files 110 90 1060 700
+run --note "C:\Users\Public\Documents\Weekend project\Shopping.txt"
+rest 1000
+place Note 1240 90 560 400
+run --play "C:\Users\Public\Documents\Weekend project\Along the shore.mp4"
+rest 1500
+place Play 1010 400 800 480
+rest 1200
+click 1400 610
+rest 500
+point 1880 700
+rest 3500
+shot desk-light
+close
+cover
+win
+rest 1700
+shot start-light
+key 1B
+rest 700
+look dark
+cover
+run --files "C:\Users\Public\Documents\Weekend project"
+rest 1500
+place Files 110 90 1060 700
+run --note "C:\Users\Public\Documents\Weekend project\Shopping.txt"
+rest 1000
+place Note 1240 90 560 400
+run --play "C:\Users\Public\Documents\Weekend project\Along the shore.mp4"
+rest 1500
+place Play 1010 400 800 480
+rest 1200
+click 1400 610
+rest 500
+point 1880 700
+rest 3500
+shot desk-dark
+close
+cover
+win
+rest 1700
+shot start-dark
+key 1B
+rest 600

@@ -23,7 +23,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use ui::alert::Alert;
 use ui::controls::{bar, button, switch};
-use ui::ink::{Ink, faded};
+use ui::ink::{Ink, faded, mixed};
 use ui::list::{List, act, choice};
 use ui::{Icon, Point, Rect, Side, Ui, Weight, apart, id, point};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -87,23 +87,6 @@ pub(super) fn metric_of_by(by: By) -> Option<Metric> {
     }
 }
 
-/// A small iOS/macOS Settings-style coloured gradient tile for a sidebar row.
-fn sidebar_tile(ui: &Ui, tab: Tab, center: Point, icon: Icon, flex: f32, t: f32) {
-    use ui::ink::rgb;
-    let (top, bottom) = match tab {
-        Tab::Processes => (rgb(38, 152, 255), rgb(0, 110, 232)),
-        Tab::Details => (rgb(112, 112, 255), rgb(74, 68, 224)),
-        Tab::Performance => (rgb(56, 214, 118), rgb(24, 168, 82)),
-        Tab::Services => (rgb(52, 198, 210), rgb(22, 146, 168)),
-        Tab::Startup => (rgb(255, 166, 48), rgb(232, 118, 16)),
-        Tab::Users => (rgb(198, 108, 248), rgb(146, 62, 216)),
-    };
-    let s = (24.0 - flex).round();
-    let tile = Rect::around(center, s, s);
-    ui.paint.gradient_plate(tile, 6.5, top, bottom);
-    ui.paint.icon(center, icon, (14.0 - flex * 0.5).max(10.0), ui::ink::WHITE, t);
-}
-
 /// Seconds a sentence stays.
 pub const SAID: f32 = 3.0;
 
@@ -127,11 +110,11 @@ pub enum Tab {
 
 pub const TABS: [(Icon, &str, Tab); 6] = [
     (Icon::List, "Processes", Tab::Processes),
-    (Icon::Grid, "Details", Tab::Details),
-    (Icon::Rail, "Performance", Tab::Performance),
+    (Icon::Table, "Details", Tab::Details),
+    (Icon::Activity, "Performance", Tab::Performance),
     (Icon::Gear, "Services", Tab::Services),
     (Icon::Power, "Startup", Tab::Startup),
-    (Icon::Windowed, "Users", Tab::Users),
+    (Icon::People, "Users", Tab::Users),
 ];
 
 /// How often it reads, by name; None between the readings where it is paused.
@@ -780,7 +763,7 @@ impl Page {
         self.sidebar(Rect::new(0.0, 0.0, SIDE, b.h));
         let r = Rect::new(b.right() - 16.0 - 176.0, 18.0, 176.0, 44.0);
         let icons = [Icon::Gear, Icon::Min, if self.maximized { Icon::Restore } else { Icon::Max }, Icon::Close];
-        match bar(&self.ui, "window", r, &icons, Some(Icon::Close)) {
+        match bar(&self.ui, "window", r, &icons) {
             Some(Icon::Gear) => self.open_menu(Of::Options, Rect::new(r.x + 4.0, r.y + 4.0, 36.0, 36.0)),
             Some(Icon::Min) => self.act.push(Do::Min),
             Some(Icon::Close) => self.act.push(Do::Close),
@@ -888,31 +871,21 @@ impl Page {
         let field = Rect { x: ui.spring(id("find"), 8, at.x, 0.3, 1.0), w: ui.spring(id("find"), 9, at.w, 0.3, 1.0), ..at };
         self.field = field;
         self.stops.push(field);
-        let t = ui.touch(id("find"), field);
-        ui::controls::tile(ui, field, 20.0, ui.ink.fill, 1.0);
-        ui.paint.plate(field, 20.0, faded(ui.ink.hover, t.wash));
-        ui.paint.icon(point(field.x + 22.0, field.center().y), Icon::Search, 16.0, ui.ink.second, t.t);
-        // Room for the button that clears it, once there is something to clear.
-        let end = if self.search.words().is_empty() { 6.0 } else { 32.0 };
-        let words = Rect::new(field.x + 38.0, field.y, field.w - 38.0 - end, field.h);
+        let looks = !self.search.words().is_empty();
+        let find = ui::controls::finder(ui, id("find"), field, looks, true);
+        let (field, words) = (find.field, find.words);
         if self.asks {
             self.search.mouse(ui, field, words, 15.0, Side::Left);
         }
-        if self.asks || !self.search.words().is_empty() {
+        if self.asks || looks {
             self.search.draw(ui, words, 15.0, Side::Left, "Name or PID");
         } else {
             ui.paint.text(words, "Search", 15.0, Weight::Regular, Side::Left, ui.ink.second);
         }
-        let mut clear = false;
-        if !self.search.words().is_empty() {
-            let c = Rect::new(field.right() - 36.0, field.y, 36.0, field.h);
-            let t = ui.touch(id("find-none"), c);
-            ui.paint.icon(c.center(), Icon::Close, 11.0, if t.hover { ui.ink.text } else { ui.ink.second }, t.t);
-            clear = t.clicked;
-        } else if ui.pointer.pressed {
+        if !looks && ui.pointer.pressed {
             self.asks = ui.over(field);
         }
-        if clear {
+        if find.stop {
             self.search.say("");
             self.asks = false;
             self.look_for();
@@ -940,7 +913,8 @@ impl Page {
             if i != now {
                 ui.paint.plate(apart(a), ITEM / 2.0 - 2.0, faded(ui.ink.hover, t.wash));
             }
-            sidebar_tile(ui, *tab, point(a.x + 22.0, a.center().y), *icon, t.flex(), t.t);
+            let color = if i == now { ui.ink.text } else { mixed(ui.ink.second, ui.ink.text, 0.45) };
+            ui.paint.icon(point(a.x + 22.0, a.center().y), *icon, 21.0 - t.flex(), color, t.t);
             ui.paint.text(Rect::new(a.x + 44.0, a.y, a.w - 48.0, a.h), name, 16.0, if i == now { Weight::Bold } else { Weight::Regular }, Side::Left, ui.ink.text);
             if t.clicked {
                 go = Some(*tab);

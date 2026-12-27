@@ -5,7 +5,7 @@ use crate::runline::{self, History, Hint, Kind};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::mpsc::{Sender, channel};
-use ui::ink::faded;
+use ui::ink::{faded, white};
 use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -253,9 +253,7 @@ impl RunBox {
         let mut hint = None;
         for (i, (icon, says)) in [(Icon::Folder, "Browse"), (Icon::Shield, "Run as administrator  Ctrl+Shift+Enter")].into_iter().enumerate() {
             let at = point(bar.right() - 24.0 - 36.0 * i as f32, bar.center().y);
-            let t = ui.touch(id(("run-button", i)), Rect::around(at, 34.0, 34.0));
-            ui.paint.plate(Rect::around(at, 34.0, 34.0), 17.0, faded(ui.ink.hover, t.wash));
-            ui.paint.icon(at, icon, 18.0, ui.ink.text, t.t);
+            let t = ui::controls::round(ui, id(("run-button", i)), Rect::around(at, 34.0, 34.0), (icon, 18.0), white(0.0), 1.0);
             if t.hover {
                 hint = Some(says);
             }

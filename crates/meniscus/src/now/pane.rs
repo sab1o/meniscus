@@ -6,8 +6,8 @@ use crate::{bright, bt, sound, wifi};
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_RETURN};
 use std::collections::HashMap;
 use ui::controls::slider;
-use ui::ink::{faded, mixed};
-use ui::list::{self, Grown, List, Look, ROW, act, choice, grow, head, label};
+use ui::ink::{faded, mixed, white};
+use ui::list::{self, Grown, List, Look, ROW, act, choice, grow, head, named};
 use ui::panel::Panel;
 use ui::{Icon, Point, Rect, Side, Ui, Weight, apart, id, point};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -239,7 +239,7 @@ impl Now {
                 let off = ui.spring(id("more scroll"), 0, self.more.scroll, 0.18, 1.0);
                 let asleep = ui.asleep.get();
                 ui.asleep.set(asleep || !open);
-                ui.paint.clipped(area.within(&g.r), || match which {
+                g.rows(ui, || ui.paint.dissolved(area.within(&g.r), off, most - off, || match which {
                     Which::Sound => self.more.speakers(ui, area, area.y - off),
                     Which::Light => self.more.lights(ui, area, area.y - off),
                     Which::Wifi => self.more.networks(ui, area, area.y - off),
@@ -250,7 +250,7 @@ impl Now {
                             (self.more.quiet, self.more.open) = (picked, None);
                         }
                     }
-                });
+                }));
                 ui.asleep.set(asleep);
             });
         }
@@ -294,12 +294,7 @@ impl Now {
     /// The round button that turns into a list.
     pub(super) fn opener(&mut self, ui: &Ui, which: Which, at: Rect, icon: Icon, hint: &str) {
         self.more.button(which, at);
-        let touch = ui.touch(id(("opener", which as usize)), at);
-        let c = at.center();
-        let radius = at.w / 2.0 + 2.0 * touch.flex();
-        ui::controls::tile(ui, Rect::around(c, 2.0 * radius, 2.0 * radius), radius, ui.ink.fill, 1.0);
-        ui.paint.disc(c, radius, faded(ui.ink.hover, touch.wash));
-        ui.paint.icon(c, icon, 20.0, ui.ink.text, touch.t);
+        let touch = ui::controls::round(ui, id(("opener", which as usize)), at, (icon, 20.0), ui.ink.fill, 1.0);
         ui.hint(&touch, hint, at);
         if touch.clicked {
             self.more.toggle(which);
@@ -347,7 +342,7 @@ fn does(ui: &Ui, key: &str, r: Rect, area: Rect, icon: Icon, name: &str) -> bool
     let key = id(key);
     let t = row(ui, key, r, area);
     ui.paint.icon(point(r.x + 22.0, r.center().y), icon, 17.5, ui.ink.text, t.t);
-    label(ui, key, Rect::new(r.x + WORDS, r.y, r.w - WORDS - 12.0, r.h), name, 15.0, ui.ink.text, t.hover);
+    named(ui, key, Rect::new(r.x + WORDS, r.y, r.w - WORDS - 12.0, r.h), name, ui.ink.text, t.hover);
     t.clicked
 }
 
@@ -402,7 +397,7 @@ impl More {
             let t = row(ui, key, at, area);
             ui.paint.icon(point(at.x + 22.0, at.center().y), Icon::Wifi, 18.0, ui.ink.text, t.t);
             ui.paint.icon(point(at.right() - 20.0, at.center().y), Icon::Check, 16.0, ui.ink.lit, 0.0);
-            label(ui, key, Rect::new(at.x + WORDS, at.y, at.w - WORDS - 38.0, at.h), name, 15.0, ui.ink.text, t.hover);
+            named(ui, key, Rect::new(at.x + WORDS, at.y, at.w - WORDS - 38.0, at.h), name, ui.ink.text, t.hover);
             y += ROW;
         }
         if does(ui, "net nearby", Rect::new(area.x, y, area.w, ROW), area, Icon::Search, "Show networks nearby") {
@@ -474,7 +469,7 @@ impl More {
                 right -= wide + 8.0;
             }
             let room = right - at.x - WORDS;
-            label(ui, key, Rect::new(at.x + WORDS, at.y, room, at.h), &n.name, 15.0, ink, t.hover);
+            named(ui, key, Rect::new(at.x + WORDS, at.y, room, at.h), &n.name, ink, t.hover);
             if ui.paint.width(&n.name, 15.0, Weight::Regular) > room {
                 ui.hint(&t, &n.name, at);
             }
@@ -577,7 +572,7 @@ impl More {
                 right -= bw + 8.0;
             }
             let room = (right - at.x - WORDS).max(20.0);
-            label(ui, key, Rect::new(at.x + WORDS, at.y, room, at.h), &dev.name, 15.0, ui.ink.text, t.hover);
+            named(ui, key, Rect::new(at.x + WORDS, at.y, room, at.h), &dev.name, ui.ink.text, t.hover);
             if ui.paint.width(&dev.name, 15.0, Weight::Regular) > room {
                 ui.hint(&t, &dev.name, at);
             }
@@ -605,7 +600,7 @@ impl More {
                 ui.paint.icon(c, if o.phones { Icon::Headphones } else { Icon::Sound }, 17.5, ui.ink.second, t.t);
             }
             let room = at.w - WORDS - 12.0;
-            label(ui, key, Rect::new(at.x + WORDS, at.y, room, at.h), &o.name, 15.0, ui.ink.text, t.hover);
+            named(ui, key, Rect::new(at.x + WORDS, at.y, room, at.h), &o.name, ui.ink.text, t.hover);
             if ui.paint.width(&o.name, 15.0, Weight::Regular) > room {
                 ui.hint(&t, &o.name, at);
             }
@@ -626,8 +621,9 @@ impl More {
         for app in &mut self.sounds.apps {
             let at = Rect::new(area.x, y, area.w, APP);
             let art = Rect::around(point(at.x + 22.0, at.center().y), 36.0, 36.0);
-            let t = if ui.over(area) { ui.touch(id(("app mute", &app.exe)), art) } else { Default::default() };
-            ui.paint.disc(art.center(), 18.0 + 1.5 * t.flex(), faded(ui.ink.hover, t.wash));
+            let key = id(("app mute", &app.exe));
+            let t = if ui.over(area) { ui.touch(key, art) } else { Default::default() };
+            ui::controls::pressed(ui, key, &t, art, white(0.0), 1.0);
             let seen = if app.muted { 0.35 } else { 1.0 };
             let face = Rect::around(art.center(), 22.0, 22.0);
             match self.faces.get(&app.exe) {
@@ -771,7 +767,8 @@ mod tests {
             let mut now = screens(2);
             now.more.button(Which::Light, BUTTON);
             let mut panel = Panel::new((), HOME, PLACE);
-            let mut was: Option<Rect> = None;
+            // Where it was, and its button: the glass under it moves by itself.
+            let mut was: Option<(Rect, Point)> = None;
             for frame in 0..wait + 240 {
                 ui.advance(1.0 / 120.0);
                 panel.step(1.0 / 120.0, false);
@@ -783,19 +780,24 @@ mod tests {
                 let Some(g) = grow(&ui, id(("test list", n)), BUTTON, to, open) else { continue };
                 let g = laid(g, &panel);
                 let (on, round) = panel.outline();
+                // Its corners may take up all of it.
+                let round = round.min(on.shorter() / 2.0 - 0.01);
                 for p in outline(g.r, g.round()) {
                     let near = point(p.x.clamp(on.x + round, on.right() - round), p.y.clamp(on.y + round, on.bottom() - round));
                     assert!((p - near).length() <= round, "{n} {frame}: {p:?} of {:?} is off {on:?} with its corner of {round}", g.r);
                 }
+                // In the drop the contents are larger than on the panel, and reach past its round side: then it is as near
+                // to its button as there is room.
+                let button = panel.outward(BUTTON).within(&on.grown(-0.25 * round)).center();
                 match was {
-                    None => assert!((g.r.center() - panel.outward(BUTTON).center()).length() < 20.0, "{n}: {:?} is not at its button", g.r),
-                    Some(w) => assert!((g.r.center() - w.center()).length() < 24.0, "{n} {frame}: from {w:?} to {:?}", g.r),
+                    None => assert!((g.r.center() - button).length() < 20.0, "{n}: {:?} is not at its button", g.r),
+                    Some((w, before)) => assert!((g.r.center() - w.center() - (button - before)).length() < 24.0, "{n} {frame}: from {w:?} to {:?}", g.r),
                 }
-                was = Some(g.r);
+                was = Some((g.r, button));
             }
             assert!(!panel.moving());
             let to = now.pane_in((panel.place().w, panel.place().h), Which::Light).shifted(panel.place().x, panel.place().y);
-            assert!((was.unwrap().center() - to.center()).length() < 0.5);
+            assert!((was.unwrap().0.center() - to.center()).length() < 0.5);
         }
     }
 }

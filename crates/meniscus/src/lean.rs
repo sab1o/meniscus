@@ -238,9 +238,8 @@ pub fn closes() {
 
 /// Hands back at once: free pages of the heaps for good, and those that nobody touches until they are.
 pub fn shed() {
-    // The film that is kept, and what makes it, is needed sixty times a second.
     if crate::replay::joined() {
-        return render::settle();
+        return beside_the_film();
     }
     // HEAP_OPTIMIZE_RESOURCES_INFORMATION: its version and no flags.
     let all = [1u32, 0];
@@ -252,9 +251,88 @@ pub fn shed() {
     }
 }
 
+/// The same while this process films. The film that is kept stays where it is: nobody reads it until it is saved, so
+/// Windows would soon write it to the disk. Beside the windows, as it goes from region to region.
+fn beside_the_film() {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if BUSY.swap(true, Relaxed) {
+        return;
+    }
+    crate::helper::soon(|| {
+        render::settle();
+        all_but(&crate::replay::kept());
+        BUSY.store(false, Relaxed);
+    });
+}
+
+/// Has Windows take the pages of this process until they are touched again, but for the regions that begin at one of
+/// `stays`, in order.
+fn all_but(stays: &[usize]) {
+    let (mut at, mut m) = (0usize, MEMORY_BASIC_INFORMATION::default());
+    // SAFETY: queries of our own memory into a local. What is not locked, as nothing of ours is, only leaves the
+    // working set by this: nothing of it is lost.
+    unsafe {
+        while VirtualQuery(Some(at as *const _), &mut m, size_of_val(&m)) != 0 {
+            let next = m.BaseAddress as usize + m.RegionSize;
+            if m.State == MEM_COMMIT && !m.Protect.contains(PAGE_GUARD) && stays.binary_search(&(m.AllocationBase as usize)).is_err() {
+                let _ = VirtualUnlock(m.BaseAddress, m.RegionSize);
+            }
+            if next <= at {
+                break;
+            }
+            at = next;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Mutex, PoisonError};
+
+    /// Held by a test that hands back the pages of this process: another would take them from under it.
+    static ALONE: Mutex<()> = Mutex::new(());
+
+    /// How many of the pages that begin in it are in memory.
+    fn there(all: &[u8]) -> usize {
+        let mut w: Vec<_> = all.chunks(4096).map(|page| PSAPI_WORKING_SET_EX_INFORMATION { VirtualAddress: page.as_ptr().cast_mut().cast(), ..Default::default() }).collect();
+        // SAFETY: a list of the size told, about memory of this process.
+        unsafe { QueryWorkingSetEx(GetCurrentProcess(), w.as_mut_ptr().cast(), size_of_val(&w[..]) as u32) }.unwrap();
+        w.iter().filter(|w| unsafe { w.VirtualAttributes.Flags } & 1 == 1).count()
+    }
+
+    /// The film stays in memory, the rest goes, and all of it is as it was.
+    #[test]
+    fn the_film_stays_while_the_rest_is_handed_back() {
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
+        // SAFETY: memory of this test, asked about in a struct of its size.
+        unsafe {
+            let make = || {
+                let at = VirtualAlloc(None, 1 << 20, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE).cast::<u8>();
+                at.write_bytes(7, 1 << 20);
+                at
+            };
+            let there = |at: *mut u8| there(std::slice::from_raw_parts(at, 1 << 20));
+            let (film, rest) = (make(), make());
+            // Only these two: the other tests of this process are at work.
+            let mut stays = vec![film as usize];
+            let mut m = MEMORY_BASIC_INFORMATION::default();
+            let mut at = 0usize;
+            while VirtualQuery(Some(at as *const _), &mut m, size_of_val(&m)) != 0 {
+                if m.AllocationBase as usize != rest as usize {
+                    stays.push(m.AllocationBase as usize);
+                }
+                at = m.BaseAddress as usize + m.RegionSize;
+            }
+            stays.sort_unstable();
+            all_but(&stays);
+            assert!(there(film) == 256 && there(rest) < 16, "{} {}", there(film), there(rest));
+            assert!((0..1 << 20).all(|i| film.add(i).read() == 7 && rest.add(i).read() == 7));
+            for at in [film, rest] {
+                VirtualFree(at.cast(), 0, MEM_RELEASE).unwrap();
+            }
+        }
+    }
 
     #[test]
     fn only_what_is_not_used_is_handed_back() {
@@ -300,15 +378,14 @@ mod tests {
 
     #[test]
     fn what_lay_about_is_gone_and_comes_back_whole() {
+        let _alone = ALONE.lock().unwrap_or_else(PoisonError::into_inner);
         let mut lies = vec![7u8; 24 << 20];
-        let before = holds();
+        let (all, before, held) = (lies.chunks(4096).count(), there(&lies), holds());
         shed();
-        let after = holds();
-        assert!(before > mb(20) && after < before / 2, "{before} -> {after}");
+        // Only its own: the other tests of this process are at work.
+        let after = there(&lies);
+        assert!(held > 20 << 20 && before > all / 10 * 9 && after < all / 20, "{before} -> {after} of {all}");
         lies[12 << 20] += 1;
         assert!(lies.iter().map(|b| *b as u64).sum::<u64>() == 7 * lies.len() as u64 + 1);
-        fn mb(n: u64) -> u64 {
-            n << 20
-        }
     }
 }

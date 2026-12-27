@@ -180,7 +180,7 @@ impl<W: Write + Seek> Writer<W> {
         let mut e = Entry { how: how(&name), name, crc: 0, packed: 0, size: 0, at, when: dos(file.metadata()?.modified().unwrap_or(SystemTime::UNIX_EPOCH)), dir: false };
         self.local(&e)?;
         let start = self.out.stream_position()?;
-        (e.size, e.crc) = squeeze(file, e.how, &mut self.out)?;
+        (e.size, e.crc) = if e.how == 0 { squeeze(file, 0, &mut self.out)? } else { spread(file, &mut self.out)? };
         let end = self.out.stream_position()?;
         e.packed = end - start;
         self.out.seek(SeekFrom::Start(at))?;
@@ -230,14 +230,112 @@ fn how(name: &str) -> u16 {
     if packed { 0 } else { 8 }
 }
 
+/// Much smaller than the lightest level in nearly the same time. The next ones take far longer for little.
+const LEVEL: u32 = 2;
+
+/// So much of a large file is packed by itself.
+const PART: usize = 1 << 20;
+
+/// A part of a large file on its way: what it was, what it became, its sum, and whether it is the last one.
+#[derive(Default)]
+struct Part {
+    plain: Vec<u8>,
+    packed: Vec<u8>,
+    sum: flate2::Crc,
+    last: bool,
+}
+
+impl Part {
+    fn pack(&mut self, with: &mut flate2::Compress) -> Result<()> {
+        use flate2::{FlushCompress, Status};
+        self.sum = flate2::Crc::new();
+        self.sum.update(&self.plain);
+        self.packed.clear();
+        with.reset();
+        // Each but the last ends on a whole byte, so that the next one can follow it as if one had packed them all.
+        let how = if self.last { FlushCompress::Finish } else { FlushCompress::Sync };
+        loop {
+            self.packed.reserve(self.plain.len() / 2 + 1024);
+            let read = with.total_in() as usize;
+            let end = with.compress_vec(&self.plain[read..], &mut self.packed, how).map_err(|_| wrong("not packed"))?;
+            let room = self.packed.len() < self.packed.capacity();
+            if end == Status::StreamEnd || !self.last && room && with.total_in() as usize == self.plain.len() {
+                return Ok(());
+            }
+        }
+    }
+}
+
+/// Everything of a large file into `out`, packed by all cores in parts. Gives how much there was, and its sum.
+fn spread(from: impl Read + Send, out: &mut impl Write) -> Result<(u64, u32)> {
+    let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).min(16);
+    // Only so many are on their way: nobody reads on while the writing waits for an earlier one.
+    let (back, empty) = sync_channel::<Part>(threads * 2);
+    for _ in 0..threads * 2 {
+        let _ = back.send(Part::default());
+    }
+    let (send, packed) = sync_channel::<(usize, Result<Part>)>(threads * 2);
+    let source = Mutex::new((from, empty, 0, false));
+    let next = || {
+        let mut s = source.lock().unwrap_or_else(|e| e.into_inner());
+        let (from, empty, i, over) = &mut *s;
+        if *over {
+            return None;
+        }
+        let mut part = empty.recv().ok()?;
+        part.plain.clear();
+        let read = from.by_ref().take(PART as u64).read_to_end(&mut part.plain);
+        part.last = part.plain.len() < PART;
+        *over = part.last || read.is_err();
+        *i += 1;
+        Some((*i - 1, read.map(|_| part)))
+    };
+    std::thread::scope(|s| {
+        for _ in 0..threads {
+            let (send, next) = (send.clone(), &next);
+            s.spawn(move || {
+                let mut with = flate2::Compress::new(Compression::new(LEVEL), false);
+                while let Some((i, part)) = next() {
+                    let part = part.and_then(|mut p| p.pack(&mut with).map(|()| p));
+                    if send.send((i, part)).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(send);
+        // Dropped with the end of this, also when something went wrong: then the threads end too.
+        let (back, packed) = (back, packed);
+        // The sum counts in 32 bits only.
+        let (mut early, mut sum, mut size) = (HashMap::new(), flate2::Crc::new(), 0);
+        for i in 0.. {
+            let part = loop {
+                if let Some(part) = early.remove(&i) {
+                    break part;
+                }
+                let (n, part) = packed.recv().map_err(|_| wrong("not packed"))?;
+                early.insert(n, part);
+            }?;
+            out.write_all(&part.packed)?;
+            sum.combine(&part.sum);
+            size += part.plain.len() as u64;
+            job::did(part.plain.len() as u64)?;
+            if part.last {
+                break;
+            }
+            let _ = back.send(part);
+        }
+        Ok((size, sum.sum()))
+    })
+}
+
 /// Everything of `from` into `out`. Gives how much there was, and its sum.
 fn squeeze(mut from: impl Read, how: u16, out: &mut impl Write) -> Result<(u64, u32)> {
     if how == 0 {
         let mut sum = CrcWriter::new(out);
         return Ok((copy(&mut from, &mut sum)?, sum.crc().sum()));
     }
-    // The fast way: a tenth larger than the thorough one, in a third of the time.
-    let mut sum = CrcWriter::new(DeflateEncoder::new(out, Compression::new(1)));
+    let mut sum = CrcWriter::new(DeflateEncoder::new(out, Compression::new(LEVEL)));
     let size = copy(&mut from, &mut sum)?;
     let crc = sum.crc().sum();
     sum.into_inner().finish()?;
@@ -791,7 +889,11 @@ fn unzip(from: &Path, to: &Path) -> Result<()> {
     let list = read(from)?;
     // Looked at before the first one is written.
     let places = list.iter().map(|e| below(to, &e.name).ok_or_else(|| wrong("leads elsewhere"))).collect::<Result<Vec<_>>>()?;
-    job::more(list.iter().map(|e| e.size).sum());
+    let all = list.iter().fold(0u64, |n, e| n.saturating_add(e.size));
+    if !crate::copier::fits(all, to) {
+        return Err(std::io::ErrorKind::StorageFull.into());
+    }
+    job::more(all);
     let mut files = Vec::with_capacity(list.len());
     let mut made = HashSet::new();
     for (e, place) in list.iter().zip(&places) {
@@ -1022,6 +1124,7 @@ pub fn run(paths: Vec<String>, how: How, post: Post, shows: bool) {
         post.give(Got::Packed(made.map(|p| p.to_string_lossy().into_owned()).map_err(|e| match (out, e.to_string().as_str()) {
             // As asked.
             _ if ended => "",
+            _ if e.kind() == std::io::ErrorKind::StorageFull => "There is not enough room for this.",
             (_, "password") => "Could not open it: it has a password",
             (true, "leads elsewhere") => "Could not extract it: it wants to write outside of its folder",
             (true, _) => "Could not extract this",
@@ -1045,6 +1148,66 @@ mod tests {
         let d = std::env::temp_dir().join(format!("meniscus-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_large_file_in_parts_is_one_stream() {
+        let mut seed = 5u64;
+        for size in [0, 1, PART - 1, PART, PART + 1, PART * 40 + 7] {
+            // Words, and every fourth part something that cannot be made smaller.
+            let plain: Vec<u8> = (0..size)
+                .map(|i| {
+                    seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                    if i / PART % 4 == 3 { (seed >> 40) as u8 } else { b"some words "[(i + (seed >> 61) as usize) % 11] }
+                })
+                .collect();
+            let (mut packed, mut again) = (Vec::new(), Vec::new());
+            let (long, sum) = spread(&plain[..], &mut packed).unwrap();
+            let mut one = flate2::bufread::DeflateDecoder::new(&packed[..]);
+            one.read_to_end(&mut again).unwrap();
+            assert!(again == plain, "{size}");
+            assert_eq!(one.total_in(), packed.len() as u64);
+            let mut whole = flate2::Crc::new();
+            whole.update(&plain);
+            assert_eq!((long, sum), (size as u64, whole.sum()));
+        }
+    }
+
+    #[test]
+    fn a_large_file_that_cannot_be_read_or_written_ends_it() {
+        struct Fails(usize);
+        impl Read for Fails {
+            fn read(&mut self, b: &mut [u8]) -> Result<usize> {
+                self.0 = self.0.checked_sub(b.len()).ok_or_else(|| wrong("gone"))?;
+                b.fill(7);
+                Ok(b.len())
+            }
+        }
+        impl Write for Fails {
+            fn write(&mut self, b: &[u8]) -> Result<usize> {
+                self.0 = self.0.checked_sub(b.len()).ok_or_else(|| wrong("full"))?;
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> Result<()> {
+                Ok(())
+            }
+        }
+        assert_eq!(spread(Fails(PART * 50), &mut Vec::new()).unwrap_err().to_string(), "gone");
+        assert_eq!(spread(std::io::repeat(1).take(200 << 20), &mut Fails(20_000)).unwrap_err().to_string(), "full");
+    }
+
+    #[test]
+    fn what_has_no_room_is_not_begun() {
+        let dir = dir("room");
+        let (zip, to) = (dir.join("a.zip"), dir.join("to"));
+        std::fs::create_dir(&to).unwrap();
+        let mut w = Writer { out: File::create_new(&zip).unwrap(), list: Vec::new() };
+        w.whole("a/b.txt".into(), Packed { how: 0, crc: 0, size: 1, when: (0, 0), bytes: vec![1] }).unwrap();
+        w.list[0].size = 1 << 60;
+        w.finish().unwrap();
+        assert_eq!(unzip(&zip, &to).unwrap_err().kind(), std::io::ErrorKind::StorageFull);
+        assert_eq!(std::fs::read_dir(&to).unwrap().count(), 0);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

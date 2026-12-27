@@ -3,17 +3,14 @@
 //! it. It is drawn into the copy, and what was there is put back before the copy is.
 
 use super::film::gone;
-use super::{Msg, now};
-use std::sync::mpsc::{Receiver, Sender, channel};
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use super::now;
 use windows::Win32::Graphics::Direct3D::D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST;
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::Win32::System::Performance::QueryPerformanceFrequency;
-use windows::Win32::System::Threading::*;
-use windows_core::{Error, Interface, Result};
+use windows_core::{Interface, Result};
 
 /// So long after Windows took the copy away (a locked screen, a question of the administrator, a game that takes the
 /// whole screen) it is asked for again, in Windows' 100 ns.
@@ -117,11 +114,16 @@ impl Pen {
     }
 
     fn takes(&mut self, s: Option<Shape>) -> Result<()> {
-        self.now = None;
         if let Some(s) = s {
             let shape = self.picture((s.size.0 * 2, s.size.1), Some(&s.px))?.1;
-            let (below, view) = self.picture(s.size, None)?;
+            // The scratch surface is overwritten before every use.
+            let (below, view) = match self.now.take() {
+                Some((_, below, view, size)) if size == s.size => (below, view),
+                _ => self.picture(s.size, None)?,
+            };
             self.now = Some((shape, below, view, s.size));
+        } else {
+            self.now = None;
         }
         Ok(())
     }
@@ -179,6 +181,16 @@ pub(super) struct Twin {
     size: (u32, u32),
     pen: Pen,
     at: Option<(i32, i32)>,
+    first: bool,
+    cursor: Option<Cursor>,
+}
+
+#[derive(PartialEq)]
+struct Cursor {
+    kind: u32,
+    size: (u32, u32),
+    pitch: u32,
+    bytes: Vec<u8>,
 }
 
 impl Twin {
@@ -191,13 +203,19 @@ impl Twin {
         {
             return Err(gone());
         }
-        let mut twin = Self { dev: dev.clone(), screen: screen.cast()?, copy: None, again: 0, size: (0, 0), pen: Pen::new(dev)?, at: None };
+        let mut twin = Self { dev: dev.clone(), screen: screen.cast()?, copy: None, again: 0, size: (0, 0), pen: Pen::new(dev)?, at: None, first: true, cursor: None };
         twin.size = twin.open()?;
         Ok(twin)
     }
 
     pub fn size(&self) -> (u32, u32) {
         self.size
+    }
+
+    /// While Windows has taken the desktop away, waking before the next
+    /// DuplicateOutput attempt cannot yield a picture.
+    pub fn retry_at(&self) -> Option<i64> {
+        self.copy.is_none().then_some(self.again)
     }
 
     #[cfg(test)]
@@ -220,6 +238,7 @@ impl Twin {
                 return Err(gone());
             }
             self.copy = Some(copy);
+            self.first = true;
             Ok((is.ModeDesc.Width, is.ModeDesc.Height))
         }
     }
@@ -248,16 +267,27 @@ impl Twin {
             other => other?,
         }
         let _held = Held(&copy);
+        let before = self.at;
         if is.LastMouseUpdateTime != 0 {
             self.at = is.PointerPosition.Visible.as_bool().then_some((is.PointerPosition.Position.x, is.PointerPosition.Position.y));
         }
+        let mut unchanged = is.PointerShapeBufferSize == 0;
         if is.PointerShapeBufferSize > 0 {
             let mut px = vec![0u8; is.PointerShapeBufferSize as usize];
             let (mut n, mut s) = (0, DXGI_OUTDUPL_POINTER_SHAPE_INFO::default());
             // SAFETY: as much room as it asked for.
             if unsafe { copy.GetFramePointerShape(px.len() as u32, px.as_mut_ptr().cast(), &mut n, &mut s) }.is_ok() {
-                self.pen.takes(shape(s.Type, (s.Width, s.Height), s.Pitch, &px))?;
+                let cursor = Cursor { kind: s.Type, size: (s.Width, s.Height), pitch: s.Pitch, bytes: px };
+                unchanged = self.cursor.as_ref() == Some(&cursor);
+                if !unchanged {
+                    self.pen.takes(shape(cursor.kind, cursor.size, cursor.pitch, &cursor.bytes))?;
+                    // Do not retain unusually large accessibility cursors on the CPU.
+                    self.cursor = (cursor.bytes.len() <= 16384).then_some(cursor);
+                }
             }
+        }
+        if !self.first && before == self.at && pointer_only(&is, unchanged) {
+            return Ok(None);
         }
         let shown = is.LastPresentTime.max(is.LastMouseUpdateTime);
         let picture: ID3D11Texture2D = got.ok_or_else(gone)?.cast()?;
@@ -266,8 +296,13 @@ impl Twin {
             Some(p) => self.pen.over(&picture, self.size, p, || then(&picture, at))?,
             None => then(&picture, at)?,
         }
+        self.first = false;
         Ok(Some(at))
     }
+}
+
+fn pointer_only(info: &DXGI_OUTDUPL_FRAME_INFO, unchanged: bool) -> bool {
+    unchanged && info.LastMouseUpdateTime != 0 && info.LastPresentTime == 0 && info.AccumulatedFrames == 0 && info.TotalMetadataBufferSize == 0
 }
 
 /// A count of Windows' clock in 100 ns.
@@ -278,49 +313,25 @@ fn ticks(n: i64) -> i64 {
     (i128::from(n) * 10_000_000 / i128::from(a)) as i64
 }
 
-/// Says when to look at the screen: it is sent the time, and answers with `Msg::Frame` then. Ends with its sender.
-pub(super) fn waker(to: Sender<Msg>) -> Result<Sender<i64>> {
-    struct Clock(HANDLE);
-    // SAFETY: a handle of the process.
-    unsafe impl Send for Clock {}
-    impl Drop for Clock {
-        fn drop(&mut self) {
-            // SAFETY: our own, closed once.
-            let _ = unsafe { CloseHandle(self.0) };
-        }
-    }
-    // SAFETY: a clock of our own, as exact as Windows has them.
-    let clock = Clock(unsafe { CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0) }?);
-    let (wake, times): (_, Receiver<i64>) = channel();
-    std::thread::Builder::new()
-        .name("beat".into())
-        .spawn(move || {
-            let clock = clock;
-            super::promptly();
-            while let Ok(at) = times.recv() {
-                let left = at - now();
-                if left > 0 {
-                    // SAFETY: the clock lives as long as this thread.
-                    unsafe {
-                        if SetWaitableTimer(clock.0, &-left, 0, None, None, false).is_ok() {
-                            WaitForSingleObject(clock.0, 1000);
-                        }
-                    }
-                }
-                if to.send(Msg::Frame).is_err() {
-                    break;
-                }
-            }
-        })
-        .map_err(|_| Error::from_thread())?;
-    Ok(wake)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use windows::Win32::Foundation::HMODULE;
     use windows::Win32::Graphics::Direct3D::D3D_DRIVER_TYPE_WARP;
+
+    #[test]
+    fn a_mouse_notification_must_not_hide_a_new_picture_or_cursor() {
+        let mut info = DXGI_OUTDUPL_FRAME_INFO { LastMouseUpdateTime: 1, ..Default::default() };
+        assert!(pointer_only(&info, true));
+        info.LastPresentTime = 1;
+        assert!(!pointer_only(&info, true));
+        info.LastPresentTime = 0;
+        info.PointerShapeBufferSize = 16;
+        assert!(!pointer_only(&info, false));
+        assert!(pointer_only(&info, true));
+        info.TotalMetadataBufferSize = 1;
+        assert!(!pointer_only(&info, true));
+    }
 
     #[test]
     fn a_pointer_of_each_kind_is_read() {

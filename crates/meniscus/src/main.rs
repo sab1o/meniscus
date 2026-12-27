@@ -38,6 +38,7 @@ mod defaults;
 #[cfg(windows)]
 mod desktop;
 #[cfg(windows)]
+mod boxes;
 mod dialogs;
 #[cfg(windows)]
 mod dock;
@@ -156,7 +157,9 @@ mod sound;
 mod stay;
 #[cfg(windows)]
 mod switcher;
+mod tidy;
 /// Icons of apps in one shape.
+#[cfg(windows)]
 mod tiles;
 #[cfg(windows)]
 mod tabs;
@@ -226,6 +229,7 @@ fn main() -> windows_core::Result<()> {
     if args.iter().any(|a| a == "--give-back") {
         defaults::Side::ALL.into_iter().for_each(defaults::off);
         dialogs::off();
+        tidy::give_back(!args.iter().any(|a| a == "--quiet"));
         // The switches too: with them on, the next start would take folders again.
         config::Config::change(|c| (c.dialogs, c.ours, c.ours_text) = (false, false, false));
         return Ok(());
@@ -255,6 +259,10 @@ fn main() -> windows_core::Result<()> {
     }
     if let Some(n) = value("--toasts") {
         toast::alone(n.parse().unwrap_or(20));
+        return Ok(());
+    }
+    if args.iter().any(|a| a == "--boxes") {
+        boxes::alone();
         return Ok(());
     }
     if args.iter().any(|a| a == "--snip") {

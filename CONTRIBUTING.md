@@ -36,10 +36,10 @@ Then, in Git Bash. None of it needs the network:
 
 `dev/release.ps1` makes the real release. It needs the owner's private key, so it works for nobody else. No other part of building does.
 
-For a release, install PowerShell 7.4 or newer (`pwsh.exe`) and run `cargo fetch --locked` first.
+For a release, run `cargo fetch --locked` first.
 The release script checks the default Windows Cargo cache and its extracted sources offline against `Cargo.lock` before compiling.
 The Windows workflow also checks the public crates.io checksums and withdrawal status. To run that check yourself, use
-`pwsh -NoProfile -File dev/check-dependencies.ps1 -CheckRegistry`. This sends requests for public package names to crates.io.
+`powershell -NoProfile -ExecutionPolicy Bypass -File dev/check-dependencies.ps1 -CheckRegistry`. This sends requests for public package names to crates.io.
 
 The Windows install, setup and release scripts require current Microsoft Defender with real-time protection.
 If a check fails, keep the build out of use and inspect Protection History. Passing a scan cannot establish that the program is safe.

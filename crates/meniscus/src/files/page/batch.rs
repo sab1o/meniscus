@@ -180,7 +180,7 @@ impl Sheet {
             let list = Rect::new(x, y, inner, list_h);
             self.scroll = self.scroll.clamp(0.0, (whole - list_h).max(0.0));
             let off = ui.spring(key.with("scroll"), 0, self.scroll, 0.16, 1.0);
-            ui.paint.clipped(list, || {
+            ui.paint.dissolved(list, off, whole - list_h - off, || {
                 let half = (inner - 60.0) / 2.0;
                 for (i, p) in self.plans.iter().enumerate() {
                     let row = Rect::new(x + 16.0, y + i as f32 * LINE - off, half, LINE);

@@ -4,13 +4,14 @@ use crate::ink::Ink;
 use crate::paint::{Paint, Side, Weight};
 use crate::pen;
 use render::Device;
-use render::glass::board::{Board, Pane};
+use render::glass::board::{Board, Light, Pane};
 use render::glass::geometry::{Point, Rect, point};
 use render::glass::recipe::{Recipe, Tone};
 use render::glass::spring::{FINE, LENGTH, Spring};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::rc::Rc;
 use windows_core::Result;
 
 /// A control's name, the same from one frame to the next.
@@ -82,6 +83,14 @@ impl Touch {
     }
 }
 
+/// A button that is a menu now, or was clicked to become one: see [`Ui::turns`].
+struct Source {
+    at: Rect,
+    look: Option<Recipe>,
+    face: Rc<dyn Fn(&Ui, Rect)>,
+    seen: u64,
+}
+
 pub struct Ui {
     pub board: Board,
     pub paint: Paint,
@@ -93,6 +102,8 @@ pub struct Ui {
     pub covered: Cell<Option<Rect>>,
     /// All that asked whether the pointer is on it in this frame.
     asked: RefCell<Vec<Rect>>,
+    /// The glass with a light in it that follows the pointer.
+    lit: RefCell<Vec<Rect>>,
     /// Drawing into a picture: controls show themselves at rest and feel nothing.
     pub asleep: Cell<bool>,
     /// Drawing into the picture a moving pane carries: controls work, but hold no glass of their own.
@@ -103,6 +114,9 @@ pub struct Ui {
     pub clicked: Cell<Rect>,
     /// A menu was opened: whoever has the window takes this after the frame and has the others close theirs.
     pub menued: Cell<bool>,
+    /// The buttons that are menus in this frame, and what is known of them.
+    gone: RefCell<Vec<Rect>>,
+    sources: RefCell<Vec<Source>>,
     /// The name of what the pointer is on, and the one shown last.
     hints: RefCell<[Option<(String, Rect)>; 2]>,
     hint_rect: Cell<Option<Rect>>,
@@ -127,6 +141,22 @@ pub struct Moves(Box<[(Id, u8)]>);
 /// colour, and what gives under a press, 10 DIPs at the most, no further than [`LENGTH`].
 const NEAR: f32 = 0.0025;
 
+/// A press lights the glass for so many seconds at least.
+const FLARE: f32 = 0.1;
+/// How far a button is drawn along by the pointer, and how much longer it gets, at the most: so much of its shorter
+/// side, and no more than so many DIPs.
+const REINS: (f32, f32) = (0.2, 9.0);
+
+/// Whether a menu that came out of `a` belongs to the button in `b`, which may give a little under the press.
+fn same_place(a: Rect, b: Rect) -> bool {
+    (a.center() - b.center()).length() < 4.0
+}
+
+/// How much of a pane a glass button is: 0 for a small one, 1 for one as large as a card.
+fn bulk(r: Rect) -> f32 {
+    if r.w.max(r.h) < 120.0 { 0.0 } else { ((r.shorter() - 44.0) / 116.0).clamp(0.0, 1.0) }
+}
+
 /// The longest step of one frame, in seconds: after a stall things go on from where they were.
 const LONGEST: f32 = 0.034;
 
@@ -142,12 +172,15 @@ impl Ui {
             still: false,
             covered: Cell::new(None),
             asked: RefCell::default(),
+            lit: RefCell::default(),
             asleep: Cell::new(false),
             flat: Cell::new(false),
             kept: RefCell::default(),
             held: Cell::new(None),
             clicked: Cell::new(Rect::default()),
             menued: Cell::new(false),
+            gone: RefCell::default(),
+            sources: RefCell::default(),
             hints: RefCell::default(),
             hint_rect: Cell::new(None),
             hushed: Cell::new(None),
@@ -170,7 +203,11 @@ impl Ui {
         self.moving.set(false);
         self.acting.set(false);
         self.covered.set(None);
+        self.gone.get_mut().clear();
+        let frame = self.frame;
+        self.sources.get_mut().retain(|s| s.seen + 2 >= frame);
         self.asked.get_mut().clear();
+        self.lit.get_mut().clear();
         self.paint.turn();
     }
 
@@ -344,6 +381,11 @@ impl Ui {
         self.kept.borrow().get(&(id, part)).map_or(0.0, |k| k.spring.x)
     }
 
+    /// How fast a value moves, in its own measure a second.
+    pub fn speed(&self, id: Id, part: u8) -> f32 {
+        self.kept.borrow().get(&(id, part)).map_or(0.0, |k| k.spring.v)
+    }
+
     /// Puts a value somewhere, from where the next frames move it.
     pub fn put(&self, id: Id, part: u8, x: f32) {
         self.kept.borrow_mut().insert((id, part), Kept { spring: Spring::at(x), seen: self.frame, put: true });
@@ -355,17 +397,70 @@ impl Ui {
     }
 
     /// Whether a move of the pointer changes anything that was drawn: it came onto something or
-    /// left it. Nothing is, while no button is held, that follows it any other way.
+    /// left it, or moves on glass whose light follows it.
     pub fn stirs(&self, to: Option<Point>) -> bool {
         let from = self.pointer.at;
         let on = |p: Option<Point>, r: &Rect| p.is_some_and(|p| p.x >= r.x && p.x < r.right() && p.y >= r.y && p.y < r.bottom());
-        self.pointer.down || self.asked.borrow().iter().any(|r| on(from, r) != on(to, r))
+        self.pointer.down || self.asked.borrow().iter().any(|r| on(from, r) != on(to, r)) || from != to && self.lit.borrow().iter().any(|r| on(to, r))
     }
 
     /// Whether the pointer is on `area` and on nothing above it.
     pub fn over(&self, area: Rect) -> bool {
         self.asked.borrow_mut().push(area);
         !self.asleep.get() && self.pointer.at.is_some_and(|p| self.feels(p, area))
+    }
+
+    /// The light in the glass `area` under the pointer: it comes up where the pointer comes in, follows it, and goes
+    /// out behind it. Under a press it flares, and as that is let go it runs apart over the glass.
+    /// For the [`Pane::light`](render::glass::board::Pane) of a pane at rest.
+    pub fn light(&self, id: Id, area: Rect) -> Option<Light> {
+        if self.still || self.asleep.get() || self.flat.get() || !cfg!(test) && !render::style::icons_act() {
+            return None;
+        }
+        let on = self.over(area);
+        self.lit.borrow_mut().push(area);
+        // Part 241: for how long it flares yet at least. 242: whether it was pressed here. A button that was a panel
+        // since does not go on with that when it is back.
+        if self.kept.borrow().get(&(id, 245)).is_none_or(|k| k.seen + 1 < self.frame) {
+            self.put(id, 241, 0.0);
+            self.put(id, 242, 0.0);
+        }
+        if self.pointer.pressed {
+            self.put(id, 242, if on { 1.0 } else { 0.0 });
+            if on {
+                self.put(id, 241, FLARE);
+                self.put(id, 244, 0.0);
+            }
+        }
+        let (left, here) = (self.kept(id, 241), self.kept(id, 242) > 0.5);
+        self.put(id, 241, (left - self.dt).max(0.0));
+        self.go_on(left > 0.0);
+        let held = here && (self.pointer.down || left > 0.0);
+        // Told from the corner of its glass, which may move.
+        if let Some(at) = self.pointer.at.filter(|_| on || held) {
+            let goal = [at.x - area.x, at.y - area.y];
+            let new = self.spring_now(id, 245) < 0.02 && self.spring_now(id, 243) < 0.02;
+            for (part, goal, long) in [(248, goal[0], area.w), (249, goal[1], area.h)] {
+                let goal = goal.max(0.0).min(long);
+                self.put(id, part, goal);
+                if new {
+                    self.put(id, part - 2, goal);
+                }
+            }
+        }
+        let goes = |part: u8, on: bool, [up, down]: [f32; 2]| self.spring_within(NEAR, id, part, (0.0, if on { 1.0 } else { 0.0 }), if on { up } else { down }, 1.0);
+        let (near, flare) = (goes(245, on, [0.3, 0.55]), goes(243, held, [0.1, 0.5]));
+        let apart = goes(244, !held && flare > NEAR, [0.5; 2]);
+        let [x, y] = [246, 247].map(|part| self.spring_within(0.25, id, part, (0.0, self.kept(id, part + 2)), 0.14, 1.0));
+        let (bulk, large) = (bulk(area), area.w.max(area.h) >= 120.0);
+        let (soft, bright) = (0.3 * near, flare * if large { 0.3 - 0.1 * bulk } else { 1.0 });
+        (near.max(flare) > NEAR).then(|| Light {
+            at: Point { x: area.x + x, y: area.y + y },
+            // Only what flared runs apart.
+            reach: (0.75 * area.shorter()).min(80.0) * (1.0 + 3.0 * apart * bright / (bright + soft).max(NEAR)),
+            glow: bright.max(soft),
+            wash: flare * (1.0 - bulk),
+        })
     }
 
     pub fn holds(&self, id: Id) -> bool {
@@ -381,7 +476,9 @@ impl Ui {
         let mine = self.holds(id);
         let hover = over && (mine || self.held.get().is_none());
         let held = mine && !self.pointer.released;
-        let (response, damping) = if held { (0.24, 0.8) } else { (0.42, 0.5) };
+        // A long one takes a little more time, and swings less.
+        let long = if area.w.max(area.h) < 120.0 { 0.0 } else { ((area.w.max(area.h) - 44.0) / 116.0).min(1.0) };
+        let (response, damping) = if held { (0.262 + 0.052 * long, 0.625) } else { (0.4 - 0.04 * long, 0.375 + 0.225 * long) };
         let (pressed, lit) = (if held && over { 1.0 } else { 0.0 }, if hover { 1.0 } else { 0.0 });
         let (flex, gives) = self.pull(NEAR, id, 250, (pressed, pressed), response, damping);
         let wash = self.spring_within(NEAR, id, 251, (lit, lit), 0.2, 1.0);
@@ -390,6 +487,46 @@ impl Ui {
             self.clicked.set(area);
         }
         Touch { hover, held, clicked, flex, gives, wash, t: self.act(id, hover, self.pointer.at.is_some_and(|at| at.x >= area.x && at.x < area.right() && at.y >= area.y && at.y < area.bottom())) }
+    }
+
+    /// The box of a glass button under the pointer: it rises to it, swells in the hand, and is drawn along a little by a
+    /// pointer that moves away with it, longer that way. However far that goes, it does so by [`REINS`] at the most.
+    pub fn give(&self, id: Id, touch: &Touch, r: Rect) -> Rect {
+        // Parts 239 and 240: where it was taken hold of. 253 and 254: how far the pointer went from there.
+        let drawn = [0, 1].map(|n: u8| {
+            let at = self.pointer.at.map(|p| if n == 0 { p.x } else { p.y }).filter(|_| touch.held && !self.still);
+            if let Some(at) = at {
+                if self.pointer.pressed {
+                    self.put(id, 239 + n, at);
+                }
+                let far = at - self.kept(id, 239 + n);
+                self.put(id, 253 + n, far);
+                return far;
+            }
+            let (far, moving) = self.pull(LENGTH, id, 253 + n, (0.0, 0.0), 0.363, 0.5);
+            GIVES.set(GIVES.get() || moving);
+            far
+        });
+        let (long, short) = (r.w.max(r.h).max(1.0), r.shorter().max(1.0));
+        let most = (REINS.0 * short).min(REINS.1);
+        let goes = drawn.map(|far| most * (0.05 * far / most).tanh());
+        let far = drawn[0].hypot(drawn[1]).max(1.0);
+        let longer = |n: usize, thin: f32| {
+            let (side, by) = ([r.w, r.h][n].max(1.0), 4.0 / r.h.max(1.0) * (drawn[n] * drawn[n] / far / long) * thin.min(1.0));
+            most * (by * side / most).tanh() / side
+        };
+        let (near, lift) = (1.0 + 1.5 * touch.wash / long, (13.5 / r.w.max(1.0)).clamp(0.032, 0.108) * touch.flex());
+        let (w, h) = (near + lift + longer(0, r.w / r.h.max(1.0)), near + 0.85 * lift + longer(1, r.h / r.w.max(1.0)));
+        Rect::around(r.center() + point(goes[0], goes[1]), r.w * w, r.h * h)
+    }
+
+    /// The light under the pointer in a button that is painted on glass, `r` with this corner.
+    pub fn shine(&self, id: Id, r: Rect, radius: f32) {
+        if let Some(l) = self.light(id, r) {
+            let bright = if self.white() { [0.05, 0.3] } else { [0.1, 0.8] };
+            self.paint.plate(r, radius, crate::ink::white(bright[0] * l.wash));
+            self.paint.glow_in(r, radius, l.at, 2.6 * l.reach, crate::ink::white(bright[1] * l.glow));
+        }
     }
 
     /// The hover animation of one icon among several on the same control: it plays when the pointer comes to its own
@@ -464,6 +601,34 @@ impl Ui {
         self.paint.text(r, name, 13.0, Weight::Medium, Side::Middle, crate::ink::faded(self.ink.text, seen));
     }
 
+    /// The button in `r` opens a menu, and turns into it: `look` is its glass, if it is made of some, and `face` draws
+    /// what is on it. True while it is that menu: it is not to be drawn then.
+    pub fn turns(&self, r: Rect, clicked: bool, look: Option<Recipe>, face: impl Fn(&Self, Rect) + 'static) -> bool {
+        let gone = self.gone.borrow().iter().any(|g| same_place(*g, r));
+        if !gone && !clicked {
+            return false;
+        }
+        let mut all = self.sources.borrow_mut();
+        let known = all.iter().position(|s| same_place(s.at, r));
+        if let Some(i) = known {
+            all.swap_remove(i);
+        }
+        all.push(Source { at: r, look, face: Rc::new(face), seen: self.frame });
+        gone && known.is_some()
+    }
+
+    /// Said in every frame by the menu that the button in `r` has become. Whether that button is known.
+    pub fn is_menu(&self, r: Rect) -> bool {
+        self.gone.borrow_mut().push(r);
+        self.sources.borrow().iter().any(|s| same_place(s.at, r))
+    }
+
+    /// The glass of that button, and what draws its face.
+    #[allow(clippy::type_complexity)]
+    pub fn source(&self, r: Rect) -> Option<(Option<Recipe>, Rc<dyn Fn(&Self, Rect)>)> {
+        self.sources.borrow().iter().find(|s| same_place(s.at, r)).map(|s| (s.look, s.face.clone()))
+    }
+
     /// This control has gone into the panel it opened. Coming back under a pointer that stayed there it does not play
     /// again, and lights up softly. To be said in every frame it is away.
     pub fn away(&self, id: Id) {
@@ -526,6 +691,51 @@ mod tests {
         }
         assert_eq!(at(10.0).0, (false, false), "once each time");
         assert_eq!(at(30.0).0, (false, true));
+    }
+
+    /// The light comes up where the pointer comes in, not from where it was last, asks for frames only while something
+    /// moves, and goes out behind the pointer.
+    #[test]
+    fn the_light_in_the_glass_follows_and_goes_out() {
+        let mut ui = Ui::new(&Device::new().unwrap(), (64, 64), 1.0, true).unwrap();
+        let glass = Rect::new(10.0, 10.0, 40.0, 40.0);
+        let run = |ui: &mut Ui, at: Option<Point>, frames: usize| {
+            ui.pointer.at = at;
+            let mut last = None;
+            for _ in 0..frames {
+                ui.advance(0.01);
+                last = ui.light(id("glass"), glass);
+            }
+            (last, ui.moved())
+        };
+        let dark = |(light, moves): (Option<Light>, bool)| light.is_none() && !moves;
+        assert!(dark(run(&mut ui, None, 1)));
+        assert!(!ui.stirs(Some(point(5.0, 5.0))));
+        let (first, moves) = run(&mut ui, Some(point(12.0, 14.0)), 1);
+        let first = first.unwrap();
+        assert!(first.glow > 0.0 && first.glow < 0.15 && moves && (first.at.x, first.at.y) == (12.0, 14.0), "{first:?}");
+        let (there, moves) = run(&mut ui, Some(point(12.0, 14.0)), 200);
+        let there = there.unwrap();
+        assert!((there.glow, there.wash) == (0.3, 0.0) && !moves);
+        // Pressed it flares, let go it runs apart, and is as before after.
+        (ui.pointer.pressed, ui.pointer.down) = (true, true);
+        run(&mut ui, there.at.into(), 1);
+        ui.pointer.pressed = false;
+        let held = run(&mut ui, there.at.into(), 100).0.unwrap();
+        assert!(held.glow == 1.0 && held.wash == 1.0 && held.reach == there.reach, "{held:?}");
+        ui.pointer.down = false;
+        let after = run(&mut ui, there.at.into(), 12).0.unwrap();
+        assert!(after.glow < 0.8 && after.reach > 1.3 * there.reach, "{after:?}");
+        let (after, moves) = run(&mut ui, there.at.into(), 300);
+        assert!(!moves && after.is_some_and(|l| l.glow == there.glow && l.reach == there.reach), "{after:?}");
+        assert!(ui.stirs(Some(point(30.0, 30.0))) && !ui.stirs(Some(point(12.0, 14.0))));
+        let at = run(&mut ui, Some(point(40.0, 14.0)), 3).0.unwrap().at;
+        assert!(at.x > 12.0 && at.x < 40.0);
+        assert!(run(&mut ui, None, 5).0.is_some());
+        assert!(dark(run(&mut ui, None, 200)));
+        assert!(run(&mut ui, Some(point(45.0, 45.0)), 1).0.unwrap().at.x == 45.0);
+        ui.still = true;
+        assert!(run(&mut ui, Some(point(45.0, 45.0)), 1).0.is_none());
     }
 
     /// A press whose release never came would keep every other control from lighting up.
@@ -593,6 +803,32 @@ mod tests {
         // Lit up after some 0.3 s; the icon plays for all of its 0.62 s.
         assert!((20..=34).contains(&row), "{row}");
         assert!((60..=64).contains(&icon), "{icon}");
+    }
+
+    /// However far the pointer goes with it, a button in the hand stays about where and as large as it is.
+    #[test]
+    fn a_button_is_drawn_only_so_far() {
+        for r in [Rect::new(300.0, 300.0, 36.0, 36.0), Rect::new(300.0, 300.0, 170.0, 60.0), Rect::new(300.0, 300.0, 26.0, 26.0)] {
+            let mut ui = Ui::new(&Device::new().unwrap(), (64, 64), 1.0, true).unwrap();
+            let me = id("pulled");
+            // Held where it was taken, it swells already.
+            let (mut now, mut held) = (r, r);
+            for (n, at) in [r.center(), point(4000.0, r.center().y), point(-4000.0, 4000.0), point(r.center().x, -4000.0)].into_iter().enumerate() {
+                (ui.pointer.at, ui.pointer.down, ui.pointer.pressed) = (Some(at), true, n == 0);
+                for _ in 0..40 {
+                    ui.advance(0.01);
+                    ui.begin();
+                    let t = ui.touch(me, r);
+                    now = ui.give(me, &t, r);
+                    ui.end().unwrap();
+                    ui.pointer.pressed = false;
+                    let away = (now.center() - r.center()).length();
+                    assert!(n == 0 || away < 13.0 && now.w - held.w < 10.0 && now.h - held.h < 10.0, "{n}: {held:?} {now:?}");
+                }
+                held = if n == 0 { now } else { held };
+            }
+            assert!(now.center().y < r.center().y - 3.0, "{r:?} {now:?}");
+        }
     }
 
     /// A click on a row that does not give under the press asks for no frames of that; on a button that does, it does.

@@ -144,6 +144,8 @@ fn changed() {
         // SAFETY: a path that outlives the call.
         unsafe { SHChangeNotify(SHCNE_UPDATEDIR, SHCNF_PATHW, Some(HSTRING::from(f.as_path()).as_ptr().cast()), None) };
     }
+    // Windows passes that on in its own time.
+    crate::window::bin_changed();
 }
 
 /// Restores them, or deletes them for good. `then`: with whether all of it worked.

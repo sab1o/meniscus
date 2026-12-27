@@ -7,13 +7,13 @@ use crate::field::Field;
 use crate::float::{self, Act, View, WM_READY};
 use crate::photos::{self, Mail, Ready};
 use render::glass::board::Pane;
-use render::glass::recipe::Recipe;
+use render::glass::recipe::{Recipe, Thumb};
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use switcher::{activate, windows_list};
-use ui::ink::{WHITE, black, faded, white};
-use ui::{Icon, Point, Rect, Side, Ui, Weight, id, point};
+use ui::ink::{black, faded, white};
+use ui::{Point, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromPoint, MonitorFromWindow};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -406,7 +406,7 @@ impl Switcher {
 
         // Refract the glass beneath the cards. Titles, previews and controls stay sharp.
         if away > 0.004 && !ui.flat.get() {
-            let look = Recipe { refraction: [-26.0 * away, 18.0, 0.0, 0.5 * away], ..Recipe::clear(away) };
+            let look = Recipe::lens(ui.tone(), Thumb::Mark, away);
             let _ = ui.board.pane(&Pane { look, opacity: ui::controls::landing(away), ..Pane::new(spot, 24.0, ui.tone()) });
         }
 
@@ -441,10 +441,7 @@ impl Switcher {
             if over_shut && !dragging {
                 ui.hint(&touch, "Close window", Rect::around(shut, 26.0, 26.0));
             }
-            if near > 0.01 {
-                ui.paint.disc(shut, 13.0 * (0.7 + 0.3 * near), faded(if over_shut { ui.ink.red } else { black(0.55) }, near));
-                ui.paint.icon(shut, Icon::Close, 11.0, faded(WHITE, near), 0.0);
-            }
+            ui::controls::cross(ui, key, shut, 26.0, over_shut, near);
             if touch.clicked && over_shut && !dragging {
                 // SAFETY: a post to a window that may be gone. It closes as with its own button.
                 let _ = unsafe { PostMessageW(Some(HWND(win.hwnd as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };

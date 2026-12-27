@@ -7,7 +7,7 @@ What Meniscus puts on your PC, what it changes while it runs, and how to undo al
 
 ## Check the setup
 
-It needs Windows 11 on a 64-bit Intel or AMD processor. It installs for you alone and never asks for an administrator.
+It needs Windows 11 on a 64-bit Intel or AMD processor. It installs for you alone, without an administrator.
 
 **Windows warns of an unknown publisher.** That is true: the setup has no code-signing certificate, which is what tells Windows who made a
 program. Do not switch SmartScreen or Defender off for it. Check that you have the file that was published here instead, in PowerShell:
@@ -18,7 +18,7 @@ Get-FileHash "$HOME\Downloads\Meniscus-Setup.exe"
 
 | Version | Size | SHA-256 of `Meniscus-Setup.exe` |
 |---|--:|---|
-| [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0) | 5,213,184 bytes | `ebe60f858087760d0b81016c480a381b8b36f8d417cb6e6887042c47bb5cc1df` |
+| [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0) | 5,425,664 bytes | `f21dd11eb118407951d04794a9e54a3107cdeabb98048bd5cb23b81962b79454` |
 
 GitHub shows the same sum beside each file of a release. If yours differs, do not open it. The sum says that the file is the one from here. It does
 not say who made it, which only a certificate could.
@@ -74,7 +74,7 @@ Where a program runs as an administrator, Windows does not tell Meniscus about k
 
 ## What you can switch on
 
-None of these is on after installing.
+None of these is on after installing. **Settings, Setup** opens then and has most of them on one page.
 
 - **Settings, Files, "Open folders and archives in Files":** folders that other programs open, and .zip, .7z, .rar, .tar, .gz, .tgz, .bz2, .xz, .zst and .cab.
   Meniscus remembers what they opened with and gives it back. Some kinds Windows then asks you about once.
@@ -82,7 +82,13 @@ None of these is on after installing.
 - **Settings, Files, "Use Files in Open and Save windows":** other programs then load a small library, `meniscus_dialog.dll`, that opens Files in
   place of Windows' window. Where a program adds something of its own to that window, or ours does not come up, it gets Windows' one.
 
-All three are written for your account only, and undone when you switch them off or uninstall.
+These three are written for your account only, and undone when you switch them off or uninstall.
+
+- **Settings, Setup, "Messages and questions of other apps":** the small windows in which other programs ask or tell something, in glass. Meniscus reads them
+  from outside and presses on them what you choose on ours. What it cannot read whole stays as Windows shows it.
+- **Settings, Setup, "Ads", "Sent to Microsoft" and "In the background":** ten switches of Windows itself, from tips and ads to error reports and Recall.
+  Nothing changes until you click Apply. For those that belong to the whole PC Windows asks for an administrator. Meniscus remembers how it was, and
+  puts it back when you uninstall it.
 
 ## Updates
 

@@ -6,7 +6,7 @@ use crate::scene::Entry;
 use ui::list::{List, Look, act};
 use ui::{Icon, Rect, Side, Ui, Weight, apart, id, point};
 
-pub use ui::list::{label, slide};
+pub use ui::list::{named, slide};
 
 pub const W: f32 = 248.0;
 pub const ITEM_W: f32 = 252.0;
@@ -133,7 +133,7 @@ impl Sheet {
                 let ink = if matches!(pick, Pick::End | Pick::Close | Pick::Empty) { ui.ink.warn } else { ui.ink.text };
                 ui.paint.plate(apart(row), LOW / 2.0 - 2.0, ui::ink::faded(ui.ink.hover, touch.wash * 1.6));
                 ui.paint.icon(point(row.x + 25.0, row.center().y), *icon, if *pick == Pick::Close { 14.0 } else { 18.0 }, ink, touch.t);
-                label(ui, key, Rect::new(row.x + 53.0, row.y, row.w - 62.0, row.h), name, 15.0, ink, touch.hover);
+                named(ui, key, Rect::new(row.x + 53.0, row.y, row.w - 62.0, row.h), name, ink, touch.hover);
                 if touch.clicked {
                     picked = Some(*pick);
                 }

@@ -98,17 +98,35 @@ pub enum Icon {
     /// Ten seconds back in a film, and on.
     Back10,
     On10,
+    /// Sound, but not much of it.
+    Soft,
+    Table,
+    Activity,
+    People,
+}
+
+impl Icon {
+    /// The speaker for so much sound, 0 to 1.
+    pub fn loud(level: f32) -> Self {
+        if level < 0.005 {
+            Self::Mute
+        } else if level < 0.34 {
+            Self::Soft
+        } else {
+            Self::Sound
+        }
+    }
 }
 
 /// Every icon, for a sheet of them.
-pub const ALL: [Icon; 74] = {
+pub const ALL: [Icon; 78] = {
     use Icon::*;
     [
         Play, Pause, Next, Prev, Full, Exit, Sound, Mute, Close, Min, Max, Restore, Gear, Open, Folder, Recent, Music,
         Video, Heart, Search, Grid, List, Refresh, Add, Check, Pin, Crop, Pen, Keyboard, Dots, Rail, Left, Right, Down, Sun,
         Moon, Reveal, Drop, Windows, Clipboard, Trash, Globe, Cable, Windowed, Dock, Power, Wifi, Bluetooth, Bell, Plane, Person,
         Cloud, Beside, Turn, Marquee, Lasso, Letters, Marker, Eraser, Undo, Redo, Headphones, Lock, Eject, Scissors, Share, Zip, Link, Shield,
-        Chip, Screen, Leaf, Back10, On10,
+        Chip, Screen, Leaf, Back10, On10, Soft, Table, Activity, People,
     ]
 };
 
@@ -534,6 +552,10 @@ pub fn draw(nibs: &Nibs, ctx: &ID2D1DeviceContext, ink: &ID2D1SolidColorBrush, c
                 pen.fade(seen).arc((11.4 + 0.6 * push.max(0.), 12.), 5. + 4.2 * k, -0.82, 0.82);
             }
         }
+        Soft => {
+            speaker(pen, 1.2 * w);
+            pen.arc((11.4 + 0.7 * w.max(0.), 12.), 5. + 0.9 * w, -0.82, 0.82);
+        }
         // It lets go of the cross and swells to say something: the cross is struck again and cuts it off.
         Mute => {
             const STRUCK: f32 = 0.46;
@@ -784,6 +806,16 @@ pub fn draw(nibs: &Nibs, ctx: &ID2D1DeviceContext, ink: &ID2D1SolidColorBrush, c
                 pen.dot((4.2, y), 1.35 * (1. + 0.5 * wobble(t)));
                 pen.trace(&[(8.8, y), (21., y)], rewrite(t));
             }
+        }
+        Table => {
+            pen.frame(2.4, 4., 19.2, 16., 3.2);
+            pen.line((2.4, 9.6), (21.6, 9.6));
+            let x = 9. + 3. * b;
+            pen.line((x, 9.6), (x, 20.));
+        }
+        Activity => {
+            let peak = 1.8 * w;
+            pen.path(&[(1.6, 12.6), (6.6, 12.6), (10., 3.6 - peak), (14., 20.4 + peak), (17.4, 12.6), (22.4, 12.6)], 1.1);
         }
         // Half a turn, a little too far, and back.
         Refresh => {
@@ -1074,13 +1106,18 @@ pub fn draw(nibs: &Nibs, ctx: &ID2D1DeviceContext, ink: &ID2D1SolidColorBrush, c
                 Nib { width: pen.width * (0.5 + 0.5 * seen), ..pen.fade(seen) }.stroke(&line, false);
             }
         }
-        // What goes through the wires: each contact jumps, one after the other.
+        // A screen on a wire: the plug comes out and goes in again.
         Cable => {
-            pen.closed(&[(3.2, 19.8), (3.2, 9.6), (7.4, 9.6), (7.4, 5.), (16.6, 5.), (16.6, 9.6), (20.8, 9.6), (20.8, 19.8)], 1.8);
-            for i in 0..3 {
-                let (x, up) = (8. + 4. * i as f32, 2.6 * bump(turn(t, i, 3, 0.2)));
-                pen.line((x, 19.8), (x, 15.6 - up));
+            pen.path(&[(12.4, 16.6), (3., 16.6), (3., 4.), (21., 4.), (21., 9.)], 2.4);
+            pen.line((10., 16.6), (10., 20.4));
+            pen.line((8., 20.4), (12., 20.4));
+            let plug = pen.shift(0., 2. * b);
+            plug.line((15.4, 12.6), (20.8, 12.6));
+            plug.path(&[(15.4, 12.6), (15.4, 17.2), (20.8, 17.2), (20.8, 12.6)], 1.6);
+            for x in [16.8, 19.4] {
+                plug.line((x, 12.6), (x, 11.2));
             }
+            plug.line((18.1, 17.2), (18.1, 21.));
         }
         // The one behind comes forward.
         Windowed => {
@@ -1139,6 +1176,13 @@ pub fn draw(nibs: &Nibs, ctx: &ID2D1DeviceContext, ink: &ID2D1SolidColorBrush, c
         Person => {
             pen.shift(0., -1.4 * b).ring((12., 8.), 4.3);
             pen.path(&[(3.8, 20.8), (4.8, 15.4), (19.2, 15.4), (20.2, 20.8)], 4.4);
+        }
+        People => {
+            pen.shift(0., -1.2 * b).ring((9., 8.), 3.8);
+            pen.path(&[(1.8, 20.2), (2.6, 14.6), (15.4, 14.6), (16.2, 20.2)], 4.6);
+            let other = pen.shift(0.8 * b, 0.);
+            other.arc((15.6, 8.), 3.6, -FRAC_PI_2, FRAC_PI_2);
+            other.path(&[(18., 14.6), (21.4, 15.4), (22., 20.2)], 3.2);
         }
         // A chip with short pins on every side.
         Chip => {

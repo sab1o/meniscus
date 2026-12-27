@@ -1,0 +1,124 @@
+{
+ "bad": 0,
+ "wrong": [],
+ "memory": [
+  {
+   "phase": "as it was found",
+   "looks": 3,
+   "parts": [
+    {
+     "part": "watchdog",
+     "count": 1,
+     "private_working_set": 741376,
+     "private_commit": 4587520,
+     "gpu_dedicated": 0,
+     "gpu_shared": 0,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "dock and desktop",
+     "count": 1,
+     "private_working_set": 12324864,
+     "private_commit": 158330880,
+     "gpu_dedicated": 72400896,
+     "gpu_shared": 15863808,
+     "cpu_percent_of_one_core": 0.2732,
+     "gpu_percent": 0
+    },
+    {
+     "part": "files, waiting",
+     "count": 1,
+     "private_working_set": 491520,
+     "private_commit": 6209536,
+     "gpu_dedicated": 0,
+     "gpu_shared": 0,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "Windows' compositor (dwm)",
+     "count": 1,
+     "private_working_set": 34312192,
+     "private_commit": 181485568,
+     "gpu_dedicated": 2686328832,
+     "gpu_shared": 5046272,
+     "cpu_percent_of_one_core": null,
+     "gpu_percent": null
+    }
+   ],
+   "together": {
+    "private_working_set": 13557760,
+    "private_commit": 169127936,
+    "gpu_dedicated": 72400896,
+    "gpu_shared": 15863808,
+    "cpu_percent_of_one_core": 0.2732,
+    "gpu_percent": 0
+   }
+  },
+  {
+   "phase": "three windows of files open",
+   "looks": 3,
+   "parts": [
+    {
+     "part": "watchdog",
+     "count": 1,
+     "private_working_set": 741376,
+     "private_commit": 4587520,
+     "gpu_dedicated": 0,
+     "gpu_shared": 0,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "dock and desktop",
+     "count": 1,
+     "private_working_set": 12451840,
+     "private_commit": 160272384,
+     "gpu_dedicated": 77402112,
+     "gpu_shared": 16330752,
+     "cpu_percent_of_one_core": 0.277,
+     "gpu_percent": 0
+    },
+    {
+     "part": "files, open",
+     "count": 1,
+     "private_working_set": 1859584,
+     "private_commit": 75542528,
+     "gpu_dedicated": 33943552,
+     "gpu_shared": 1773568,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "files, waiting",
+     "count": 1,
+     "private_working_set": 356352,
+     "private_commit": 6238208,
+     "gpu_dedicated": 0,
+     "gpu_shared": 0,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "Windows' compositor (dwm)",
+     "count": 1,
+     "private_working_set": 34357248,
+     "private_commit": 181387264,
+     "gpu_dedicated": 2713731072,
+     "gpu_shared": 5079040,
+     "cpu_percent_of_one_core": null,
+     "gpu_percent": null
+    }
+   ],
+   "together": {
+    "private_working_set": 15466496,
+    "private_commit": 246640640,
+    "gpu_dedicated": 111345664,
+    "gpu_shared": 18104320,
+    "cpu_percent_of_one_core": 0.277,
+    "gpu_percent": 0
+   }
+  }
+ ]
+}

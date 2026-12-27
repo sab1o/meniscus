@@ -31,7 +31,7 @@ pub fn head(ui: &Ui, title: &str, place: &str) -> Rect {
     let wide = (ui.paint.width(title, 15.0, Weight::Bold).max(ui.paint.width(place, 12.5, Weight::Medium)) + 38.0).min(most);
     let wide = ui.spring(id("view-title"), 0, wide, 0.3, 0.9);
     let head = Rect::new(14.0, 9.0, wide, 48.0);
-    let _ = ui.board.pane(&Pane { look: Recipe::bright(48.0, ui.tone(), true), ..Pane::new(head, 24.0, ui.tone()) });
+    let _ = ui.board.pane(&Pane::new(head, 24.0, ui.tone()));
     ui.paint.text(Rect::new(head.x + 19.0, head.y + 6.0, head.w - 36.0, 20.0), title, 15.0, Weight::Bold, Side::Left, ui.ink.text);
     ui.paint.text(Rect::new(head.x + 19.0, head.y + 25.0, head.w - 36.0, 17.0), place, 12.5, Weight::Medium, Side::Left, ui.ink.second);
     head
@@ -41,7 +41,7 @@ pub fn head(ui: &Ui, title: &str, place: &str) -> Rect {
 pub fn window(ui: &Ui, win: &State) -> (Rect, Option<Win>) {
     let r = buttons(ui.board.bounds().w);
     let icons = [Icon::Min, if win.maximized { Icon::Restore } else { Icon::Max }, Icon::Close];
-    let clicked = bar(ui, "window", r, &icons, Some(Icon::Close)).map(|i| match i {
+    let clicked = bar(ui, "window", r, &icons).map(|i| match i {
         Icon::Min => Win::Min,
         Icon::Close => Win::Close,
         _ => Win::Max,
@@ -125,7 +125,7 @@ impl Note {
             (own, 1.0)
         };
         let r = Rect::around(point(ui.board.bounds().center().x, y + 8.0 * (1.0 - k)), w, 42.0);
-        let _ = ui.board.pane(&Pane { look: Recipe::pill(r.h, ui.tone()), opacity: k, ..Pane::new(r, r.h / 2.0, ui.tone()) });
+        let _ = ui.board.pane(&Pane { look: Recipe::hint(ui.tone()), opacity: k, ..Pane::new(r, r.h / 2.0, ui.tone()) });
         // The old words are gone before the new ones are there: two never lie over each other in full.
         let (come, go) = (((turned - 0.35) / 0.65).clamp(0.0, 1.0), 1.0 - (turned / 0.55).min(1.0));
         let put = |words: &str, done: bool, seen: f32| {

@@ -25,6 +25,8 @@ const READY: u32 = WM_APP + 1;
 /// To a picture in its corner: a newer one takes its place.
 const GO: u32 = WM_APP + 2;
 const DUE: usize = 1;
+/// While a mouse button is held that went down on another window: that one hears the mouse until it is let go of.
+const HELD: usize = 2;
 const LEFT: u32 = 0x02A3;
 
 /// 1: Win+Shift+S is ours, 2: Print Screen too, 4: pictures are kept in the Screenshots folder.
@@ -123,6 +125,8 @@ struct Window {
     /// The picture is in its corner, and the rest of the screen is free.
     landed: bool,
     active: bool,
+    /// How often it still comes to the front again while such a button is held.
+    tries: u8,
     send: Sender<Got>,
     get: Receiver<Got>,
 }
@@ -231,6 +235,7 @@ fn run() -> Result<()> {
                 front,
                 landed: false,
                 active: false,
+                tries: if button_held() { 5 } else { 0 },
                 send,
                 get,
             });
@@ -240,6 +245,9 @@ fn run() -> Result<()> {
         let _ = ShowWindow(hwnd, SW_SHOWNA);
         lap(since, "shown");
         crate::window::front_us(hwnd);
+        if button_held() {
+            SetTimer(Some(hwnd), HELD, 10, None);
+        }
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             let _ = TranslateMessage(&msg);
@@ -249,7 +257,28 @@ fn run() -> Result<()> {
     Ok(())
 }
 
+/// Whether one of the two buttons of the mouse is down now.
+fn button_held() -> bool {
+    // SAFETY: plain queries.
+    unsafe { [VK_LBUTTON, VK_RBUTTON].iter().any(|b| GetAsyncKeyState(b.0.into()) < 0) }
+}
+
 impl Window {
+    /// The pointer, as nobody tells about it: see [`HELD`]. False once the button is up.
+    fn follow(&mut self) -> bool {
+        let mut p = POINT::default();
+        // SAFETY: queries about the pointer and our own window.
+        if unsafe { GetCursorPos(&mut p).is_ok() && ScreenToClient(self.hwnd, &mut p).as_bool() } {
+            self.at((p.x as f32, p.y as f32), None);
+            self.cursor();
+        }
+        let held = button_held() && self.page.choosing();
+        if !held {
+            self.tries = 0;
+        }
+        held
+    }
+
     fn again(&self) {
         // SAFETY: our own window.
         let _ = unsafe { InvalidateRect(Some(self.hwnd), None, false) };
@@ -305,9 +334,13 @@ impl Window {
     }
 
     fn pointer(&mut self, lparam: LPARAM, down: Option<bool>) {
+        let at = |v: isize| f32::from(v as i16);
+        self.at((at(lparam.0), at(lparam.0 >> 16)), down);
+    }
+
+    fn at(&mut self, (x, y): (f32, f32), down: Option<bool>) {
         let scale = self.page.ui.board.scale;
-        let at = |v: isize| f32::from(v as i16) / scale;
-        let to = Some(point(at(lparam.0), at(lparam.0 >> 16)));
+        let to = Some(point(x / scale, y / scale));
         let p = &mut self.page.ui.pointer;
         if down.is_none() && p.at == to {
             return;
@@ -465,6 +498,20 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 with(Window::draw);
                 settle(hwnd);
             }
+            WM_TIMER if wparam.0 == HELD => {
+                // The window with the button may have come back to the front.
+                let front = with(|w| {
+                    let back = !w.active && w.tries > 0;
+                    w.tries -= u8::from(back);
+                    back
+                });
+                if front == Some(true) {
+                    crate::window::front_us(hwnd);
+                }
+                if with(Window::follow) != Some(true) {
+                    let _ = KillTimer(Some(hwnd), HELD);
+                }
+            }
             WM_TIMER => {
                 let _ = KillTimer(Some(hwnd), wparam.0);
                 with(|w| w.again());
@@ -490,7 +537,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let on = wparam.0 as u32 & 0xffff != WA_INACTIVE;
                 // Something else came to the front: what is frozen is no longer what the user sees.
                 let left = with(|w| {
-                    let left = w.active && !on && w.page.choosing();
+                    let left = w.active && !on && w.page.choosing() && w.tries == 0;
                     w.active = on;
                     left
                 });
@@ -564,15 +611,19 @@ pub fn film(dev: &Device, dark: bool, (px, w, h): (Vec<u8>, u32, u32), save: &dy
         Ok(out)
     };
     let mut p = make(Mode::Area)?;
-    run(&mut p, 6)?;
-    save("0-comes", &p.ui)?;
+    for i in 0..5 {
+        run(&mut p, 5)?;
+        save(&format!("0-comes-{i}"), &p.ui)?;
+    }
     run(&mut p, 60)?;
     p.film_to(point(300.0, 260.0), None);
     run(&mut p, 2)?;
     p.film_to(point(300.0, 260.0), Some(true));
     run(&mut p, 2)?;
     p.film_to(point(760.0, 520.0), None);
-    run(&mut p, 30)?;
+    run(&mut p, 6)?;
+    save("1-gathers", &p.ui)?;
+    run(&mut p, 24)?;
     save("1-area", &p.ui)?;
     p.film_to(point(760.0, 520.0), Some(false));
     let act = run(&mut p, 1)?;
@@ -605,7 +656,11 @@ pub fn film(dev: &Device, dark: bool, (px, w, h): (Vec<u8>, u32, u32), save: &dy
     let mut p = make(Mode::Area)?;
     run(&mut p, 60)?;
     p.film_mode(Mode::Words);
-    run(&mut p, 40)?;
+    for i in 0..3 {
+        run(&mut p, 5)?;
+        save(&format!("6-words-{i}"), &p.ui)?;
+    }
+    run(&mut p, 25)?;
     p.words(crate::ocr::screens(&px, (w, h), &[Rect::new(0.0, 0.0, w as f32, h as f32)]));
     run(&mut p, 60)?;
     save("7-words", &p.ui)?;

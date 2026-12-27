@@ -1,7 +1,8 @@
 //! The calendar of the panel of now. A day is picked with a click, several with a drag; the wheel and
 //! the arrows go through the months; a click on the title goes out to months, then to years.
 
-use ui::ink::faded;
+use ui::controls::{round, small};
+use ui::ink::{Rgba, WHITE, faded, mixed, white};
 use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::System::SystemInformation::GetLocalTime;
 
@@ -124,7 +125,7 @@ impl Month {
         let this = (now.0, now.1);
         let shown = moved(this, self.by);
         ui::controls::tile(ui, r, 26.0, ui.ink.card, 1.0);
-        let head = Rect::new(r.x + 20.0, r.y + 10.0, r.w - 40.0, 34.0);
+        let head = Rect::new(r.x + 20.0, r.y + 11.0, r.w - 40.0, 34.0);
         // Twelve at a time, this year in the second row.
         let since = this.0 + (shown.0 - this.0 + 4).div_euclid(12) * 12 - 4;
         let title = match self.out {
@@ -134,21 +135,20 @@ impl Month {
             _ => format!("{since} \u{2013} {}", since + 11),
         };
         let wide = ui.paint.width(&title, 16.0, Weight::Bold);
-        let name = Rect::new(head.x - 10.0, head.y + 2.0, wide + 20.0, head.h - 4.0);
+        let name = Rect::new(head.x - 10.0, head.y + 2.0, wide + 20.0 + if self.out < 2 { 16.0 } else { 0.0 }, head.h - 4.0);
         let touch = ui.touch(id("month title"), name);
         if self.out < 2 {
-            ui.paint.plate(name, name.h / 2.0, faded(ui.ink.pick, touch.wash));
+            ui.paint.plate(name, name.h / 2.0, faded(ui.ink.hover, touch.wash));
+            ui.paint.icon(point(head.x + wide + 13.0 + 2.0 * touch.wash, head.center().y + 0.5), Icon::Right, 11.0, linked(ui), 0.0);
         }
         ui.paint.text(head, &title, 16.0, Weight::Bold, Side::Left, ui.ink.text);
         if touch.clicked && self.out < 2 {
             self.zoom(self.out + 1);
         }
         for (i, (icon, by)) in [(Icon::Left, -1), (Icon::Right, 1)].into_iter().enumerate() {
-            let at = point(head.right() - 44.0 + 36.0 * i as f32, head.center().y);
-            let touch = ui.touch(id(("month", i)), Rect::around(at, 34.0, 34.0));
-            ui.hint(&touch, if by < 0 { "Back" } else { "Forward" }, Rect::around(at, 34.0, 34.0));
-            ui.paint.disc(at, 16.0, faded(ui.ink.pick, touch.wash));
-            ui.paint.icon(at, icon, 15.0 + touch.flex(), ui.ink.text, touch.t);
+            let at = Rect::around(point(head.right() - 44.0 + 36.0 * i as f32, head.center().y), 32.0, 32.0);
+            let touch = round(ui, id(("month", i)), at, (icon, 16.0), white(0.0), 1.0);
+            ui.hint(&touch, if by < 0 { "Back" } else { "Forward" }, at);
             if touch.clicked {
                 self.go(by);
             }
@@ -156,16 +156,9 @@ impl Month {
         // The way back to today, while something else is on show.
         let off = self.by != 0 || self.out > 0 || self.picked.is_some();
         let seen = ui.spring(id("month today"), 0, if off { 1.0 } else { 0.0 }, 0.18, 1.0).clamp(0.0, 1.0);
-        if seen > 0.01 {
-            let b = Rect::new(head.right() - 64.0 - 62.0, head.y + 3.0, 58.0, 28.0);
-            let touch = ui.touch(id("month back"), b);
-            ui.paint.plate(b, 14.0, faded(ui.ink.hover, (0.6 + touch.wash) * seen));
-            let ink = if ui.dark() { ui::ink::mixed(ui.ink.link, ui::ink::WHITE, 0.42) } else { ui.ink.link };
-            ui.paint.text(b, "Today", 13.0, Weight::Bold, Side::Middle, faded(ink, seen));
-            if touch.clicked {
-                let from = -self.by.signum();
-                *self = Self { from: from as f32, changed: true, at: r, ..Self::default() };
-            }
+        if small(ui, id("month back"), Rect::new(head.right() - 126.0, head.y + 4.0, 58.0, 26.0), "Today", seen) {
+            let from = -self.by.signum();
+            *self = Self { from: from as f32, changed: true, at: r, ..Self::default() };
         }
         let key = id("month page");
         if std::mem::take(&mut self.changed) {
@@ -201,15 +194,11 @@ impl Month {
         let mut did = None;
         for (i, (name, now, on)) in all.iter().enumerate() {
             let c = Rect::new(r.x + 14.0 + w * (i % 4) as f32 + slide, r.y + 58.0 + h * (i / 4) as f32, w, h);
-            let touch = ui.touch(id(("month cell", i)), c);
-            let plate = Rect::around(c.center(), w - 8.0, 44.0);
-            if *now {
-                ui.paint.plate(plate, 22.0, faded(ui.ink.lit, seen));
-            } else if *on {
-                ui.paint.plate(plate, 22.0, faded(ui.ink.fill, seen));
-            }
-            ui.paint.plate(plate, 22.0, faded(ui.ink.pick, touch.wash * seen));
-            ui.paint.text(c, name, 15.0, Weight::Bold, Side::Middle, faded(if *now { ui.ink.on_lit } else { ui.ink.text }, seen));
+            let key = id(("month cell", i));
+            let touch = ui.touch(key, c);
+            let fill = if *now { ui.ink.lit } else if *on { ui.ink.fill } else { white(0.0) };
+            let plate = ui::controls::pressed(ui, key, &touch, Rect::around(c.center(), w - 8.0, 44.0), fill, seen);
+            ui.paint.text(plate, name, 15.0, if *now { Weight::Bold } else { Weight::Medium }, Side::Middle, faded(if *now { ui.ink.on_lit } else { ui.ink.text }, seen));
             if touch.clicked {
                 did = Some(i);
             }
@@ -218,56 +207,43 @@ impl Month {
     }
 
     fn days(&mut self, ui: &Ui, r: Rect, shown: (i32, i32), now: Day, (seen, slide): (f32, f32)) {
+        const NAMES: f32 = 22.0;
         let step = (r.w - 28.0) / 7.0;
-        let row_h = ((r.h - 52.0) / 7.0).clamp(24.0, 34.0);
-        let top = r.y + (r.h - 7.0 * row_h - 6.0).clamp(38.0, 50.0);
-        let rad = (row_h / 2.0 - 1.0).min(16.0);
-        let cell = |col: i32, row: i32, by: f32| Rect::new(r.x + 14.0 + step * col as f32 + by, top + row_h * row as f32, step, row_h);
+        let (start, n) = (weekday((shown.0, shown.1, 1)), days(shown));
+        let top = r.y + 48.0;
+        // Its weeks share the height there is.
+        let row = ((r.bottom() - 8.0 - top - NAMES) / ((start + n + 6) / 7) as f32).min(44.0);
+        let round = (row / 2.0 - 1.0).min(17.0);
+        let cell = |i: i32| Rect::new(r.x + 14.0 + step * (i % 7) as f32 + slide, top + NAMES + row * (i / 7) as f32, step, row);
         for (i, name) in ["M", "T", "W", "T", "F", "S", "S"].into_iter().enumerate() {
-            ui.paint.text(cell(i as i32, 0, 0.0), name, 12.0, Weight::Bold, Side::Middle, ui.ink.third);
+            ui.paint.text(Rect::new(r.x + 14.0 + step * i as f32, top, step, NAMES), name, 12.5, Weight::Medium, Side::Middle, ui.ink.second);
         }
-        let start = weekday((shown.0, shown.1, 1));
-        let (before, after) = (moved(shown, -1), moved(shown, 1));
-        let (n, last) = (days(shown), days(before));
         let p = ui.pointer;
         let range = self.picked.map(|(a, b)| (a.min(b), a.max(b)));
         // Several stand on one band, a week each.
         if let Some((a, b)) = range.filter(|(a, b)| a != b) {
             let zero = number((shown.0, shown.1, 1)) - start;
-            let (a, b) = (number(a) - zero, number(b) - zero);
+            let (a, b) = ((number(a) - zero).max(start), (number(b) - zero).min(start + n - 1));
             for w in 0..6 {
                 let (from, to) = (a.max(w * 7), b.min(w * 7 + 6));
                 if from <= to {
-                    let (x, end) = (cell(from % 7, w + 1, slide), cell(to % 7, w + 1, slide));
-                    let x = Rect::new(x.center().x - rad, x.y + 1.0, end.center().x - x.center().x + 2.0 * rad, 2.0 * rad);
-                    ui.paint.plate(x, rad, faded(ui.ink.lit, 0.22 * seen));
+                    let (from, to) = (cell(from).center(), cell(to).center());
+                    ui.paint.plate(Rect::new(from.x - round, from.y - round, to.x - from.x + 2.0 * round, 2.0 * round), round, faded(if ui.dark() { ui.ink.pick } else { faded(ui.ink.lit, 0.25) }, seen));
                 }
             }
         }
-        let mut go = 0;
-        for i in 0..42 {
-            let d = i - start + 1;
-            let (day, own) = match d {
-                d if d < 1 => ((before.0, before.1, last + d), false),
-                d if d > n => ((after.0, after.1, d - n), false),
-                d => ((shown.0, shown.1, d), true),
-            };
-            let at = cell(i % 7, i / 7 + 1, slide);
-            let touch = ui.touch(id(("day", i)), at);
+        for d in 1..=n {
+            let (day, at) = ((shown.0, shown.1, d), cell(start + d - 1));
+            let key = id(("day", day));
+            let touch = ui.touch(key, at);
+            // Today is filled until another day is picked, and then only called so by its colour.
             let today = day == now;
-            if today {
-                ui.paint.disc(at.center(), rad, faded(ui.ink.lit, seen));
-            }
-            ui.paint.disc(at.center(), rad, faded(ui.ink.pick, touch.wash * seen));
-            let end = range.is_some_and(|(a, b)| day == a || day == b);
-            let ring = ui.spring(id(("day", i)), 6, if end { 1.0 } else { 0.0 }, 0.16, 1.0).clamp(0.0, 1.0);
-            if ring > 0.01 {
-                let r = (rad - 3.0) + 3.0 * ring;
-                ui.paint.disc(at.center(), r, faded(ui.ink.lit, if today { 0.0 } else { 0.35 * ring * seen }));
-                ui.paint.ring(Rect::around(at.center(), 2.0 * r, 2.0 * r), r, 1.5, faded(if today { ui.ink.on_lit } else { ui.ink.lit }, ring * seen));
-            }
-            let ink = if today { ui.ink.on_lit } else if !own { ui.ink.third } else if i % 7 > 4 { ui.ink.second } else { ui.ink.text };
-            ui.paint.text(at, &day.2.to_string(), 14.0, if today || end { Weight::Bold } else { Weight::Medium }, Side::Middle, faded(ink, seen * if own { 1.0 } else { 0.7 }));
+            let on = range.map_or(today, |(a, b)| day == a || day == b);
+            let full = ui.spring(key, 6, if on { 1.0 } else { 0.0 }, 0.24, 0.8).max(0.0);
+            ui.paint.disc(at.center(), round, faded(ui.ink.pick, touch.wash * seen));
+            ui.paint.disc(at.center(), round * (0.5 + 0.5 * full), faded(ui.ink.lit, 1.6 * full * seen));
+            let ink = mixed(if today { linked(ui) } else { ui.ink.text }, ui.ink.on_lit, full);
+            ui.paint.text(at, &d.to_string(), 15.0, if today || on { Weight::Bold } else { Weight::Regular }, Side::Middle, faded(ink, seen));
             if touch.hover && p.pressed {
                 self.again = self.picked == Some((day, day));
                 (self.picked, self.drags) = (Some((day, day)), true);
@@ -279,21 +255,19 @@ impl Month {
                 self.again = false;
                 ui.go_on(true);
             }
-            if self.drags && p.released && ui.over(at) && !own && self.picked == Some((day, day)) {
-                go = if d < 1 { -1 } else { 1 };
-            }
         }
         if self.drags && !p.down {
             self.drags = false;
             if std::mem::take(&mut self.again) {
                 self.picked = None;
-                go = 0;
             }
         }
-        if go != 0 {
-            self.go(go);
-        }
     }
+}
+
+/// The accent for words on this card: lighter in the dark, where the glass may be as blue.
+fn linked(ui: &Ui) -> Rgba {
+    if ui.dark() { mixed(ui.ink.link, WHITE, 0.42) } else { ui.ink.link }
 }
 
 #[cfg(test)]

@@ -8,13 +8,12 @@ use crate::float::{self, Act, View};
 use panels::table::{self, Entry, Group, Tones};
 use panels::win::input;
 use render::glass::board::Pane;
-use render::glass::recipe::Recipe;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
-use ui::controls::{segmented, tile};
-use ui::ink::faded;
-use ui::{Icon, Rect, Side, Ui, Weight, id, point};
+use ui::controls::segmented;
+use ui::ink::{faded, white};
+use ui::{Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Foundation::{HWND, POINT, RECT};
 use windows::Win32::Graphics::Gdi::ClientToScreen;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
@@ -445,12 +444,14 @@ impl Emoji {
         }
 
         let field = Rect::new(r.x + PAD, r.y + 58.0, r.w - 2.0 * PAD, 44.0);
-        let st = ui.touch(id("emoji-search"), field);
-        tile(ui, field, 22.0, ui.ink.fill, 1.0);
-        ui.paint.icon(point(field.x + 24.0, field.center().y), Icon::Search, 18.0, ui.ink.second, st.t);
-        let words = Rect::new(field.x + 44.0, field.y, field.w - 60.0, field.h);
+        let find = ui::controls::finder(ui, id("emoji-search"), field, !self.field.words().is_empty(), false);
+        let (field, words) = (find.field, find.words);
         self.field.mouse(ui, field, words, 15.5, Side::Left);
         self.field.draw(ui, words, 15.5, Side::Left, "Search emoji, symbols, kaomoji");
+        if find.stop {
+            self.clear_query();
+            ui.go_on(true);
+        }
 
         let tabs = Rect::new(r.x + PAD, r.y + 114.0, r.w - 2.0 * PAD, 36.0);
         if let Some(pick) = segmented(ui, id("emoji-tabs"), tabs, &TABS, self.tab) {
@@ -486,7 +487,7 @@ impl Emoji {
             let msg = if self.tab == 0 && self.query.trim().is_empty() { "Emoji you use will show up here" } else { "Nothing found" };
             ui.paint.text(list, msg, 14.5, Weight::Medium, Side::Middle, ui.ink.second);
         } else {
-            ui.paint.clipped(list, || {
+            ui.paint.dissolved(list, off, most - off, || {
                 for row in first_row..last_row.min(rows) {
                     for col in 0..cols {
                         let n = row * cols + col;
@@ -562,13 +563,13 @@ impl Emoji {
             let mix = |a: f32, z: f32| a + (z - a) * k;
             let b = Rect::new(mix(from.x, full.x), mix(from.y, full.y), mix(from.w, full.w), mix(from.h, full.h));
             let (round, seen) = (b.shorter() / 2.0, (k * 1.6).clamp(0.0, 1.0));
-            let _ = ui.board.pane(&Pane { look: Recipe::panel(ui.tone()), opacity: seen, ..Pane::new(b, round, ui.tone()) });
+            let _ = ui.board.pane(&Pane { opacity: seen, ..Pane::new(b, round, ui.tone()) });
             let mut close = open && ui.pointer.pressed && !ui.over(full);
             ui.paint.rounded(b, round, ((k - 0.25) / 0.75).clamp(0.0, 1.0), || {
                 for (i, v) in pop.variants.iter().enumerate() {
                     let c = Rect::new(b.center().x - w / 2.0 + 6.0 + i as f32 * 44.0, b.center().y - 22.0, 44.0, 44.0);
                     let t = if open { ui.touch(id(("tone", i)), c) } else { ui::Touch::default() };
-                    ui.paint.disc(c.center(), 20.0, faded(ui.ink.hover, t.wash));
+                    let c = ui::controls::pressed(ui, id(("tone", i)), &t, c.grown(-2.0), white(0.0), 1.0);
                     ui.paint.text(c, v, 24.0, Weight::Regular, Side::Middle, ui.ink.text);
                     if t.clicked {
                         clicked_pick = Some((v.clone(), held(VK_SHIFT)));

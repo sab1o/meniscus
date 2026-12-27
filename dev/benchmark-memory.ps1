@@ -64,14 +64,14 @@ else { Look-Often 'as it was found' }
 $top = Join-Path $env:TEMP "meniscus-holds-$PID"
 try {
     $null = [IO.Directory]::CreateDirectory($top); foreach ($i in 0..999) { [IO.File]::Create("$top\file $i.txt").Dispose() }
-    $had = @(Get-Parts | Where-Object Part -eq 'files, open' | ForEach-Object Id)
+    $had = [Bm]::Open()
     foreach ($i in 1..3) { Start-Process $Exe -ArgumentList '--files', "`"$top`""; Start-Sleep 4 }
     Start-Sleep 10
     Look-Often 'three windows of files open'
 }
 finally {
     # Only ours: they are closed as with their own button.
-    Get-Parts | Where-Object { $_.Part -eq 'files, open' -and $_.Id -notin $had } | ForEach-Object { $q = Get-Process -Id $_.Id -ErrorAction SilentlyContinue; if ($q) { $null = $q.CloseMainWindow() } }
+    foreach ($h in [Bm]::Open()) { if (-not $had.Contains($h)) { [Bm]::Shut($h) } }
     Start-Sleep 3
     if (Test-Path $top) { [IO.Directory]::Delete($top, $true) }
 }

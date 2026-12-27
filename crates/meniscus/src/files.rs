@@ -864,6 +864,14 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 });
                 return LRESULT(if drags == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
             }
+            // The bare part of the top, which moves the window: a click there is beside what is typed in.
+            WM_NCLBUTTONDOWN => {
+                with(|w| {
+                    w.files.unfocus();
+                    w.again();
+                });
+                return DefWindowProcW(hwnd, msg, wparam, lparam);
+            }
             WM_NCACTIVATE => return crate::frame::activate(hwnd, wparam),
             WM_ACTIVATE if wparam.0 & 0xffff == WA_INACTIVE as usize => {
                 with(|w| {

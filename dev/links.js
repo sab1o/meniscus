@@ -16,7 +16,7 @@ function anchors(text) {
 let bad = 0; const web = new Set();
 for (const page of pages) {
   const text = bare(fs.readFileSync(path.join(root, page), "utf8"));
-  const links = [...text.matchAll(/\]\(\s*<?([^)\s>]+)>?[^)]*\)/g), ...text.matchAll(/(?:href|src)="([^"]+)"/g)].map((m) => m[1]);
+  const links = [...text.matchAll(/\]\(\s*<?([^)\s>]+)>?[^)]*\)/g), ...text.matchAll(/(?:href|src|srcset)="([^"]+)"/g)].map((m) => m[1]);
   for (const link of links) {
     if (/^[a-z]+:/i.test(link)) { web.add(link); continue; }
     const [file, anchor] = decodeURIComponent(link).split("#"), at = file ? path.normalize(path.join(path.dirname(page), file)) : page, full = path.join(root, at);

@@ -55,6 +55,10 @@ pub struct Dock {
     pub parts: Parts,
     /// Its size against the medium one.
     pub k: f32,
+    /// How far the launcher's button stands on the glass of the apps, before them: 0 on its own, 1 there.
+    pub joined: f32,
+    /// How many places the glass of the apps has free before them: the one of that button, unless it is a panel now.
+    pub head: f32,
 }
 
 impl Dock {
@@ -66,22 +70,26 @@ impl Dock {
         // With all of it off there is no corner.
         let some = shown.contains(&true);
         let (parts, end) = corner_parts(shown);
-        let (wide, now_w) = ((CELL * apps as f32 + 2.0 * END) * k, if some { end * k } else { 0.0 });
+        let head = if c.joined { CELL * k } else { 0.0 };
+        let (wide, now_w) = ((CELL * apps as f32 + 2.0 * END) * k + head, if some { end * k } else { 0.0 });
         let beside = if c.apart || !some { 0.0 } else { gap + now_w };
-        let mut x = if c.left { screen.x + LIFT } else { (screen.center().x - (h + gap + wide + beside) / 2.0).round() };
+        // The launcher's own drop, and the room after it.
+        let own = if c.joined { 0.0 } else { h + gap };
+        let mut x = if c.left { screen.x + LIFT } else { (screen.center().x - (own + wide + beside) / 2.0).round() };
         // The time in the corner keeps its place: the apps give way.
         let corner = screen.right() - LIFT - now_w;
         if c.apart {
-            x = x.min(corner - gap - wide - gap - h).max(screen.x + LIFT);
+            x = x.min(corner - gap - wide - own).max(screen.x + LIFT);
         }
-        let apps = Rect::new(x + h + gap, y, wide, h);
+        let apps = Rect::new(x + own, y, wide, h);
+        let launcher = Rect::new(if c.joined { x + ((END + CELL / 2.0) * k - h / 2.0).round() } else { x }, y, h, h);
         let now = match (some, c.apart) {
             (true, apart) => Rect::new(if apart { corner } else { apps.right() + gap }, y, now_w, h),
             // The point it draws together to, and comes out of again.
             (false, true) => Rect::around(point(corner - h / 2.0, apps.center().y), 0.0, 0.0),
             (false, false) => Rect::around(point(apps.right() - h / 2.0, apps.center().y), 0.0, 0.0),
         };
-        Self { launcher: Rect::new(x, y, h, h), apps, now, parts, k }
+        Self { launcher, apps, now, parts, k, joined: f32::from(c.joined), head: f32::from(c.joined) }
     }
 
     /// This dock on its way to `goal`: the drops glide when their place is changed.
@@ -96,7 +104,9 @@ impl Dock {
             let (x, w, part) = (goal.parts[i].0, goal.parts[i].1, 13 + 2 * i as u8);
             (s(part, x), s(part + 1, w).max(0.0))
         });
-        Self { launcher: drop(1, goal.launcher), apps: drop(5, goal.apps), now: drop(9, goal.now), parts, k }
+        let last = 13 + 2 * PARTS.len() as u8;
+        let (joined, head) = (s(last, goal.joined).clamp(0.0, 1.0), s(last + 1, goal.head));
+        Self { launcher: drop(1, goal.launcher), apps: drop(5, goal.apps), now: drop(9, goal.now), parts, k, joined, head }
     }
 
     /// Whether anything stands in the corner.
@@ -112,9 +122,13 @@ impl Dock {
     /// While the launcher's button is a panel, what stays closes up: to the middle of the screen
     /// again, or against the left edge. The button keeps its place, to come back to.
     pub fn close_up(&mut self, c: &Config) {
-        let room = self.apps.x - self.launcher.x;
+        // Its place on the glass of the apps goes from their glass.
+        let head = CELL * self.k * self.head;
+        self.apps.w -= head;
+        self.head = 0.0;
+        let room = if c.joined { head } else { self.apps.x - self.launcher.x };
         let by = if c.left { room } else { (room / 2.0).round() };
-        self.apps.x -= by;
+        self.apps.x += head - by;
         if !c.apart {
             self.now.x -= by;
         }
@@ -131,8 +145,13 @@ impl Dock {
         [self.launcher, self.apps, self.now].into_iter().any(|r| within(r, p))
     }
 
+    /// The apps move together even as the Start slot shrinks inside the glass.
+    fn row_x(&self) -> f32 {
+        self.apps.x + (END + CELL * self.head) * self.k
+    }
+
     pub fn cell(&self, i: usize) -> Rect {
-        Rect::new(self.apps.x + (END + CELL * i as f32) * self.k, self.apps.y, CELL * self.k, self.apps.h)
+        Rect::new(self.row_x() + CELL * i as f32 * self.k, self.apps.y, CELL * self.k, self.apps.h)
     }
 
     fn part(&self, i: usize) -> Rect {
@@ -236,7 +255,7 @@ fn slot(app: &Entry) -> ui::Id {
 pub fn hold(ui: &Ui, dock: &Dock, app: &Entry, x: f32) {
     ui.put(slot(app), 0, (x - dock.cell(0).center().x) / (CELL * dock.k));
     let hill = id("hill");
-    ui.put(hill, 0, x - dock.apps.x);
+    ui.put(hill, 0, x - dock.row_x());
 }
 
 /// How far app `i` is from its place, in DIPs.
@@ -247,7 +266,7 @@ pub fn astray(ui: &Ui, dock: &Dock, app: &Entry, i: usize) -> f32 {
 /// How high the glass stands around app `i` now.
 pub fn up(ui: &Ui, dock: &Dock, app: &Entry, i: usize) -> f32 {
     let hill = id("hill");
-    (1.0 - (dock.cell(i).center().x + astray(ui, dock, app, i) - dock.apps.x - ui.spring_now(hill, 0)).abs() / (CELL * dock.k)).clamp(0.0, 1.0) * ui.spring_now(hill, 1)
+    (1.0 - (dock.cell(i).center().x + astray(ui, dock, app, i) - dock.row_x() - ui.spring_now(hill, 0)).abs() / (CELL * dock.k)).clamp(0.0, 1.0) * ui.spring_now(hill, 1)
 }
 
 /// The launcher's button without its glass.
@@ -286,8 +305,8 @@ pub fn now_face(ui: &Ui, r: Rect, parts: &Parts, clock: &Clock, acts: [f32; 4]) 
         ui.paint.icon(middle(NET), if s.wired { Icon::Cable } else { Icon::Wifi }, 21.0 * k, faded(net, seen[NET]), acts[2]);
     }
     if there(SOUND) {
-        let quiet = s.sound.is_none_or(|v| v.1 || v.0 < 0.005);
-        ui.paint.icon(middle(SOUND), if quiet { Icon::Mute } else { Icon::Sound }, 21.0 * k, faded(ui.ink.text, seen[SOUND]), acts[3]);
+        let level = s.sound.map_or(0.0, |v| if v.1 { 0.0 } else { v.0 });
+        ui.paint.icon(middle(SOUND), Icon::loud(level), 21.0 * k, faded(ui.ink.text, seen[SOUND]), acts[3]);
     }
     if there(LANG) && let Some(code) = s.lang {
         let txt: String = code.into_iter().collect();
@@ -434,33 +453,37 @@ pub fn draw(
     let hill = id("hill");
     let k = dock.k;
     let up = ui.spring(hill, 1, if on.is_some() && c.lift { 1.0 } else { 0.0 }, 0.34, 0.62);
-    // It is told from the end of the dock, which moves when a panel opens: the hill rides along. Let go of on its
-    // way it still goes where it was going. It starts under the pointer rather than gliding in from where it was last time.
-    let goal = on.map_or_else(|| ui.kept(hill, 3), |i| cells[i].0.center().x - dock.apps.x);
+    // Only spring between apps. The hover and active marks ride along with the row.
+    let row = dock.row_x();
+    let goal = on.map_or_else(|| ui.kept(hill, 3), |i| cells[i].0.center().x - row);
     ui.put(hill, 3, goal);
     if tug.is_none() && on.is_some() && up < 0.04 && ui.spring_now(hill, 2) < 0.04 {
         ui.put(hill, 0, goal);
     }
-    let x = dock.apps.x + if tug.is_some() { goal } else { ui.spring(hill, 0, goal, 0.3, 0.74) };
+    let x = row + if tug.is_some() { goal } else { ui.spring(hill, 0, goal, 0.3, 0.74) };
     let bump = Rect::around(point(x, dock.apps.center().y - RISE * k * up), 60.0 * k, dock.apps.h - 6.0);
-    let mut pane = Pane { look: Recipe::bright(dock.apps.h.min(HEIGHT), ui.tone(), false), ..Pane::new(dock.apps, round(dock.apps), ui.tone()).over(wall) };
+    let mut pane = Pane { ..Pane::new(dock.apps, round(dock.apps), ui.tone()).over(wall) };
     if up > 0.01 {
         (pane.other, pane.melt) = (Some((bump, 24.0 * k)), 7.0 * up.clamp(0.0, 1.0));
     }
+    pane.light = ui.light(id("dock-light"), dock.apps);
     let _ = ui.board.pane(&pane);
+    if dock.joined > 0.0 {
+        did = start(ui, wall, dock, away, open).or(did);
+    }
 
     // A short line of light stands under the one in front, and glides to the next one.
     let lens = id("dock-lens");
     let front = apps.iter().position(|a| a.active);
     let there = ui.spring(lens, 1, if front.is_some() { 1.0 } else { 0.0 }, 0.26, 1.0).clamp(0.0, 1.0);
-    let goal = front.map_or_else(|| ui.spring_now(lens, 0), |i| cells[i].0.center().x - dock.apps.x);
+    let goal = front.map_or_else(|| ui.spring_now(lens, 0), |i| cells[i].0.center().x - row);
     if front.is_some() && (there < 0.05 || front == tug) {
         ui.put(lens, 0, goal);
     }
     let lx = ui.spring(lens, 0, goal, 0.34, 0.76);
     if there > 0.01 {
         let far = ((lx - goal).abs() / (CELL * k)).min(1.0);
-        let r = Rect::around(point(dock.apps.x + lx, dock.apps.bottom() - 5.0 * k), (15.0 + 12.0 * far) * k * there, 3.4 * k);
+        let r = Rect::around(point(row + lx, dock.apps.bottom() - 5.0 * k), (15.0 + 12.0 * far) * k * there, 3.4 * k);
         ui.paint.plate(r, r.h / 2.0, faded(ui.ink.text, 0.92 * there));
 
     }
@@ -512,7 +535,7 @@ pub fn draw(
     // Its name floats above it, a drop of its own.
     let named = on.filter(|_| !open && c.names && !peeking && tug.is_none());
     let seen = ui.spring(hill, 2, if named.is_some() { 1.0 } else { 0.0 }, 0.26, 1.0);
-    if let Some(app) = apps.get(((x - dock.apps.x - END * k) / (CELL * k)).max(0.0) as usize).filter(|_| seen > 0.02) {
+    if let Some(app) = apps.get(((x - row) / (CELL * k)).max(0.0) as usize).filter(|_| seen > 0.02) {
         name(ui, wall, point(x, dock.apps.y - if c.lift { RISE * k } else { 0.0 } - 27.0 + 8.0 * (1.0 - seen)), &app.name, seen);
     }
 
@@ -539,6 +562,28 @@ pub fn leaving(ui: &Ui, dock: &Dock, gone: &mut Vec<(Entry, f32)>) {
     });
 }
 
+/// The launcher's button: a drop of its own, or a sign on the glass of the apps.
+fn start(ui: &Ui, wall: &Canvas, dock: &Dock, away: &[Open], open: bool) -> Option<Did> {
+    if away.iter().any(|o| matches!(o, Open::Launcher | Open::Tools | Open::Run)) {
+        ui.away(id("launcher"));
+        return None;
+    }
+    let wash = if ui.white() { white(0.09) } else { black(0.05) };
+    let touch = ui.touch(id("launcher"), dock.launcher);
+    let r = ui.give(id("launcher"), &touch, dock.launcher);
+    if dock.joined < 1.0 {
+        let light = ui.light(id("launcher-light"), dock.launcher);
+        let _ = ui.board.pane(&Pane { light, opacity: 1.0 - dock.joined, ..Pane::new(r, r.shorter() / 2.0, ui.tone()).over(wall) });
+    }
+    // On the glass of the apps a smaller disc lights up, inside of its edge.
+    ui.paint.disc(r.center(), r.w / 2.0 - 7.0 * dock.k * dock.joined, faded(wash, touch.wash));
+    launcher_face(ui, r, touch);
+    if !open {
+        ui.hint(&touch, "Apps", dock.launcher);
+    }
+    touch.clicked.then_some(Did::Open(Open::Launcher))
+}
+
 /// The launcher's drop at one side of the apps, the time and the state of things at the other.
 fn beside(ui: &Ui, wall: &Canvas, dock: &Dock, away: &[Open], open: bool, clock: &Clock) -> Option<Did> {
     let mut did = None;
@@ -546,21 +591,9 @@ fn beside(ui: &Ui, wall: &Canvas, dock: &Dock, away: &[Open], open: bool, clock:
     let round = |r: Rect| r.shorter() / 2.0;
     let k = dock.k;
 
-    // The launcher's drop.
-    if !away.contains(&Open::Launcher) && !away.contains(&Open::Tools) && !away.contains(&Open::Run) {
-        let touch = ui.touch(id("launcher"), dock.launcher);
-        let r = dock.launcher.grown(touch.flex() * -2.0);
-        let _ = ui.board.pane(&Pane { look: Recipe::bright(r.h.min(HEIGHT), ui.tone(), false), ..Pane::new(r, round(r), ui.tone()).over(wall) });
-        ui.paint.plate(r, r.w, faded(wash, touch.wash));
-        launcher_face(ui, r, touch);
-        if !open {
-            ui.hint(&touch, "Apps", dock.launcher);
-        }
-        if touch.clicked {
-            did = Some(Did::Open(Open::Launcher));
-        }
-    } else {
-        ui.away(id("launcher"));
+    // Standing with the apps it comes after their glass.
+    if dock.joined <= 0.0 {
+        did = start(ui, wall, dock, away, open);
     }
 
     // The time and the state of things.
@@ -569,16 +602,17 @@ fn beside(ui: &Ui, wall: &Canvas, dock: &Dock, away: &[Open], open: bool, clock:
         let clips = ui.touch(id("clips"), dock.clips());
         let rest = Rect::new(dock.clips().right(), dock.now.y, dock.now.right() - dock.clips().right(), dock.now.h);
         let touch = ui.touch(id("now"), rest);
-        let r = dock.now.grown(touch.flex() * -2.0);
-        let _ = ui.board.pane(&Pane { look: Recipe::bright(r.h.min(HEIGHT), ui.tone(), true), ..Pane::new(r, round(r), ui.tone()).over(wall) });
+        let r = ui.give(id("now"), &touch, dock.now);
+        let light = ui.light(id("corner-light"), dock.now);
+        let _ = ui.board.pane(&Pane { light, ..Pane::new(r, round(r), ui.tone()).over(wall) });
         ui.paint.plate(r, r.h, faded(wash, touch.wash));
         if dock.tray().w > 1.0 {
-            ui.paint.disc(dock.tray().center(), 18.0 * k + tray.flex(), faded(wash, tray.wash * 1.6));
+            ui::controls::pressed(ui, id("tray"), &tray, Rect::around(dock.tray().center(), 36.0 * k, 36.0 * k), white(0.0), 1.0);
         }
         if !open { ui.hint(&tray, "System tray", dock.tray()); }
         if tray.clicked { did = Some(Did::Tray); }
         if dock.clips().w > 1.0 {
-            ui.paint.disc(dock.clips().center(), 19.0 * k + clips.flex(), faded(wash, clips.wash * 1.6));
+            ui::controls::pressed(ui, id("clips"), &clips, Rect::around(dock.clips().center(), 36.0 * k, 36.0 * k), white(0.0), 1.0);
         }
         let acts = [tray.t, clips.t, ui.act_in(id("net"), &touch, dock.net()), ui.act_in(id("sound"), &touch, dock.sound())];
         // Drawing together to nothing, or coming out of it, it holds its words in.
@@ -687,8 +721,8 @@ mod tests {
             path: format!(r"C:\Apps\{n}.exe"),
             icon: shelldata::Image { width: 1, height: 1, bgra: vec![255; 4] },
             light: ui::ink::WHITE,
-            running: false,
-            active: false,
+            running: n == 3,
+            active: n == 3,
             kept: true,
             far: None,
         };
@@ -700,6 +734,10 @@ mod tests {
         let run = |s: &mut crate::scene::Scene, what: &str| {
             for i in 0..300 {
                 s.frame(0.01).unwrap();
+                let dock = Dock::gliding(&s.ui, &s.dock(), 0.3);
+                let mark = dock.row_x() + s.ui.spring_now(id("dock-lens"), 0);
+                let drift = mark - dock.icon(3, 0.0).center().x;
+                assert!(drift.abs() < 0.01, "active marker off by {drift} on frame {i} {what}");
                 for n in 0..4 {
                     let grown = s.ui.spring_now(coming(&format!(r"C:\Apps\{n}.exe"), &format!("App {n}")), 0);
                     // 0 where none is kept, while the dock is shown from its picture.
@@ -708,11 +746,56 @@ mod tests {
             }
         };
         run(&mut s, "at the start");
-        for _ in 0..2 {
+        for joined in [false, true] {
+            s.config.joined = joined;
+            run(&mut s, "placing Start");
             s.toggle(Some(Open::Launcher));
             run(&mut s, "opening");
             s.toggle(None);
             run(&mut s, "closing");
+        }
+    }
+
+    /// The icon rides home on a round drop: its corners are back before the drop is gone, and it lands as large as it stays.
+    #[test]
+    fn an_icon_comes_back_from_its_menu_whole() {
+        let app = |n: usize| crate::art::App {
+            name: format!("App {n}"), start: crate::open::Start::Id(String::new()), path: format!(r"C:\Apps\{n}.exe"),
+            icon: shelldata::Image { width: 1, height: 1, bgra: vec![255; 4] }, light: ui::ink::WHITE,
+            running: false, active: false, kept: true, far: None,
+        };
+        let size = (1280usize, 720usize);
+        let mut s = crate::scene::Scene::new(&render::Device::new().unwrap(), (size.0 as u32, size.1 as u32), 1.0, true).unwrap();
+        s.dock_only = true;
+        let stock = s.stock(crate::art::Art { wallpaper: None, docked: (0..4).map(app).collect(), all: Vec::new() }).unwrap();
+        s.furnish(stock);
+        s.ui.still = false;
+        let r = s.dock().icon(1, 0.0).grown(4.0);
+        // Closed at rest, with the pointer on it, and before it was open: then the icon still shrinks from under the pointer.
+        for (open, on) in [(300, false), (300, true), (20, true)] {
+            s.ui.pointer.at = on.then(|| r.center());
+            (0..200).for_each(|_| { s.frame(1.0 / 165.0).unwrap(); });
+            s.toggle(Some(Open::Menu(1)));
+            (0..open).for_each(|_| { s.frame(1.0 / 165.0).unwrap(); });
+            s.toggle(None);
+            let look = |s: &crate::scene::Scene| -> Vec<u8> {
+                let all = s.ui.board.read().unwrap();
+                let row = |y: usize| (r.x as usize..r.right() as usize).map(move |x| (y * size.0 + x) * 4 + 1);
+                (r.y as usize..r.bottom() as usize).flat_map(row).map(|i| all[i]).collect()
+            };
+            let mut was = look(&s);
+            let mut moving = true;
+            for _ in 0..200 {
+                s.frame(1.0 / 165.0).unwrap();
+                let now = look(&s);
+                let most = was.iter().zip(&now).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+                if moving && !s.landing() {
+                    assert!(most < 16, "it jumps by {most} after {open} frames, pointer on it: {on}");
+                    moving = false;
+                }
+                was = now;
+            }
+            assert!(!moving);
         }
     }
 
@@ -840,6 +923,31 @@ mod tests {
         d.close_up(&c);
         assert!(((d.apps.x + d.now.right()) / 2.0 - SCREEN.w / 2.0).abs() <= 1.0);
         assert_eq!(d.launcher.x, button.x);
+    }
+
+    #[test]
+    fn the_glass_closes_up_where_the_button_stood_on_it() {
+        for (left, apart) in [(false, false), (false, true), (true, false), (true, true)] {
+            let c = Config { joined: true, ..config(left, apart) };
+            let whole = Dock::place(SCREEN, 6, &c, &State::default());
+            let mut d = Dock::place(SCREEN, 6, &c, &State::default());
+            d.close_up(&c);
+            let ends = |d: &Dock| (d.cell(0).x - d.apps.x, d.apps.right() - d.cell(5).right());
+            assert!((ends(&d).0 - ends(&d).1).abs() < 0.01, "{left} {apart}: {:?}", ends(&d));
+            assert!((whole.apps.w - d.apps.w - CELL * d.k).abs() < 0.01 && d.launcher == whole.launcher);
+            if left {
+                assert_eq!(d.apps.x, whole.apps.x);
+            } else if apart {
+                assert!((d.apps.center().x - SCREEN.w / 2.0).abs() <= 1.0);
+            } else {
+                assert!(((d.apps.x + d.now.right()) / 2.0 - SCREEN.w / 2.0).abs() <= 1.0);
+            }
+            if apart {
+                assert_eq!(d.now.x, whole.now.x);
+            } else {
+                assert!((d.now.x - d.apps.right() - (whole.now.x - whole.apps.right())).abs() < 0.01);
+            }
+        }
     }
 
     #[test]

@@ -1,16 +1,14 @@
 // The charts and the figures of the README, from a measurement that is kept in benchmarks/results:
-//   node dev/charts.js             writes media/windows.svg, media/winrust.svg and the parts of README.md and BENCHMARKS.md between their marks
+//   node dev/charts.js             writes the charts in media/, each for a light and a dark page, and the parts of README.md and BENCHMARKS.md between their marks
 //   node dev/charts.js --check     writes nothing, and tells whether they are what the measurement says
-// Which measurement is shown stands in benchmarks/shown.json: `result`, and `folders` and `search` where those were measured apart from it. With
-// `newer` it is of code that is not in the setup yet, and the pages say so. No figure of ours is typed in here. Those of others stand in
+// Which measurement is shown stands in benchmarks/shown.json: `result`, and `search`, `folders` and `memory` where those were measured apart from it. No figure of ours is typed in here. Those of others stand in
 // benchmarks/others.json, with where each of them was published.
 const fs = require("fs"), path = require("path");
 const root = path.join(__dirname, ".."), { sum, read } = require("../benchmarks/summary.js");
 const json = (at) => JSON.parse(fs.readFileSync(path.join(root, at), "utf8"));
-const { result, folders, search: names_from, newer } = json("benchmarks/shown.json"), others = json("benchmarks/others.json");
-const { lines, environment: pc } = read(path.join(root, "benchmarks/results", result)), s = sum(lines);
-if (names_from) s.search = sum(read(path.join(root, "benchmarks/results", names_from)).lines).search;
-if (folders) s.folders = sum(read(path.join(root, "benchmarks/results", folders)).lines).folders;
+const { result, ...apart } = json("benchmarks/shown.json"), others = json("benchmarks/others.json");
+const { lines } = read(path.join(root, "benchmarks/results", result)), s = sum(lines);
+for (const [part, from] of Object.entries(apart)) s[part] = sum(read(path.join(root, "benchmarks/results", from)).lines)[part];
 
 // ---- the figures
 
@@ -19,7 +17,6 @@ const secs = (ms) => `${(ms / 1000).toFixed(ms >= 9995 ? 1 : 2)} s`;
 const times = (a, b) => { const n = a.ms.median / b.ms.median; return n >= 9.95 ? `${n.toFixed(0)}×` : `${n.toFixed(1)}×`; };
 const mb = (bytes) => `${Math.round(bytes / 1e6)} MB`;
 const comma = (n) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-const dev = !/shipping/.test(pc.meniscus.test_build);
 const copy = { ours: way("copy", "small-5000", "meniscus"), shell: way("copy", "small-5000", "windows-shell"), robo: way("copy", "small-5000", "robocopy-mt16") };
 const many = { ours: way("copy", "small-10000", "meniscus"), shell: way("copy", "small-10000", "windows-shell"), robo: way("copy", "small-10000", "robocopy-mt16") };
 const one = { ours: way("copy", "one-large", "meniscus"), shell: way("copy", "one-large", "windows-shell"), robo: way("copy", "one-large", "robocopy-mt16") };
@@ -28,78 +25,98 @@ const out = { ours: way("unpack", "small-5000", "meniscus"), tar: way("unpack", 
 const search = (s.search || []).find((d) => d.drive === "real");
 const larger = (a, b) => `${Math.round((a.out_bytes / b.out_bytes - 1) * 100)} %`;
 
-for (const [name, x] of Object.entries({ "copying next to Windows": copy.shell && copy.ours, "one large file next to Windows": one.shell && one.ours, packing: zip.ours && zip.tar && zip.ps, unpacking: out.ours, "the search of the real drives": search && search.ms, folders: s.folders }))
+for (const [name, x] of Object.entries({ "copying next to Windows": copy.shell && copy.ours, "one large file next to Windows": one.shell && one.ours, packing: zip.ours && zip.tar && zip.ps, unpacking: out.ours, "the search of the real drives, also with dir /s": search && search.ms && search.dir, folders: s.folders }))
   if (!x) throw new Error(`benchmarks/results/${result} has no good runs of ${name}, and the README shows them. Measure that part again, or show another measurement.`);
 
-// ---- the charts
+// ---- the charts: no ground of their own, so they lie on the page, once for its light and once for its dark
 
-const [ground, card, line, ink, soft, blue, grey, dim] = ["#0e1217", "#151b22", "#262e38", "#f2f5f8", "#9aa5b1", "#3987e5", "#6b7682", "#4a545f"];
-const W = 1200, PAD = 44, GAP = 20, CW = (W - 2 * PAD - GAP) / 2, FONT = `'Segoe UI Variable Display','Segoe UI',-apple-system,BlinkMacSystemFont,Inter,Roboto,'Helvetica Neue',Arial,sans-serif`;
+const looks = { dark: { ink: "#f0f3f6", soft: "#949eaa", ours: "#22c3d8", grey: "#5f6b7a" }, light: { ink: "#1b2026", soft: "#5c6672", ours: "#0a8ea3", grey: "#8a95a1" } };
+const W = 1000, GAP = 56, CW = (W - GAP) / 2, FONT = `'Segoe UI Variable Display','Segoe UI',-apple-system,BlinkMacSystemFont,Inter,Roboto,'Helvetica Neue',Arial,sans-serif`;
 const safe = (t) => String(t).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/"/g, "&quot;");
 const text = (x, y, size, fill, words, more = "") => `<text x="${x}" y="${y}" font-size="${size}" fill="${fill}" ${more}>${safe(words)}</text>`;
+const sheet = (h, label, inside) => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${h}" width="${W}" height="${h}" role="img" aria-label="${safe(label)}" font-family="${FONT}">\n<title>${safe(label)}</title>${inside}</svg>\n`;
 
-// `cards`: what it is, a line under it, and bars of [who, value, what is said, colour]. A bar without a value is a heading.
-function chart(title, under, foot, cards, label) {
-  const high = (c) => 96 + c.bars.reduce((h, b) => h + (b.length === 1 ? 34 : 44), 0), rows = [];
+// `cards`: what it is, a line under it, and bars of [who, value, what is said]. Two in a row, each with a scale of its own.
+function chart(look, cards, label, names = 150) {
+  const { ink, soft, ours, grey } = looks[look], high = (c) => 70 + c.bars.length * 34, rows = [];
   for (let i = 0; i < cards.length; i += 2) rows.push(Math.max(...cards.slice(i, i + 2).map(high)));
-  const top = 134, H = top + rows.reduce((a, h) => a + h + GAP, 0) + foot.length * 23 + 12;
-  let o = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${safe(label)}" font-family="${FONT}">\n<title>${safe(label)}</title><rect width="${W}" height="${H}" rx="22" fill="${ground}"/>`;
-  o += text(PAD, 70, 34, ink, title, 'font-weight="700"') + text(PAD, 104, 18, soft, under);
+  let o = "";
   cards.forEach((c, i) => {
-    const row = i >> 1, x = PAD + (i % 2) * (CW + GAP), y = top + rows.slice(0, row).reduce((a, h) => a + h + GAP, 0), from = x + 188, room = CW - 188 - (c.said || 104), most = Math.max(...c.bars.map((b) => b[1] || 0));
-    o += `<rect x="${x + 0.5}" y="${y + 0.5}" width="${CW - 1}" height="${rows[row] - 1}" rx="16" fill="${card}" stroke="${line}"/>` + text(x + 24, y + 40, 20, ink, c.what, 'font-weight="600"') + text(x + 24, y + 64, 15.5, soft, c.under);
-    let at = y + 78;
-    for (const [who, n, said, colour = grey] of c.bars) {
-      if (n === undefined) { o += text(x + 24, at + 24, 15.5, soft, who, 'font-weight="600"'); at += 34; continue; }
-      const ours = colour === blue, long = Math.max(4, (room * n) / most), r = Math.min(4, long / 2);
-      o += text(from - 14, at + 22, 16.5, ours ? ink : soft, who, `text-anchor="end"${ours ? ' font-weight="600"' : ""}`);
+    const x = (i % 2) * (CW + GAP), y = rows.slice(0, i >> 1).reduce((a, h) => a + h + 34, 0), from = x + names, room = CW - names - (c.said || 78), most = Math.max(...c.bars.map((b) => b[1]));
+    o += text(x, y + 20, 19, ink, c.what, 'font-weight="600"') + text(x, y + 43, 15, soft, c.under);
+    c.bars.forEach(([who, n, said], k) => {
+      const us = who === "Meniscus", at = y + 64 + k * 34, long = Math.max(4, (room * n) / most), r = Math.min(4, long / 2), more = us ? 'font-weight="600"' : "";
+      o += text(x, at + 17, 16, us ? ink : soft, who, more);
       // Round where the value ends, straight where it begins.
-      o += `<path d="M${from} ${at + 5}h${(long - r).toFixed(1)}a${r} ${r} 0 0 1 ${r} ${r}v${22 - 2 * r}a${r} ${r} 0 0 1 -${r} ${r}h-${(long - r).toFixed(1)}z" fill="${colour}"/>` + text(from + long + 12, at + 22, 16.5, ours ? ink : soft, said, ours ? 'font-weight="600"' : "");
-      at += 44;
-    }
+      o += `<path d="M${from} ${at + 3}h${(long - r).toFixed(1)}a${r} ${r} 0 0 1 ${r} ${r}v${18 - 2 * r}a${r} ${r} 0 0 1 -${r} ${r}h-${(long - r).toFixed(1)}z" fill="${us ? ours : grey}"/>` + text(+(from + long + 10).toFixed(1), at + 17, 16, us ? ink : soft, said, more);
+    });
   });
-  foot.forEach((f, i) => { o += text(PAD, H - 22 - (foot.length - 1 - i) * 23, 16, soft, f); });
-  return o + "</svg>\n";
+  return sheet(rows.reduce((a, h) => a + h + 34, -34), label, o);
 }
+// Four figures in a row, each with two lines under it.
+const strip = (look, figures, label) => sheet(128, label, figures.map(([big, one, two], i) => { const x = W / 8 + (i * W) / 4, { ink, soft } = looks[look], mid = 'text-anchor="middle"'; return text(x, 52, 50, ink, big, `${mid} font-weight="600" letter-spacing="-1"`) + text(x, 88, 16, soft, one, mid) + text(x, 111, 16, soft, two, mid); }).join(""));
 
-const bar = (who, x, more = "") => x && [who, x.ms.median, secs(x.ms.median) + more, who === "Meniscus" ? blue : grey], of = (...b) => b.filter(Boolean);
-const build = dev ? "a developer build of Meniscus" : newer ? "the newest code of Meniscus" : "Meniscus built as it is released";
-const here = `${pc.processor.name.replace(/^AMD |^Intel\(R\) Core\(TM\) /, "")}, one ${pc.drive.interface === "NVMe" ? "NVMe SSD" : pc.drive.interface + " drive"}, Windows 11, Defender ${pc.defender.real_time_protection ? "on" : "off"}`;
+const bar = (who, x, more = "") => x && [who, x.ms.median, secs(x.ms.median) + more], of = (...b) => b.filter(Boolean);
 const sized = (x) => `, ${mb(x.out_bytes)}${x.ms.runs === 1 ? ", 1 run" : ""}`;
 const windows = [
-  { what: "Copy 5,000 files of 32 KB", under: "Side by side, same drive", bars: of(bar("Windows' engine", copy.shell), bar("robocopy /MT:16", copy.robo), bar("Meniscus", copy.ours)) },
-  { what: "Copy 10,000 files of 4 KB", under: "Side by side, same drive", bars: of(bar("Windows' engine", many.shell), bar("robocopy /MT:16", many.robo), bar("Meniscus", many.ours)) },
-  { what: "Pack 5,000 files into a ZIP", under: `Time, and size of the ZIP: ours is ${larger(zip.ours, zip.ps)} larger`, said: 200, bars: of(bar("Compress-Archive", zip.ps, sized(zip.ps)), bar("tar", zip.tar, sized(zip.tar)), bar("Meniscus", zip.ours, sized(zip.ours))) },
-  { what: "Unpack 5,000 files", under: "Out of the same ZIP", bars: of(bar("Windows' ZIP folder", out.shell), bar("Expand-Archive", out.ps), bar("tar", out.tar), bar("Meniscus", out.ours)) },
+  { what: "Copy 5,000 small files", under: "32 KB each, on one drive", bars: of(bar("Meniscus", copy.ours), bar("robocopy /MT:16", copy.robo), bar("Windows' engine", copy.shell)) },
+  { what: "Copy one file of 1 GB", under: "On one drive", bars: of(bar("Meniscus", one.ours), bar("robocopy /MT:16", one.robo), bar("Windows' engine", one.shell)) },
+  { what: "Pack 5,000 files into a ZIP", under: `Ours is quicker, and ${larger(zip.ours, zip.ps)} larger`, said: 130, bars: of(bar("Meniscus", zip.ours, sized(zip.ours)), bar("tar", zip.tar, sized(zip.tar)), bar("Compress-Archive", zip.ps, sized(zip.ps))) },
+  { what: "Unpack 5,000 files", under: "Out of the same ZIP", bars: of(bar("Meniscus", out.ours), bar("tar", out.tar), bar("Expand-Archive", out.ps), bar("Windows' ZIP folder", out.shell)) },
 ];
-const say = (cards) => cards.map((c) => `${c.what}: ${c.bars.filter((b) => b.length > 1).map((b) => `${b[0]} ${b[2]}`).join("; ")}.`).join(" ");
-const windowsLabel = `Next to Windows. ${say(windows)}`;
+const say = (cards) => cards.map((c) => `${c.what}: ${c.bars.map((b) => `${b[0]} ${b[2]}`).join("; ")}.`).join(" ");
+const windowsLabel = `Next to what Windows has, shorter is better. ${say(windows)}`;
 
-const w = others.winrust, theirs = (n) => [["Windows", n.windows_ms, secs(n.windows_ms), dim], ["WinRust", n.ms, secs(n.ms), grey]], mine = (x) => [["Windows", x.shell.ms.median, secs(x.shell.ms.median), dim], ["Meniscus", x.ours.ms.median, secs(x.ours.ms.median), blue]];
-const winrust = [
-  { what: "Copy 5,000 small files, 160 MB", under: "Seconds, each on its own PC", bars: [["Their PC, as they published it"], ...theirs(w.copy_5000), ["Our PC"], ...mine(copy)] },
-  { what: "Copy one file of 1 GB", under: "Seconds, each on its own PC", bars: [["Their PC, as they published it"], ...theirs(w.copy_1gb), ["Our PC"], ...mine(one)] },
-];
-const winrustLabel = `Next to WinRust, on two different PCs. ${winrust.map((c) => `${c.what}: on their PC ${c.bars[1][0]} ${c.bars[1][2]}, WinRust ${c.bars[2][2]}; on ours Windows ${c.bars[4][2]}, Meniscus ${c.bars[5][2]}.`).join(" ")}`;
+// How many times as fast as Windows' engine each of them is, on its own PC.
+const w = others.winrust, r = others.rustyfiles, ratio = (a, b) => a.ms.median / b.ms.median, n_times = (v) => `${v >= 1000 ? comma(Math.floor(v / 1000) * 1000) : v >= 9.95 ? v.toFixed(0) : v.toFixed(1)}×`;
+const versus = (...b) => b.map(([who, v]) => [who, v, n_times(v)]).sort((x, y) => y[1] - x[1]);
+const found = search.dir.ms.median / search.dir.ours.median, PC = "Times as fast as Windows on the same PC";
+const cards = {
+  search: { what: "Find a file by its name", under: "The lookup, times as fast as dir /s", bars: versus(["Meniscus", found], ["WinRust", w.search.windows_ms / w.search.ms]) },
+  copy: { what: "Copy 5,000 small files", under: PC, bars: versus(["Meniscus", ratio(copy.shell, copy.ours)], ["WinRust", w.copy_5000.windows_ms / w.copy_5000.ms]) },
+  many: { what: "Copy 10,000 small files", under: PC, bars: versus(["Meniscus", ratio(many.shell, many.ours)], ["RustyFiles", r.copy_10000_two_drives.windows_ms / r.copy_10000_two_drives.ms]) },
+  one: { what: "Copy one large file", under: "1 GB, RustyFiles 4.3 GB", bars: versus(["Meniscus", ratio(one.shell, one.ours)], ["WinRust", w.copy_1gb.windows_ms / w.copy_1gb.ms], ["RustyFiles", r.copy_large_two_drives.windows_ms / r.copy_large_two_drives.ms]) },
+  pack: { what: "Pack 5,000 files into a ZIP", under: "Times as fast as Compress-Archive", bars: versus(["Meniscus", ratio(zip.ps, zip.ours)], ["WinRust", w.pack_5000.windows_ms / w.pack_5000.ms]) },
+  unpack: { what: "Unpack a ZIP", under: "5,000 files, RustyFiles 10,000", bars: versus(["Meniscus", ratio(out.shell, out.ours)], ["RustyFiles", r.unpack_10000.windows_ms / r.unpack_10000.ms]) },
+};
+// The README shows where we are ahead, and says in words where another is. BENCHMARKS.md shows all.
+const ahead = [cards.search, cards.copy], next = Object.values(cards), first = "How many times as fast as what Windows has, each program on its own PC, longer is better.";
+const aheadLabel = `${first} ${say(ahead)}`;
+const nextLabel = `${first} ${say(next)}`;
 
 // ---- the words between the marks
 
-const link = "BENCHMARKS.md", names = search && `${(search.index.names / 1e6).toFixed(1)} million`;
-const cell = (big, small, at) => `    <td align="center" width="25%"><h2>${big}</h2>${small}<br><a href="${link}#${at}">how</a></td>`;
+const names = search && `${(search.index.names / 1e6).toFixed(1)} million`;
+const opened = (many) => { const f = (s.folders || []).find((x) => x.workload === `${many} files` && x.way === "waiting"); if (!f || !f.steps.names) throw new Error(`No good runs of a folder of ${many} files.`); return `${f.steps.names.median.toFixed(0)} ms`; };
+// Of all parts together, as they were found: at rest, without Instant Replay.
+const rest = (what) => s.memory.find((m) => m.phase === "as it was found").parts.filter((p) => !/dwm|replay/.test(p.part)).reduce((a, p) => a + p[what], 0), mib = (bytes) => Math.round(bytes / 1048576);
+const idle = `${Math.round(rest("cpu_percent_of_one_core"))} %`;
+const figures = [
+  [n_times(found), "as fast as dir /s at", "finding a file by its name"],
+  [times(copy.shell, copy.ours), "as fast as Windows at", "copying 5,000 small files"],
+  [times(zip.ps, zip.ours), "as fast as PowerShell at", "packing them into a ZIP"],
+  [idle, "of the processor", "while nothing moves"],
+];
+const figuresLabel = figures.map((f) => f.join(" ")).join("; ");
+const drawn = {
+  figures: (look) => strip(look, figures, figuresLabel),
+  windows: (look) => chart(look, windows, windowsLabel, 168),
+  ahead: (look) => chart(look, ahead, aheadLabel, 110),
+  others: (look) => chart(look, next, nextLabel, 110),
+};
+// The page takes the one that goes with it.
+const both = (name, label) => `<picture><source media="(prefers-color-scheme: dark)" srcset="media/${name}-dark.svg"><img src="media/${name}-light.svg" alt="${safe(label)}" width="100%"></picture>`;
 const parts = {
-  stats: ["<table align=\"center\">", "  <tr>",
-    cell(times(copy.shell, copy.ours), "as fast as Windows at copying 5,000 small files", "copying"),
-    cell(`${Number(search.ms.median.toPrecision(2))} ms`, `median, to look a name up among ${names}`, "search"),
-    cell(times(zip.ps, zip.ours), `as fast as <code>Compress-Archive</code>, with a ZIP ${larger(zip.ours, zip.ps)} larger`, "zip"),
-    `    <td align="center" width="25%"><h2>5 MB</h2>to download, all of it<br><a href="https://github.com/sab1o/meniscus/releases/latest">release</a></td>`,
-    "  </tr>", "</table>", "",
-    `<p align="center"><sub>Medians from one PC, measured with ${build}${dev ? ", not yet with the one you download" : newer ? `. The setup you download is ${pc.meniscus.source_version}, from before it` : ""}.</sub></p>`].join("\n"),
-  folder: (() => {
-    const of = (many) => { const f = (s.folders || []).find((x) => x.workload === `${many} files` && x.way === "waiting"); if (!f || !f.steps.names) throw new Error(`No good runs of a folder of ${many} files.`); return `${f.steps.names.median.toFixed(0)} ms`; };
-    return `Opening a folder of 1,000 files: its names and pictures are there after ${of(1000)}. Of 100,000 files: after ${of(100000)}.`;
+  stats: `${both("figures", figuresLabel)}\n\n<p align="center"><sub>Measured on one PC with ${names} files and folders. Our ZIP is ${larger(zip.ours, zip.ps)} larger. <a href="BENCHMARKS.md">All figures, and where we are slower</a></sub></p>`,
+  folder: `Opening a folder of 1,000 files: its names and pictures are there after ${opened(1000)}. Of 100,000 files: after ${opened(100000)}.`,
+  windows: both("windows", windowsLabel),
+  ahead: both("ahead", aheadLabel),
+  others: both("others", nextLabel),
+  behind: (() => {
+    const said = { many: "copying 10,000 files", unpack: "unpacking a ZIP", pack: "packing one" }, by = {};
+    for (const [k, what] of Object.entries(said)) { const [top, ...more] = cards[k].bars; if (top[0] !== "Meniscus") (by[top[0]] ||= []).push(`${what}, ${top[2]} to our ${more.find((b) => b[0] === "Meniscus")[2]}`); }
+    return Object.entries(by).map(([who, what]) => `${who} is ahead at ${what.join(", and ")}.`).join(" ") + ` What the ${w.search.ms} ms of its search include, WinRust does not say.`;
   })(),
-  windows: `<img src="media/windows.svg" alt="${safe(windowsLabel)}" width="100%">`,
-  winrust: `<img src="media/winrust.svg" alt="${safe(winrustLabel)}" width="100%">`,
   figures: (() => {
     const row = (what, them, us) => them && us && `| ${what} | ${secs(them.ms.median)} | **${secs(us.ms.median)}** | ${times(them, us)} | ${them.ms.runs} / ${us.ms.runs} |`;
     return ["| | The other | Meniscus | The other takes | Runs |", "|---|--:|--:|--:|--:|",
@@ -110,10 +127,16 @@ const parts = {
   })(),
 };
 
-const all = {
-  "media/windows.svg": chart("Next to what Windows has", `${here}, ${build}. Shorter is better.`, ["Medians. Windows' engine is the one Explorer copies with, called without a window. Every run: benchmarks/results."], windows, windowsLabel),
-  "media/winrust.svg": chart("Next to WinRust", "Two different PCs and two different sets of files. Compare each with Windows on its own PC, not with the other.", [`WinRust: as published for ${w.pc}. We did not run it.`, `Meniscus: ${here}, ${build}.`], winrust, winrustLabel),
-};
+{
+  const { memory_mb: [from, to], cpu_percent_of_one_core: [low, high] } = others.smooth, cpu = `${rest("cpu_percent_of_one_core").toFixed(1)} %`, asked = `${mib(rest("private_commit"))} MB`;
+  parts.rest = `**${mib(rest("private_working_set"))} MB** is what Task Manager shows for all of Meniscus while nothing moves: the dock, Start, the desktop, the watchdog, and Files ready to open.\nIt has asked Windows for ${asked} and hands back what it does not need right now, so the figure grows while you use it. Of the processor it takes ${idle}.`;
+  parts.smooth = ["| At rest, each on its own PC | Meniscus, two screens | Smooth, one screen |", "|---|--:|--:|",
+    `| Processor, of one core | ${parseFloat(cpu) < low ? `**${cpu}**` : cpu} | ${low} to ${high} %, reading the load for its bar |`,
+    `| Private memory | ${asked}, with the desktop and Files | **${from} to ${to} MB** |`].join("\n");
+}
+
+const all = {};
+for (const [name, draw] of Object.entries(drawn)) for (const look of ["dark", "light"]) all[`media/${name}-${look}.svg`] = draw(look);
 for (const file of ["README.md", "BENCHMARKS.md"]) {
   if (!fs.existsSync(path.join(root, file))) continue;
   all[file] = fs.readFileSync(path.join(root, file), "utf8").replace(/\r\n/g, "\n").replace(/(<!-- measured: (\w+) -->\n)[\s\S]*?(<!-- \/measured -->)/g, (_, a, name, b) => { if (!parts[name]) throw new Error(`${file}: nothing is called ${name}`); return `${a}${parts[name]}\n${b}`; });

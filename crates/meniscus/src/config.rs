@@ -72,6 +72,8 @@ pub struct Config {
     pub left: bool,
     /// The time and the state of things sit alone in the right corner.
     pub apart: bool,
+    /// The launcher's button stands on the glass of the apps, and not on its own.
+    pub joined: bool,
     /// Small, medium, large.
     pub size: usize,
     pub lift: bool,
@@ -165,6 +167,8 @@ pub struct Config {
     pub ours_text: bool,
     /// Open and Save windows of other programs are Files.
     pub dialogs: bool,
+    /// The small windows in which programs ask something are shown in glass.
+    pub boxes: bool,
     /// Windows + R opens our Run box.
     pub run_box: bool,
     /// Windows + . and Windows + ; open our Emoji panel.
@@ -257,6 +261,7 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             left: false,
+            joined: false,
             apart: false,
             size: 0,
             lift: true,
@@ -278,8 +283,8 @@ impl Default for Config {
             replay_keys: crate::chord::WIN | crate::chord::ALT | 0x47,
             replay_lines: 1,
             replay_rate: 1,
-            replay_bits: 12,
-            replay_small: false,
+            replay_bits: 8,
+            replay_small: true,
             replay_sound: true,
             replay_mic: false,
             replay_ear: String::new(),
@@ -319,6 +324,7 @@ impl Default for Config {
             ours: false,
             ours_text: false,
             dialogs: false,
+            boxes: false,
             run_box: true,
             emoji: true,
             tasks: true,
@@ -418,6 +424,7 @@ impl Config {
         Self {
             left: flag("dock_left", d.left),
             apart: flag("dock_time_apart", d.apart),
+            joined: flag("dock_start_joined", d.joined),
             size: number("dock_size", d.size, 0, 2),
             lift: flag("dock_lift", d.lift),
             names: flag("dock_names", d.names),
@@ -479,6 +486,7 @@ impl Config {
             // There was one switch for both.
             ours_text: flag("default_text", flag("default_apps", d.ours)),
             dialogs: flag("dialogs", d.dialogs),
+            boxes: flag("message_boxes", d.boxes),
             run_box: flag("run_box", d.run_box),
             emoji: flag("emoji_panel", d.emoji),
             tasks: flag("tasks_ours", d.tasks),
@@ -542,7 +550,7 @@ impl Config {
 
     fn json(&self) -> Value {
         json!({
-            "dock_left": self.left, "dock_time_apart": self.apart, "dock_size": self.size, "dock_lift": self.lift,
+            "dock_left": self.left, "dock_time_apart": self.apart, "dock_start_joined": self.joined, "dock_size": self.size, "dock_lift": self.lift,
             "dock_names": self.names, "dock_previews": self.peek, "launcher_columns": self.columns,
             "launcher_person": self.person, "switcher_size": self.previews, "switcher_titles": self.titles,
             "clipboard_paste": self.paste, "clipboard_pictures": self.pictures,
@@ -551,7 +559,7 @@ impl Config {
             "desktop_size": self.icons, "desktop_arrange": self.arrange, "files_side": self.side, "dock_corner": self.corner,
             "desktop_sort": self.sort, "desktop_descending": self.descending,
             "files_list": self.list, "files_sort": self.by, "files_descending": self.down, "files_facts": self.facts,
-            "files_sizes_of_folders": self.weigh, "files_pane": self.pane, "viewer": self.viewer, "player": self.player, "files_enter_archives": self.enter, "files_start": self.first, "files_pins": self.places, "files_recent": self.recents, "default_apps": self.ours, "default_text": self.ours_text, "dialogs": self.dialogs, "run_box": self.run_box, "emoji_panel": self.emoji, "tasks_ours": self.tasks, "tasks_columns": self.tasks_columns, "tasks_widths": self.tasks_widths, "tasks_mini": self.tasks_mini, "tasks_top": self.tasks_options.top, "tasks_start": self.tasks_options.start, "tasks_speed": self.tasks_options.speed, "tasks_tray": self.tasks_options.tray, "tasks_proc_cols": self.tasks_proc_cols, "tasks_proc_order": self.tasks_proc_order, "tasks_proc_widths": self.tasks_proc_widths, "tasks_service_cols": self.tasks_service_cols,
+            "files_sizes_of_folders": self.weigh, "files_pane": self.pane, "viewer": self.viewer, "player": self.player, "files_enter_archives": self.enter, "files_start": self.first, "files_pins": self.places, "files_recent": self.recents, "default_apps": self.ours, "default_text": self.ours_text, "dialogs": self.dialogs, "message_boxes": self.boxes, "run_box": self.run_box, "emoji_panel": self.emoji, "tasks_ours": self.tasks, "tasks_columns": self.tasks_columns, "tasks_widths": self.tasks_widths, "tasks_mini": self.tasks_mini, "tasks_top": self.tasks_options.top, "tasks_start": self.tasks_options.start, "tasks_speed": self.tasks_options.speed, "tasks_tray": self.tasks_options.tray, "tasks_proc_cols": self.tasks_proc_cols, "tasks_proc_order": self.tasks_proc_order, "tasks_proc_widths": self.tasks_proc_widths, "tasks_service_cols": self.tasks_service_cols,
             "notepad_wrap": self.wrap, "notepad_size": self.letters, "accent": self.accent,
             "dock_recycle_bin": self.dock_bin, "dock_hides": self.hides, "dock_everywhere": self.everywhere, "launcher_main_screen": self.launcher_main, "switcher_main_screen": self.switcher_main, "dock_click_minimizes": self.shrink, "dock_middle_closes": self.closes, "dock_date": self.date, "in_screen_shares": self.shared, "icons_one_shape": self.shape,
             "search_files": self.find_files, "search_settings": self.find_pages, "search_web": self.web, "launcher_recent_row": self.last,
@@ -887,7 +895,7 @@ mod tests {
 
     #[test]
     fn what_is_saved_is_read_back_and_nonsense_is_not() {
-        let c = Config { show_icons: false, lock_bin: false, sort: 3, icons: 2, arrange: true, side: [false, true, true, false, false, true], corner: [false, true, false, true, false, false, true], panel: [false, true, false, true, false, true, false, true, false, true], hide_after: 3, reveal: 2, speed: 0, dates: 2, thousand: true, descending: true, left: true, columns: 7, extent: 2, app_icons: 0, app_names: false, pin_rows: 4, start_all: true, most_used: true, foot: [true, false, true, false], learn: false, answers: false, actions: false, web_enter: false, size: 0, paste: false, pins: Some(vec!["a".into()]), placed: vec![Placed { key: "b".into(), app: true, col: 3, row: 1 }], ..Config::default() };
+        let c = Config { show_icons: false, lock_bin: false, sort: 3, icons: 2, arrange: true, side: [false, true, true, false, false, true], corner: [false, true, false, true, false, false, true], panel: [false, true, false, true, false, true, false, true, false, true], hide_after: 3, reveal: 2, speed: 0, dates: 2, thousand: true, descending: true, left: true, joined: true, columns: 7, extent: 2, app_icons: 0, app_names: false, pin_rows: 4, start_all: true, most_used: true, foot: [true, false, true, false], learn: false, answers: false, actions: false, web_enter: false, size: 0, paste: false, pins: Some(vec!["a".into()]), placed: vec![Placed { key: "b".into(), app: true, col: 3, row: 1 }], ..Config::default() };
         assert_eq!(Config::of(&c.json()), c);
         // It looks for updates unless somebody said no, also for settings from before there were any.
         assert!(Config::of(&json!({})).updates && Config::of(&json!({})).updates_alone);

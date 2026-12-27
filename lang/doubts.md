@@ -1,0 +1,79 @@
+- hi | "more than " / "More than " | Hindi normally places "से अधिक" after the number/size; translated as prefix "कम से कम " ("at least ") so it reads naturally before the count/size.
+- hi | "{0} open here." | {0} can be masculine plural ("फ़ोल्डर, ZIP और अन्य आर्काइव") or feminine plural ("टेक्स्ट फ़ाइलें"); used default masculine-plural verb "खुलते हैं".
+- ko | "more than " / "More than " | Korean expresses "more than X" post-positionally ("X 이상"); used prefix "최소 " ("at least ") to fit the leading-prefix code concatenation cleanly.
+- tr | "more than " / "More than " | Turkish normally places "fazla" after the quantity (e.g. `500 MB'tan fazla`), so as a prefix it was rendered as `"şundan fazla: "` / `"Şundan fazla: "`.
+- ru | "High" / "Normal" / "Low" | Shared between feminine speed settings (Скорость: Высокая/Обычная/Низкая) and masculine process priority (Приоритет: Высокий/Обычный/Низкий); used feminine consistently, though splitting by context would allow exact gender agreement.
+- th | "May" | Single key shared between abbreviated month (`find.rs`, where Thai uses `"พ.ค."`) and full calendar month (`month.rs`, where Thai uses `"พฤษภาคม"`); translated as `"พฤษภาคม"` so the calendar header matches all other full month names.
+- el | "May" | Shared between 3-letter month abbreviations (find.rs) and full calendar month names (month.rs); translated as "Μάιος" (5 letters) so the full month header reads properly.
+- sr | "High" / "Normal" / "Low" | One text for the update speed (feminine) and the priority (masculine); used the neutral forms Високо/Нормално/Ниско, which fit both but are not in agreement with either.
+- sr | "{0} items" and other counts | Serbian has three plural forms (1, 2–4, 5+) and there is one text for all; used "Ставки: {0}" where there was room and the 5+ form elsewhere.
+- sr | "Dock" / "Launcher" | "Док" and "Покретач"; "Док" also means "while", so a sentence that starts with it (the quit question) is read twice for a moment.
+- sr | "Files" | "Датотеке" is the app and the word for files; where the app is meant it has a capital letter.
+- sl | "{0} items" and other counts | Slovenian has four forms (1, 2, 3–4, 5+) and there is one text for all; used "Elementi: {0}" or "elemente ({0})" where possible, the 5+ form elsewhere.
+- sl | "Minimize" / "Maximize" and "Zoom out" / "Zoom in" | All are "Pomanjšaj" / "Povečaj"; they stand in different places, so it should not confuse.
+- lt | "Meniscus" and "Windows" | Lithuanian puts product names in „“ quotes and treats both as feminine ("programa", "sistema"); Wi-Fi, Bluetooth, PowerShell, Recall and Edge are left without quotes to keep rows short.
+- lt | "chars" / "words" | Shortened to "ženkl." and "žodž.", since the full words change with the number.
+- lt | "Weekday heads" M T W T F S S | Two letters (Pr An Tr Kt Pn Št Sk), as one letter would repeat P and T.
+- lv | "Tiles" | "Elementi", as in Windows; the word also means "items", but no other text here uses it that way.
+- lv | "{0} files" and other counts | Numbers that end in 1 (21, 31) take the one-form in Latvian; the many-form is used for all.
+- lv | "Virtual memory" words (Committed, Paged pool) | Task Manager's own Latvian words are not known to me for certain; translated by meaning.
+- et | "{0} is one with this name already." and other texts with a name in them | Estonian adds case endings to names; where a name is put in from outside, the sentence is built around it ("üksust „{0}“", "{0}: …").
+- et | "Emoji" | "Emotikon", as in everyday use; "emoji" is also common.
+- ca | Form of address | "tu" is used, as in newer Windows; parts of Catalan software still use "vós".
+- ca | "Archive" | "Arxiu"; in older software "arxiu" was also used for "file", which here is always "fitxer".
+- ca | "Dock" / "Launcher" | "Acoblador" and "Llançador"; "Dock" is also often left as it is.
+- pt-PT | "Connect" and "Turn on" | "Ligar" is used for connecting and "Ativar" for switches, so that "Desligar" only ever means disconnect; shutting down is "Encerrar".
+- pt-PT | "Reader" (the reader helper in Task Manager) | "Leitor" is already the player; written as "Leitor de documentos do Meniscus", which is long and may say too much.
+- bn | "more than " / "More than " | Bengali puts the words for "more than" after the amount; as a prefix it is "অন্তত " ("at least ").
+- bn | Digits | Western digits are used everywhere (1, 10, 1920), because the numbers the app itself puts in are Western too.
+- bn | "a lock", "a window's answer" and the others in the wait sentence | They carry the genitive ending ("…-এর জন্য অপেক্ষা"), so they only fit in "{0} waits for {1}".
+- bn | "Run" / "Play" | Both are "চালান".
+- ur | "more than " / "More than " | "کم از کم " ("at least "), because the Urdu words for "more than" come after the amount.
+- ur | Weekday heads F and T (Thursday) | Friday and Thursday both begin with "جمع", so they are "جمعہ" and "جمر"; "جمر" is not a common short form.
+- ur | "Run" / "Play" | Both are "چلائیں".
+- ur | Light, Dark, Files, Player, Launcher, Sleep | Left as the English words in Urdu letters, as people know them from the phone and the PC.
+- ta | "more than " / "More than " | "குறைந்தது " ("at least "), because Tamil puts "more than" after the amount.
+- ta | Case endings after {0} ("{0} ஐ", "{0} இல்") | Written with a space and without joining, because the name put in can be anything; correct in meaning, a little stiff.
+- ta | "Run" / "Play" / "Turn on" | All three are "இயக்கு".
+- ta | Paged pool, Handles, Threads, Dump | Left as the English words in Tamil letters; few people know a Tamil word for them.
+- te | "more than " / "More than " | "కనీసం " ("at least "), because Telugu puts "more than" after the amount.
+- te | Case endings joined to {0} and to Windows, Meniscus, GitHub ("{0}ని", "Windowsలో") | Usual in Telugu software, but the ending cannot change with the name that is put in.
+- te | Buttons in the short form ("చేయి", "తెరువు"), sentences in the polite form ("చేయండి") | Meant to be so: buttons speak to the PC, sentences to the person.
+- te | Restart, Shut down, Mute, Install, Snipping tool | Left as the English words in Telugu letters, as people say them.
+- mr | "more than " / "More than " | "किमान " ("at least "), because Marathi puts "more than" after the amount.
+- mr | Gender of {0} ("{0} समाप्त करायचे?") | The neuter is used, since the name put in can be of any gender.
+- mr | Digits | Western digits (1, 10, 1920), like the numbers the app itself puts in; Marathi texts also use १, २, ३.
+- mr | Start, Stop, Task, Process, Thread | A mix of Marathi words and English words in Marathi letters, as Windows and phones do it; a native speaker may prefer more of either.
+- ms | "Undo" | "Buat asal", the word Windows uses; some apps say "Undur".
+- ms | "Thread" | "Urutan"; "bebenang" is also used.
+- ms | "Replays" / "Loop" / "Redo" | "Main semula", "Ulang" and "Buat semula" lie close together.
+- ms | "Dump" | Left as "dump"; there is no common Malay word.
+- fil | Settings, Recycle Bin, Task Manager, Delete, Save, Light, Dark | Left as the English words with Filipino grammar ("I-save", "Mga Setting"), as people in the Philippines say them; a more Tagalog wording ("Tanggalin", "Itabi") would sound bookish.
+- fil | Countries in the currency names ("dolyar ng Canada") | The English country names are kept, as is usual in Filipino news.
+- fil | "Watchdog" | "Bantay".
+- sw | "Archive" / "Extract" | "Kumbukumbu" and "Fungua kumbukumbu"; "kumbukumbu" can also mean memory, so the PC's memory is "RAM".
+- sw | "Drive" | "Kiendeshi"; "hifadhi" is also said, but that is the word on the Save button.
+- sw | "Dock", "Launcher", "Threads", "Handles", "Paged pool", "Dump" | "Gati", "Kizinduzi", "Nyuzi", "Vishikilio", "Dimbwi la kurasa", "Dampo": word-for-word, not in common use. Many people know only the English words.
+- sw | Agreement with {0} | Swahili verbs change with the class of the noun; the form for a file or an app ("i-/zi-") is used everywhere.
+- sw | Weekday heads | J3, J4, J5, Alh, Iju, J1, J2, as calendars there often have them; longer than one letter.
+- af | "Run" / "Start" | Both are "Begin"; "voer uit" is also said, but it means "export" too.
+- af | "Notepad" | "Notaboek"; some people know only the English name.
+- af | "PC" | "rekenaar", since "PC" is less used in running text.
+- af | "Dump", "Paged pool", "Handles" | "Storting", "Geblaaide poel", "Handvatsels": word-for-word, rare in Afrikaans.
+- is | "Task Manager" | "Verkstjóri"; people also say "Task Manager".
+- is | "Paged pool", "Handles", "Dump" | "Síðuskiptur sjóður", "Handföng", "minnisafrit": word-for-word, seldom seen in Icelandic.
+- is | "Launcher", "Dock" | "Ræsir", "Dokka": no fixed word in Icelandic.
+- is | Currency names (zloty, hryvnia, leu, som) | Spelled the Icelandic way (slot, hrinja, lei, súm); the original spelling is also seen.
+- is | "you" | "þú", as Icelandic software does; "sjálf(ur)" once, where the text would need a gender.
+- ga | "{0} items", "{0} files", "{0} words", … | Irish changes the first letter of a noun after 2 to 10 (3 chomhad, 7 gcomhad). One text cannot do that, so the plain form is used, as Irish software mostly does.
+- ga | "Undo" / "Cancel" | "Cuir ar ceal" / "Cealaigh": both words are used for both in Irish software.
+- ga | "Notepad", "Files", "Task Manager" after "in" | Left as fixed names ("in Ceap Nótaí", "in Comhaid") without the usual change of the first letter.
+- ga | "Instant Replay", "Replays" | "Athimirt Láithreach", "Athimirtí": "athimirt" also means a replayed match.
+- ga | "Handles", "Paged pool", "Dump", "Committed", "Launcher" | "Hanlaí", "Linn leathanaithe", "Dumpa cuimhne", "Geallta", "Tosaitheoir": word-for-word, rarely seen.
+- ga | "Join" (a network) | "Ceangail leis" (connect to it): the word for joining a group sounded wrong.
+- ga | Currencies and units, one/several | Same text for both, because Irish uses the singular after a number.
+- es, zh-Hans, hi, ar, pt-BR, fr, de, ja, ru, ko, it, tr, pl, id, vi, nl, uk, zh-Hant, th, fa, sv, cs, ro, hu, el, he, da, fi, nb, sk, bg, hr | "Setup" | Taken as the first settings after installing, not as the installer file, which has its own word in these files.
+- all 50 | "Questions about Windows" | Taken as Windows asking what you think of it (feedback), not as help; Korean says "survey".
+- hi, he | "How I use this PC" | Written as "my use of this PC", because the verb would show the gender of the person.
+- ru, uk, cs, sk, pl, ro, hr | "{0} changes" | Written "Changes: {0}", because the word changes with the number.
+- zh-Hans, zh-Hant, ja, ko, th, vi | "Files for folders and archives" and the lines like it | Written as "use Files for …" or "open … with", because the short English form is not clear there.

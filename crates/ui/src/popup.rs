@@ -2,7 +2,7 @@
 //! row with more behind it grows into a pane that lies over it, and all of it goes back the way it
 //! came. The menu of the desktop has the same parts.
 
-use crate::list::{self, Leave, List, Look, grow, head, line};
+use crate::list::{self, Leave, List, Look, go, grow, head, line};
 use crate::panel::{Panel, corner};
 use crate::{Icon, Id, Point, Rect, Ui, id};
 use render::glass::Canvas;
@@ -132,7 +132,7 @@ impl<T: Copy + PartialEq> Sides<T> {
         for (n, p) in self.panes.iter_mut().enumerate() {
             let below = under.as_ref().filter(|_| self.open == Some(p.of));
             let key = key.with(("side", p.name.as_str(), n * usize::from(p.name.is_empty())));
-            let Some(g) = grow(ui, key, p.row, p.to, below.is_some()) else {
+            let Some(g) = (if under.is_some() { grow(ui, key, p.row, p.to, below.is_some()) } else { go(ui, key, p.row, p.to) }) else {
                 p.gone = true;
                 continue;
             };
@@ -149,7 +149,7 @@ impl<T: Copy + PartialEq> Sides<T> {
             ui.paint.rounded(g.r, g.round(), g.seen, || {
                 back |= head(ui, key.with("head"), inner, p.icon, None, &p.name, None, g.k, live).clicked;
                 line(ui, inner, inner.bottom() + list::LINE / 2.0, g.k);
-                picked = picked.or(rows.draw(ui, key.with("row"), at, &Look { live, lit: look.lit, image: look.image }).clicked);
+                g.rows(ui, || picked = picked.or(rows.draw(ui, key.with("row"), at, &Look { live, lit: look.lit, image: look.image }).clicked));
             });
         }
         self.panes.retain(|p| !p.gone);
@@ -179,6 +179,8 @@ pub struct Popup<T: 'static> {
     gone: Vec<Gone<T>>,
     /// Where the pointer was as it opened: rows sweep past there that nobody chose.
     at: Option<Point>,
+    /// Its button has yet to say what it looks like, for one frame at most.
+    waits: bool,
     /// It was opened in this frame, by the click that would close it.
     fresh: bool,
     picked: Option<T>,
@@ -201,6 +203,7 @@ impl<T> Default for Popup<T> {
             sides: Sides::default(),
             gone: Vec::new(),
             at: None,
+            waits: false,
             fresh: false,
             picked: None,
             keys: None,
@@ -230,7 +233,7 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
         self.close();
         self.n = self.gone.last().map_or(self.n, |g| g.n) + 1;
         (self.rows, self.least, self.sides, self.keys, self.picked, self.scroll) = (rows, least, Sides::default(), None, None, 0.0);
-        (self.at, self.fresh, self.covered) = (ui.pointer.at, true, false);
+        (self.at, self.fresh, self.covered, self.waits) = (ui.pointer.at, true, false, true);
         let to = self.home(ui, from, &|_| None);
         self.panel = Some(Panel::new((), from, to));
         ui.menued.set(true);
@@ -290,7 +293,7 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
         self.sides.turn(row);
     }
 
-    /// Down and to the right of the pointer, or below its button; the other way where there is no room.
+    /// Down and to the right of the pointer, or over the button that it turns into it; the other way where there is no room.
     fn home(&self, ui: &Ui, from: Rect, side: Side<T>) -> Rect {
         let b = self.room.unwrap_or_else(|| ui.board.bounds());
         let more = self.rows.acts().filter(|a| a.more).filter_map(|a| side(a.what));
@@ -300,7 +303,7 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
         let c = from.center();
         let (x, y) = if button {
             let x = if c.x > b.center().x { from.right() - w } else { from.x };
-            (x, if from.bottom() + 6.0 + h > b.bottom() - EDGE && from.y > b.center().y { from.y - 6.0 - h } else { from.bottom() + 6.0 })
+            (x, if from.y + h > b.bottom() - EDGE && from.y > b.center().y { from.bottom() - h } else { from.y })
         } else {
             (if c.x + w > b.right() - EDGE { c.x - w } else { c.x }, if c.y + h > b.bottom() - EDGE { c.y - h } else { c.y })
         };
@@ -371,6 +374,12 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
             return;
         }
         let (dt, still) = (ui.dt(), ui.still);
+        // Its button is not there while it is the menu.
+        let known = self.panel.as_ref().is_none_or(|p| ui.is_menu(p.home()));
+        self.gone.iter().filter(|g| g.panel.moving()).for_each(|g| _ = ui.is_menu(g.panel.home()));
+        if std::mem::take(&mut self.waits) && !known {
+            return ui.go_on(true);
+        }
         if let Some(from) = self.panel.as_ref().map(Panel::home) {
             let to = self.home(ui, from, side);
             let (key, looks) = (self.id(self.n), self.looks(ui));
@@ -388,11 +397,12 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
                 let place = p.place();
                 let at = ui.pointer.at.filter(|at| self.at.is_none_or(|was| (at.x - was.x).abs() > 1.0 || (at.y - was.y).abs() > 1.0)).and_then(|at| p.inward(at));
                 let free = at.is_none_or(|a| a.x < 0.0 || a.y < 0.0 || a.x >= place.w || a.y >= place.h);
-                if p.faces.is_none() || !free || p.calm != Some(looks) {
+                if p.bare() || !free || p.calm != Some(looks) {
                     let lit = self.keys.map(|k| k.0);
                     let moved = ui.moved();
                     let mut clicked = None;
-                    p.faces = faces(ui, p.home(), place, at, true, |ui| clicked = self.rows.draw(ui, key.with("row"), Rect::new(PAD, PAD, place.w - 2.0 * PAD, self.rows.height()), &Look { lit, ..Default::default() }).clicked);
+                    let faces = faces(ui, (p.home(), p.face(ui.board.scale)), place, at, true, |ui| clicked = self.rows.draw(ui, key.with("row"), Rect::new(PAD, PAD, place.w - 2.0 * PAD, self.rows.height()), &Look { lit, ..Default::default() }).clicked);
+                    p.carries(faces);
                     let rests = !ui.moved();
                     ui.go_on(moved);
                     p.calm = (rests && free).then_some(looks);
@@ -406,11 +416,12 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
         for g in &mut self.gone {
             g.panel.step(dt, still);
             if g.panel.moving() {
-                if g.panel.faces.is_none() {
+                if g.panel.bare() {
                     let (key, place) = (id(("popup", g.n)), g.panel.place());
-                    g.panel.faces = faces(ui, g.panel.home(), place, None, false, |ui| {
+                    let faces = faces(ui, (g.panel.home(), g.panel.face(ui.board.scale)), place, None, false, |ui| {
                         g.rows.draw(ui, key.with("row"), Rect::new(PAD, PAD, place.w - 2.0 * PAD, g.rows.height()), &Look { live: false, ..Default::default() });
                     });
+                    g.panel.carries(faces);
                 }
                 ui.go_on(true);
             }
@@ -428,13 +439,13 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
         let none = || List::default();
         for g in &mut self.gone {
             if g.panel.moving() {
-                let _ = g.panel.draw(ui, None, None);
+                let _ = g.panel.draw(ui, ui.source(g.panel.home()).and_then(|s| s.0), None);
             }
             g.sides.draw(ui, id(("popup", g.n)), None, None, &Look { live: false, ..Default::default() }, |t| side(t).unwrap_or_else(none));
         }
         let key = self.id(self.n);
         let p = self.panel.as_ref()?;
-        let _ = p.draw(ui, None, None);
+        let _ = p.draw(ui, ui.source(p.home()).and_then(|s| s.0), None);
         let r = p.place();
         let asleep = self.covered;
         let lit = self.keys.filter(|k| k.1 == ui.pointer.at).map(|k| k.0);
@@ -487,10 +498,11 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
     }
 }
 
-/// The two pictures a menu carries on its way: nothing where it came from, and its rows. `at`: the
+/// The two pictures a menu carries on its way: the face of its button, if it came out of one, and its rows. `at`: the
 /// pointer as the rows see it.
-fn faces(ui: &mut Ui, from: Rect, to: Rect, at: Option<Point>, live: bool, rows: impl FnOnce(&Ui)) -> Option<[Canvas; 2]> {
-    let button = ui.board.canvas(from.w, from.h, || ());
+fn faces(ui: &mut Ui, (from, on): (Rect, Rect), to: Rect, at: Option<Point>, live: bool, rows: impl FnOnce(&Ui)) -> Option<[Canvas; 2]> {
+    let face = ui.source(from).map(|s| s.1);
+    let button = ui.board.canvas(on.right(), on.bottom(), || face.iter().for_each(|f| f(ui, on)));
     let was = std::mem::replace(&mut ui.pointer.at, at);
     let clicked = ui.clicked.replace(Rect::default());
     let (asleep, flat) = (ui.asleep.replace(!live), ui.flat.replace(true));
@@ -508,6 +520,39 @@ fn faces(ui: &mut Ui, from: Rect, to: Rect, at: Option<Point>, live: bool, rows:
 mod tests {
     use super::*;
     use crate::point;
+
+    /// The button is the menu while that is there: the menu lies over it, has its face, and gives it back.
+    #[test]
+    fn a_button_turns_into_its_menu() {
+        let mut ui = Ui::new(&render::Device::new().unwrap(), (600, 400), 1.0, true).unwrap();
+        let mut menu = Popup::<u8>::default();
+        let at = Rect::around(point(550.0, 40.0), 44.0, 44.0);
+        let mut frame = |menu: &mut Popup<u8>, clicked: bool| {
+            ui.advance(1.0 / 60.0);
+            menu.step(&mut ui, &|_| None);
+            ui.begin();
+            let gone = ui.turns(at, clicked, None, |_, _| ());
+            if clicked {
+                menu.open(&ui, at, List::default(), 200.0);
+            }
+            menu.draw(&ui, &|_| None);
+            ui.end().unwrap();
+            gone
+        };
+        assert!(!frame(&mut menu, false) && !frame(&mut menu, true));
+        for _ in 0..120 {
+            assert!(frame(&mut menu, false));
+        }
+        let r = menu.place().unwrap();
+        assert!((r.y - at.y).abs() < 0.1 && (r.right() - at.right()).abs() < 0.1, "{r:?}");
+        menu.close();
+        assert!(frame(&mut menu, false));
+        assert!((0..120).any(|_| !frame(&mut menu, false)) && !menu.shown());
+        // Asked for by a key: the button is there until it is known what it looks like.
+        let mut other = Popup::<u8>::default();
+        other.n = 7;
+        assert!(!frame(&mut other, false));
+    }
 
     /// The window that owns it learns of each new menu once, and closing one is no reason to tell.
     #[test]

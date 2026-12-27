@@ -6,14 +6,13 @@ use crate::scene::Entry;
 use crate::switcher::{Win, layout, photo};
 use render::glass::board::Pane;
 use render::glass::morph::Layer;
-use render::glass::recipe::Recipe;
 use render::glass::Canvas;
 use shelldata::apps;
 use std::cell::Cell;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use switcher::activate;
-use ui::ink::{WHITE, black, faded};
-use ui::{Icon, Rect, Side, Ui, Weight, id, point};
+use ui::ink::faded;
+use ui::{Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, PostMessageW, WM_CLOSE};
 use windows_core::Result;
@@ -232,7 +231,7 @@ impl Peek {
             return Ok(());
         }
         let r = self.box_now();
-        let mut pane = Pane { look: Recipe::panel(ui.tone()), opacity: self.seen, ..Pane::new(r, ROUND * r.w / self.place.w.max(1.0), ui.tone()) };
+        let mut pane = Pane { opacity: self.seen, ..Pane::new(r, ROUND * r.w / self.place.w.max(1.0), ui.tone()) };
         pane.faces[1] = self.carried.as_ref().map(|(c, l)| (c, *l));
         ui.board.pane(&pane.over(wall))?;
         if self.carried.is_none() {
@@ -272,10 +271,7 @@ impl Peek {
                 if over {
                     ui.hint(&touch, "Close window", Rect::around(shut, 26.0, 26.0));
                 }
-                if touch.wash > 0.01 {
-                    ui.paint.disc(shut, 12.0, faded(if over { ui.ink.red } else { black(0.55) }, touch.wash));
-                    ui.paint.icon(shut, Icon::Close, 10.0, faded(WHITE, touch.wash), 0.0);
-                }
+                ui::controls::cross(ui, key, shut, 24.0, over, touch.wash);
                 if touch.clicked {
                     self.act.set(Some(if over { Act::Close(win.hwnd) } else { Act::Show(win.hwnd) }));
                 }

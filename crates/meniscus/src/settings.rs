@@ -6,6 +6,7 @@ mod find;
 use crate::config::{self, Config};
 use crate::field::{Field, held};
 use crate::mic::Mic;
+use crate::tidy;
 use crate::update::{self, Found};
 use find::Spot;
 use render::style::{self, Document, Theme};
@@ -45,6 +46,8 @@ const QUIET: usize = 3;
 const ANSWER: u32 = WM_APP + 10;
 /// To itself: a microphone came or went.
 const HEARS: u32 = WM_APP + 11;
+/// To itself: what Windows does unasked was changed, or not.
+const TIDIED: u32 = WM_APP + 12;
 /// How long a button stays "Sure?".
 const SURE: Duration = Duration::from_secs(3);
 /// The microphone that is taken where none was chosen.
@@ -54,6 +57,7 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
+    Setup,
     Look,
     Dock,
     Launcher,
@@ -69,8 +73,9 @@ pub enum Tab {
 }
 
 /// Title of its group, icon, name.
-const TABS: [(&str, Icon, &str, Tab); 12] = [
-    ("Everywhere", Icon::Sun, "Look", Tab::Look),
+const TABS: [(&str, Icon, &str, Tab); 13] = [
+    ("Everywhere", Icon::Gear, "Setup", Tab::Setup),
+    ("", Icon::Sun, "Look", Tab::Look),
     ("Desktop", Icon::Dock, "Dock", Tab::Dock),
     ("", Icon::Windows, "Launcher", Tab::Launcher),
     ("", Icon::Windowed, "Alt+Tab", Tab::Switcher),
@@ -144,6 +149,28 @@ pub struct Settings {
     shown: Option<(Tab, usize)>,
 }
 
+/// What Windows does unasked, and what is to change about it once that is applied.
+#[derive(Default)]
+struct Tidy {
+    /// Whether it does each thing, None for what this PC does not have. Empty until the page is shown.
+    is: Vec<Option<bool>>,
+    wants: [Option<bool>; tidy::ALL.len()],
+    /// To be done by the window, being done, and whether the last time did not work.
+    go: Option<Vec<(usize, bool)>>,
+    busy: bool,
+    failed: bool,
+}
+
+impl Tidy {
+    fn read(&mut self) {
+        self.is = tidy::ALL.iter().map(|t| t.here().then(|| t.on())).collect();
+    }
+
+    fn changes(&self) -> Vec<(usize, bool)> {
+        self.wants.iter().enumerate().filter_map(|(i, w)| w.filter(|w| self.is.get(i).copied().flatten().is_some_and(|is| is != *w)).map(|w| (i, w))).collect()
+    }
+}
+
 /// How this PC is set, besides our own settings.
 struct Pc {
     starts: bool,
@@ -154,6 +181,7 @@ struct Pc {
     demo: bool,
     /// The screen Instant Replay films, looked up once its page is shown.
     films: Option<crate::replay::Screen>,
+    tidy: Tidy,
     /// Kinds of files Windows still opens with another program, for each of our switches.
     guarded: [Vec<&'static str>; 2],
     /// Why Files could not be made the window to open and save, if it was just tried.
@@ -595,9 +623,11 @@ impl<'a> Form<'a> {
             let t = ui.touch(key, Rect::around(c, 34.0, 40.0));
             let on = ui.spring(key, 5, if *at == i { 1.0 } else { 0.0 }, 0.26, 0.8);
             let colour = if dark { *night } else { *day };
-            ui.paint.disc(c, 12.0 + 2.0 * t.wash - 4.0 * on, colour);
-            let around = Rect::around(c, 26.0, 26.0);
-            ui.paint.ring(around, 13.0, 2.0, faded(colour, on));
+            let around = ui.give(key, &t, Rect::around(c, 26.0, 26.0));
+            let dot = around.grown(-1.0 - 4.0 * on);
+            ui.paint.plate(dot, dot.h / 2.0, colour);
+            ui.shine(key.with("shine"), dot, dot.h / 2.0);
+            ui.paint.ring(around, around.h / 2.0, 2.0, faded(colour, on));
             if t.clicked {
                 *at = i;
             }
@@ -613,10 +643,9 @@ impl<'a> Form<'a> {
         let part = (v / most.max(0.01)).clamp(0.0, 1.0);
         let line = Rect::new(r.right() - 190.0, r.center().y - 3.0, 190.0, 6.0);
         ui.paint.text(Rect::new(line.x - 134.0, r.y, 120.0, r.h), &says(v), 17.0, Weight::Regular, Side::Right, ui.ink.second);
-        ui.paint.plate(line, 3.0, ui.ink.track);
         // Green while it is little, orange towards the most.
         let ink = ui::ink::mixed(ui.ink.green, ui.ink.warn, ((part - 0.5) * 2.5).clamp(0.0, 1.0));
-        ui.paint.plate(Rect { w: (line.w * part).max(6.0), ..line }, 3.0, ink);
+        ui::controls::gauge(ui, line, 0.0, part, ink, 1.0);
     }
 
     fn fact(&mut self, name: &str, value: &str) {
@@ -688,6 +717,7 @@ impl Settings {
                 settled: None,
                 mics: None,
                 films: None,
+                tidy: Tidy::default(),
                 mic_blocked: false,
                 mics_from: None,
                 updates: demo || update::there(),
@@ -763,7 +793,7 @@ impl Settings {
         self.sidebar(Rect::new(0.0, 0.0, SIDE, whole.h));
         let r = Rect::new(whole.right() - 16.0 - 132.0, 18.0, 132.0, 44.0);
         let icons = [Icon::Min, if self.maximized { Icon::Restore } else { Icon::Max }, Icon::Close];
-        let act = bar(&self.ui, "window", r, &icons, Some(Icon::Close)).map(|i| match i {
+        let act = bar(&self.ui, "window", r, &icons).map(|i| match i {
             Icon::Min => Do::Min,
             Icon::Close => Do::Close,
             _ => Do::Max,
@@ -776,7 +806,8 @@ impl Settings {
 
     fn mic_rows(&self) -> List<'static, usize> {
         let (now, all) = (&self.config.replay_ear, self.pc.mics.as_deref().unwrap_or_default());
-        List::default().and([choice(USUAL, !all.iter().any(|m| m.id == *now), 0)]).and(all.iter().enumerate().map(|(i, m)| choice(m.name.clone(), m.id == *now, i + 1)))
+        let usual = choice(USUAL, !all.iter().any(|m| m.id == *now), 0);
+        List::default().and(std::iter::once(usual).chain(all.iter().enumerate().map(|(i, m)| choice(m.name.clone(), m.id == *now, i + 1))))
     }
 
     /// One came or went: also a list that is open shows it.
@@ -919,27 +950,18 @@ impl Settings {
             ui.paint.plate(Rect::new(r.right() - 1.0, 0.0, 1.0, r.h), 0.0, ui.ink.line);
         }
         ui.paint.text(Rect::new(r.x + 28.0, NAV - 18.0, r.w - 50.0, 36.0), "Settings", 28.0, Weight::Bold, Side::Left, ui.ink.text);
-        let t = ui.touch(id("find"), field);
-        ui.paint.plate(field, 20.0, ui.ink.fill);
-        ui.paint.plate(field, 20.0, faded(ui.ink.hover, t.wash));
-        ui.paint.icon(point(field.x + 24.0, field.center().y), Icon::Search, 17.0, ui.ink.second, t.t);
-        let words = Rect::new(field.x + 44.0, field.y, field.w - 80.0, field.h);
+        let find = ui::controls::finder(ui, id("find"), field, looks, true);
+        let (field, words) = (find.field, find.words);
         if self.asks {
             self.search.mouse(ui, field, words, 16.0, Side::Left);
             self.search.draw(ui, words, 16.0, Side::Left, "Search");
         } else {
             ui.paint.text(words, "Search", 16.0, Weight::Regular, Side::Left, ui.ink.second);
         }
-        let mut stop = false;
-        if looks {
-            let c = Rect::new(field.right() - 38.0, field.y, 38.0, field.h);
-            let t = ui.touch(id("find-none"), c);
-            ui.paint.icon(c.center(), Icon::Close, 12.0, if t.hover { ui.ink.text } else { ui.ink.second }, t.t);
-            stop = t.clicked;
-        } else if ui.pointer.pressed {
+        if !looks && ui.pointer.pressed {
             self.asks = ui.over(field);
         }
-        if stop {
+        if find.stop {
             self.stop();
         }
         if folds {
@@ -993,7 +1015,7 @@ impl Settings {
                 ui.go_on(true);
             }
             // About holds no settings of its own.
-            if self.tab != Tab::About {
+            if !matches!(self.tab, Tab::About | Tab::Setup) {
                 f.card("", 1);
                 let sure = self.sure.is_some_and(|(t, at)| t == self.tab && at.elapsed() < SURE);
                 if f.button("Reset this page", if sure { "Sure?" } else { "Reset" }) {
@@ -1179,7 +1201,7 @@ impl Settings {
 /// All rows of all pages.
 fn spots(ui: &Ui, battery: bool, updates: bool) -> Vec<Spot> {
     let mut f = Form::new(ui, (0.0, 0.0, 0.0), Tab::Look, How::Note(Vec::new()));
-    let mut pc = Pc { starts: false, apps_move: false, battery, demo: true, films: Some(crate::replay::Screen { size: (1920, 1080), rate: 165 }), guarded: Default::default(), refused: "", sure_all: false, clicked_all: false, catching: false, no_keys: "", pressed: 0, settled: None, mics: None, mic_blocked: false, mics_from: None, updates, found: Found::Unknown, asks: None, waits: false };
+    let mut pc = Pc { starts: false, apps_move: false, battery, demo: true, films: Some(crate::replay::Screen { size: (1920, 1080), rate: 165 }), tidy: Tidy::default(), guarded: Default::default(), refused: "", sure_all: false, clicked_all: false, catching: false, no_keys: "", pressed: 0, settled: None, mics: None, mic_blocked: false, mics_from: None, updates, found: Found::Unknown, asks: None, waits: false };
     for t in &TABS {
         f.tab = t.3;
         // With the dock hiding, so that the rows about that are there to be found.
@@ -1215,12 +1237,19 @@ impl Tab {
             Tab::Files => back!(list, rows, folders_first, single, facts, weigh, pane, enter, viewer, recents, dates, thousand, side, first, resume, icons, arrange, show_icons, lock_bin),
             Tab::Notepad => back!(wrap, letters),
             Tab::Tasks => back!(tasks, tasks_options),
-            Tab::About => {}
+            Tab::About | Tab::Setup => {}
         }
     }
 
     fn rows(self, pc: &mut Pc, f: &mut Form, c: &mut Config, look: &mut style::Look) {
         match self {
+            Tab::Setup => {
+                // The search knows these from their own pages.
+                if f.whole() && !matches!(f.how, How::Note(_)) {
+                    takes_over(pc, f, c);
+                }
+                windows_extras(pc, f);
+            }
             Tab::Look => {
                 f.card("Theme", 3);
                 let mut at = Theme::ALL.iter().position(|t| *t == look.theme).unwrap_or(2);
@@ -1230,9 +1259,6 @@ impl Tab {
                 f.colours("Color", &mut c.accent);
                 f.slide("Glass transparency", ["Frosted", "Clear"], &mut look.glass);
                 f.note("System follows the light or dark mode of this PC.");
-                f.card("Screen sharing", 1);
-                f.switch("Show Meniscus in screen shares", &mut c.shared);
-                f.note("Turn this on before you share your screen, on Discord for example. The glass then shows your wallpaper instead of the windows behind it. Share the whole screen, not one app.");
                 f.card("Icons", 1);
                 f.switch("Same shape for all apps", &mut c.shape);
                 f.note("In the dock and the launcher. Off shows every icon as its app drew it.");
@@ -1263,11 +1289,12 @@ impl Tab {
                 }
                 // Not shown while the dock stays, yet the search knows of them.
                 let stays = c.hides || !f.whole();
-                f.card("Place", if stays { 7 } else { 4 });
+                f.card("Place", if stays { 8 } else { 5 });
                 let mut at = usize::from(!c.left);
                 if f.choice("Dock", &["Left", "Middle"], &mut at) {
                     c.left = at == 0;
                 }
+                f.switch("Start button together with the apps", &mut c.joined);
                 f.switch("Time and status in the right corner", &mut c.apart);
                 let mut only = !c.everywhere;
                 if f.switch("Only on the main screen", &mut only) {
@@ -1625,6 +1652,7 @@ impl Tab {
                             ours: c.ours,
                             ours_text: c.ours_text,
                             dialogs: c.dialogs,
+                            boxes: c.boxes,
                             ..Config::default()
                         };
                         (*c, *look) = (kept, Default::default());
@@ -1633,6 +1661,90 @@ impl Tab {
             }
         }
     }
+}
+
+/// The parts of Meniscus that stand in for one of Windows, each to be had or not.
+fn takes_over(pc: &mut Pc, f: &mut Form, c: &mut Config) {
+    use crate::defaults::{self, Side};
+    f.card("Meniscus instead of Windows", 11);
+    let mut starts = pc.starts;
+    if f.switch("Start when you sign in", &mut starts) && !pc.demo {
+        let _ = crate::stay::start_with_windows(starts);
+        pc.starts = crate::stay::starts();
+    }
+    for (name, side) in [("Files for folders and archives", Side::Files), ("Notepad for text files", Side::Notepad)] {
+        let on = match side {
+            Side::Files => &mut c.ours,
+            Side::Notepad => &mut c.ours_text,
+        };
+        if f.switch(name, on) && !pc.demo {
+            if *on { defaults::on(side) } else { defaults::off(side) }
+            pc.guarded = guarded();
+        }
+    }
+    if f.switch("Files in Open and Save windows", &mut c.dialogs) && !pc.demo {
+        pc.refused = "";
+        if !c.dialogs {
+            crate::dialogs::off();
+        } else if let Err(why) = crate::dialogs::on() {
+            (c.dialogs, pc.refused) = (false, why);
+        }
+    }
+    f.switch("Messages and questions of other apps", &mut c.boxes);
+    f.switch("Task Manager with Ctrl+Shift+Esc", &mut c.tasks);
+    f.switch("Screenshots with Win+Shift+S", &mut c.snip);
+    f.switch("Notifications", &mut c.toasts);
+    f.switch("Run with Win+R", &mut c.run_box);
+    f.switch("Emoji with Win and the period key", &mut c.emoji);
+    f.switch("Instant Replay", &mut c.replay);
+    f.note(if pc.refused.is_empty() { "What is off, Windows does as before. The other pages have more about each." } else { pc.refused });
+}
+
+/// What Windows does unasked: chosen first, and changed all at once, as Windows asks about it.
+fn windows_extras(pc: &mut Pc, f: &mut Form) {
+    let t = &mut pc.tidy;
+    if t.is.is_empty() {
+        if pc.demo { t.is = vec![Some(true); tidy::ALL.len()] } else { t.read() }
+    }
+    for (n, (card, says)) in tidy::CARDS.iter().enumerate() {
+        let here = || tidy::ALL.iter().enumerate().filter(|(i, x)| x.card == n && t.is[*i].is_some());
+        f.card(card, here().count());
+        let rows: Vec<usize> = here().map(|(i, _)| i).collect();
+        for i in rows {
+            let mut on = t.wants[i].or(t.is[i]).unwrap_or(true);
+            if f.switch(tidy::ALL[i].name, &mut on) && !t.busy {
+                (t.wants[i], t.failed) = (Some(on), false);
+            }
+        }
+        f.note(says);
+    }
+    if !f.whole() || matches!(f.how, How::Note(_)) {
+        return;
+    }
+    f.card("Change Windows", 2);
+    let some = (0..t.is.len()).any(|i| t.wants[i].or(t.is[i]) == Some(true));
+    if f.button("Everything above", if some { "Turn off" } else { "Turn on" }) && !t.busy {
+        (t.wants, t.failed) = ([Some(!some); tidy::ALL.len()], false);
+    }
+    let all = t.changes();
+    let says = match (t.busy, all.len()) {
+        (true, _) => "Changing Windows\u{2026}".to_string(),
+        (_, 0) => "Nothing to change".into(),
+        (_, 1) => "1 change".into(),
+        (_, n) => format!("{n} changes"),
+    };
+    if f.button_that_says("apply", &says, "Apply", !all.is_empty(), !t.busy && !all.is_empty()) && !pc.demo {
+        (t.busy, t.failed, t.go) = (true, false, Some(all.clone()));
+    }
+    let names = |on: bool| all.iter().filter(|a| a.1 == on).map(|a| tidy::ALL[a.0].name).collect::<Vec<_>>().join(", ");
+    let (off, on) = (names(false), names(true));
+    f.note(&match (off.is_empty(), on.is_empty()) {
+        _ if t.failed => "Not all of it could be changed. The switches show how it is now.".to_string(),
+        (true, true) => "Everything can be turned on again: Meniscus remembers how it was, and puts it back when you uninstall it.".into(),
+        (false, true) => format!("To be turned off: {off}."),
+        (true, false) => format!("To be turned on: {on}."),
+        _ => format!("To be turned off: {off}. To be turned on: {on}."),
+    });
 }
 
 /// What there is to do about updates, and what came of it, in a row that stays where it is.
@@ -1711,18 +1823,21 @@ fn preview(ui: &Ui, r: Rect, c: &Config, battery: bool) {
     let some = c.corner.iter().enumerate().any(|(i, on)| *on && (battery || i != config::BATTERY));
     let there = ui.spring(id("mini"), 3, if some { 1.0 } else { 0.0 }, 0.3, 1.0).clamp(0.0, 1.0);
     let time = 78.0 * k;
-    let total = h + gap + apps + if c.apart { 0.0 } else { (gap + time) * there };
+    // The button of the launcher on its own, or before the apps on their glass.
+    let joined = ui.spring(id("mini"), 4, if c.joined { 1.0 } else { 0.0 }, 0.45, 0.78);
+    let (own, head) = ((h + gap) * (1.0 - joined), 26.0 * k * joined);
+    let total = own + head + apps + if c.apart { 0.0 } else { (gap + time) * there };
     let x = ui.spring(id("mini"), 1, if c.left { 14.0 } else { (r.w - total) / 2.0 }, 0.45, 0.78) + r.x;
     let tx = if c.apart { r.w - 14.0 - time } else { x - r.x + total - time };
     let tx = ui.spring(id("mini"), 2, tx, 0.45, 0.78) + r.x;
-    let drops = [Rect::new(x, y, h, h), Rect::new(x + h + gap, y, apps, h), Rect::new(tx, y, time, h)];
-    for (d, seen) in drops.into_iter().zip([1.0, 1.0, there]).filter(|d| d.1 > 0.01) {
+    let drops = [Rect::new(x, y, h, h), Rect::new(x + own, y, head + apps, h), Rect::new(tx, y, time, h)];
+    for (d, seen) in drops.into_iter().zip([1.0 - joined.clamp(0.0, 1.0), 1.0, there]).filter(|d| d.1 > 0.01) {
         let _ = ui.board.pane(&render::glass::board::Pane { opacity: seen, ..render::glass::board::Pane::new(d, h / 2.0, ui.tone()) });
     }
     ui.paint.icon(drops[0].center(), Icon::Windows, h * 0.44, ui.ink.text, 0.0);
     let colors = [ui.ink.accent, ui.ink.yellow, ui.ink.green, ui.ink.pink, ui.ink.red];
     for (i, color) in colors.into_iter().enumerate() {
-        let at = point(drops[1].x + apps * (i as f32 + 0.75) / 5.5, drops[1].center().y);
+        let at = point(drops[1].x + head + apps * (i as f32 + 0.75) / 5.5, drops[1].center().y);
         ui.paint.plate(Rect::around(at, h * 0.6, h * 0.6), h * 0.17, color);
     }
     ui.paint.text(drops[2], "9:41", 13.0 * k, Weight::Bold, Side::Middle, faded(ui.ink.text, there));
@@ -1815,6 +1930,16 @@ impl Window {
         let _ = self.settings.ui.board.show(&self.surface);
         if let Some(update) = self.settings.pc.asks.take() {
             update::by_hand(update, self.hwnd, ANSWER);
+        }
+        if let Some(what) = self.settings.pc.tidy.go.take() {
+            let me = self.hwnd.0 as isize;
+            std::thread::spawn(move || {
+                // SAFETY: COM for the question of Windows, on a thread that ends with it.
+                let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+                let done = tidy::turn(&what);
+                // SAFETY: a post without pointers to a window that may be gone.
+                let _ = unsafe { PostMessageW(Some(HWND(me as _)), TIDIED, WPARAM(usize::from(done)), LPARAM(0)) };
+            });
         }
         if let Some(left) = self.settings.unsure_in() {
             // SAFETY: a timer of our own window.
@@ -2044,6 +2169,19 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 while PeekMessageW(&mut m, Some(hwnd), HEARS, HEARS, PM_REMOVE).as_bool() {}
                 with(|w| {
                     w.settings.mics_changed();
+                    w.again();
+                });
+            }
+            TIDIED => {
+                with(|w| {
+                    let t = &mut w.settings.pc.tidy;
+                    t.read();
+                    // What the user refused is still to be done.
+                    let left = !t.changes().is_empty();
+                    (t.busy, t.failed) = (false, wparam.0 == 0);
+                    if !left {
+                        t.wants = Default::default();
+                    }
                     w.again();
                 });
             }

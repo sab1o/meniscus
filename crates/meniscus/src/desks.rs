@@ -5,7 +5,7 @@
 use crate::field::Field;
 use std::collections::HashMap;
 use switcher::vdesk::{self, Vd};
-use ui::ink::{WHITE, black, faded, white};
+use ui::ink::{black, faded, white};
 use ui::{Icon, Point, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -275,7 +275,7 @@ pub fn draw_strip(
 
     // Quiet "+" button.
     let plus_t = ui.touch(id("vdesk plus"), lay.plus);
-    let plus_r = lay.plus.grown(plus_t.flex() * 1.5);
+    let plus_r = ui.give(id("vdesk plus"), &plus_t, lay.plus);
     let plus_round = if lay.compact { plus_r.h / 2.0 } else { 12.0 };
     let plus_fill = if lay.compact {
         faded(ui.ink.fill, 0.55 + 0.35 * plus_t.wash)
@@ -336,12 +336,9 @@ pub fn draw_strip(
 
         // Close X on hover when more than one desktop exists.
         let near = ui.spring(key, 1, if over_card && desks.len() > 1 && !dragging { 1.0 } else { 0.0 }, 0.18, 1.0);
-        if near > 0.02 {
-            ui.paint.disc(shut.center(), 9.5 * (0.75 + 0.25 * near), faded(if over_shut { ui.ink.red } else { black(0.6) }, near));
-            ui.paint.icon(shut.center(), Icon::Close, 9.0, faded(WHITE, near), 0.0);
-            if over_shut {
-                ui.hint(&t, "Close desktop", shut);
-            }
+        ui::controls::cross(ui, key, shut.center(), 21.0, over_shut, near);
+        if near > 0.02 && over_shut {
+            ui.hint(&t, "Close desktop", shut);
         }
 
         // Name label or inline rename field.

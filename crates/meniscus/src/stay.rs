@@ -147,7 +147,10 @@ pub fn run(with: Option<u32>) -> Result<()> {
         return Ok(());
     }
     let exe = std::env::current_exe().map_err(|_| windows_core::Error::from_thread())?;
-    std::thread::spawn(crate::defaults::leave_words);
+    std::thread::spawn(|| {
+        crate::defaults::leave_words();
+        crate::dialogs::mend();
+    });
     // What changed on the drives since last time, once the start is over.
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(20));

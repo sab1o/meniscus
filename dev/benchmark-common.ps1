@@ -20,6 +20,10 @@ public static class Bm{
  static List<IntPtr> All(string c){var s=new List<IntPtr>();var a=IntPtr.Zero;while((a=FindWindowEx(IntPtr.Zero,a,c,null))!=IntPtr.Zero)s.Add(a);return s;}
  // The process whose window of files waits to be asked for: what it was started with does not tell it from one in use.
  public static uint Waits(){foreach(var h in All("meniscus.Files"))if(GetProp(h,"meniscus.ready")!=IntPtr.Zero){uint p;GetWindowThreadProcessId(h,out p);return p;}return 0;}
+ [DllImport("user32.dll")]static extern bool IsWindowVisible(IntPtr h);
+ // The windows of files that are open. All of them are in one process.
+ public static List<IntPtr> Open(){return All("meniscus.Files").FindAll(h=>IsWindowVisible(h));}
+ public static void Shut(IntPtr h){PostMessage(h,0x10,IntPtr.Zero,IntPtr.Zero);}
  public static int Count(string c){return All(c).Count;}
  public static void Close(string c){foreach(var h in All(c))PostMessage(h,0x10,IntPtr.Zero,IntPtr.Zero);}
  [StructLayout(LayoutKind.Sequential)]struct M{public uint cb,faults;public UIntPtr peakws,ws,qpp,qp,qpn,qn,pagefile,peakpf,priv,own;public ulong shared;}

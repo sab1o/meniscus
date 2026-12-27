@@ -17,6 +17,9 @@
   "source": "https://github.com/gelenmedya/rustyfiles/blob/6719bdf08c334a9075b6f66750c884699fd2c145/README.md#L134-L240",
   "pc": "Ryzen 7 9800X3D, 32 GB, NVMe SSDs, Windows 11",
   "copy_10000_two_drives": { "windows_ms": 17000, "ms": 1000, "robocopy_ms": 1000 },
+  "copy_large_two_drives": { "windows_ms": 1920, "ms": 1530, "robocopy_ms": 1660, "gb": 4.3 },
+  "unpack_10000": { "windows_ms": 26200, "ms": 3200 },
+  "source_unpack_large": "https://github.com/gelenmedya/rustyfiles/blob/7cdec182fe6048b9af208c92ac8c037f2c7962b0/README.md",
   "open_1000": { "background_ms": 52, "from_scratch_ms": 195, "explorer_ms": 1147, "until": "the list stands still" },
   "search": { "ms": 380, "with_version": "0.4", "until": "the screen stops changing", "names": "3.6 million" },
   "memory_mb": 52
@@ -26,6 +29,7 @@
   "source": "https://github.com/fursonek/smooth/blob/54532c464760170e32c128003fa35e560bff170e/README.md",
   "pc": "Ryzen 7 9800X3D, RX 7900 XTX, Windows build 26300",
   "memory_mb": [25, 36],
+  "cpu_percent_of_one_core": [0.4, 0.9],
   "download_mb": 3.6
  }
 }

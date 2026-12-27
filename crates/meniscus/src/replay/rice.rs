@@ -19,14 +19,15 @@ struct Bits {
 
 impl Bits {
     /// At most 45 bits, all of `v`.
+    #[inline(always)]
     fn put(&mut self, v: u64, n: u32) {
         self.held |= v << self.n;
         self.n += n;
-        if self.n >= 16 {
-            let whole = self.n / 8;
-            self.out.extend_from_slice(&self.held.to_le_bytes()[..whole as usize]);
-            self.held = self.held.checked_shr(whole * 8).unwrap_or(0);
-            self.n -= whole * 8;
+        if self.n >= 64 {
+            self.out.extend_from_slice(&self.held.to_le_bytes());
+            self.n -= 64;
+            // At most 45 bits per call, so only this value can straddle the word.
+            self.held = v >> (n - self.n);
         }
     }
 }
@@ -89,18 +90,28 @@ const PAIRS: [(usize, usize); 4] = [(0, 1), (0, 2), (2, 1), (3, 2)];
 
 /// Pairs of samples, left and right in turn. None: it would be no smaller.
 pub fn pack(px: &[i16]) -> Option<Box<[u8]>> {
-    let mut bits = Bits { out: Vec::with_capacity(px.len() * 2), held: 0, n: 0 };
+    // Windows often supplies a mono microphone as identical stereo channels.
+    // Decide once for the entire batch, including the predictor history.
+    let mono = px.as_chunks::<2>().0.iter().all(|[l, r]| l == r);
+    let mut bits = Bits { out: Vec::with_capacity(if mono { px.len() } else { px.len() * 2 }), held: 0, n: 0 };
     // Each way with the three samples before the stretch.
     let mut all = [[0i32; 3 + STRETCH]; 4];
     for stretch in px.as_chunks::<2>().0.chunks(STRETCH) {
         let n = stretch.len();
-        for (i, &[l, r]) in stretch.iter().enumerate() {
-            for (to, v) in all.iter_mut().zip(ways(l, r)) {
-                to[i + 3] = v;
+        if mono {
+            for (to, &[l, _]) in all[0][3..].iter_mut().zip(stretch) {
+                *to = i32::from(l);
+            }
+        } else {
+            for (i, &[l, r]) in stretch.iter().enumerate() {
+                for (to, v) in all.iter_mut().zip(ways(l, r)) {
+                    to[i + 3] = v;
+                }
             }
         }
         // What each way and order would cost, about: 2000 times 2^19 at most.
-        let costs = all.each_ref().map(|c| {
+        let mut costs = [[0; 4]; 4];
+        for (c, cost) in all.iter().zip(&mut costs).take(if mono { 1 } else { 4 }) {
             let c = &c[..n + 3];
             let mut sums = [0u32; 4];
             for ((v, a), (b, z)) in c[3..].iter().zip(&c[2..]).zip(c[1..].iter().zip(c)) {
@@ -109,13 +120,26 @@ pub fn pack(px: &[i16]) -> Option<Box<[u8]>> {
                 sums[2] += (v - 2 * a + b).unsigned_abs();
                 sums[3] += (v - 3 * (a - b) - z).unsigned_abs();
             }
-            sums
-        });
+            *cost = sums;
+        }
         let best = costs.map(|c| (0..4).min_by_key(|o| c[*o]).unwrap_or(0));
         let width = |w: usize| (costs[w][best[w]] as f32 / stretch.len() as f32 + 0.5).log2();
-        let way = (0..4).min_by(|a, b| (width(PAIRS[*a].0) + width(PAIRS[*a].1)).total_cmp(&(width(PAIRS[*b].0) + width(PAIRS[*b].1)))).unwrap_or(0);
+        let way = if mono {
+            1 // left and left minus right
+        } else {
+            (0..4).min_by(|a, b| (width(PAIRS[*a].0) + width(PAIRS[*a].1)).total_cmp(&(width(PAIRS[*b].0) + width(PAIRS[*b].1)))).unwrap_or(0)
+        };
         bits.put(way as u64, 2);
         for w in [PAIRS[way].0, PAIRS[way].1] {
+            if mono && w == 2 {
+                // The difference is identically zero. Emit the usual zero
+                // residual markers without building or searching that plane.
+                bits.put(0, 2);
+                for _ in 0..n.div_ceil(PART) {
+                    bits.put(RIGHT, 5);
+                }
+                continue;
+            }
             let order = best[w];
             bits.put(order as u64, 2);
             let c = &all[w];
@@ -155,7 +179,7 @@ pub fn pack(px: &[i16]) -> Option<Box<[u8]>> {
             c.copy_within(n..n + 3, 0);
         }
     }
-    bits.put(0, 16);
+    bits.out.extend_from_slice(&bits.held.to_le_bytes()[..bits.n.div_ceil(8) as usize]);
     (bits.out.len() < px.len() * 2).then(|| bits.out.into_boxed_slice())
 }
 
@@ -289,6 +313,14 @@ mod tests {
             let secs = n[0] / 192000.0;
             println!("{name} ({secs:.0} s): before {:.1} %, now {:.1} %; a second of it took {:.2} ms, now {:.2} and {:.2} back", n[1] / n[0] * 100.0, n[3] / n[0] * 100.0, n[2] / secs * 1e3, n[4] / secs * 1e3, n[5] / secs * 1e3);
         }
+    }
+
+    #[test]
+    fn one_different_sample_keeps_both_channels() {
+        let mut px: Vec<_> = (0..12000).flat_map(|i| [i as i16; 2]).collect();
+        assert!(there_and_back(&px) < 1000);
+        *px.last_mut().unwrap() -= 1;
+        assert!(there_and_back(&px) < 1000);
     }
 
     #[test]

@@ -3,9 +3,9 @@
 
 use super::Msg;
 use super::Reel;
-use super::twin::{Twin, waker};
+use super::twin::Twin;
 use render::Device;
-use std::sync::mpsc::Sender;
+use super::inbox::Post;
 use windows::Foundation::{TimeSpan, TypedEventHandler};
 use windows::Graphics::Capture::{Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession};
 use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
@@ -37,13 +37,25 @@ const ROOM: u32 = 12;
 /// So long nothing of that room may have been needed before it is given back, in Windows' 100 ns.
 const CALM: i64 = 100_000_000;
 
+// Keep the fine timing around the next expected frame. Once a whole frame
+// has passed without a change, sample at the recording rate.
+fn retry_after(late: i64, beat: i64) -> i64 {
+    if late <= EARLY.max(beat / 3) {
+        beat / 6
+    } else if late < beat {
+        beat / 3
+    } else {
+        beat
+    }
+}
+
 /// Room for the pictures of a film, made as it is needed. What a busy moment took would otherwise stay for as long as
 /// it films: Windows never makes such a room smaller.
 struct Room {
     keeps: IMFDXGIDeviceManager,
     takes: IMFMediaType,
     now: IMFVideoSampleAllocatorEx,
-    /// The pictures it has made, and the fewest that lay unused since `since`.
+    /// The pictures it has made, and the fewest that were left whenever one was taken since `since`.
     made: Vec<(usize, u32)>,
     spare: u32,
     since: i64,
@@ -80,20 +92,24 @@ impl Room {
             if !self.made.contains(&is) {
                 self.made.push(is);
             }
+            self.spare = self.spare.min(self.free());
             Ok((sample, texture, layer))
         }
     }
 
+    /// The pictures that lie there unused.
+    fn free(&self) -> u32 {
+        // SAFETY: a plain query.
+        self.now.cast::<IMFVideoSampleAllocatorCallback>().and_then(|c| unsafe { c.GetFreeSampleCount() }).unwrap_or(0).max(0) as u32
+    }
+
     /// Now and then: gives back what has not been needed for a while. What the card still reads goes when it is done.
     fn tidy(&mut self, now: i64) {
-        // SAFETY: a plain query.
-        let free = self.now.cast::<IMFVideoSampleAllocatorCallback>().and_then(|c| unsafe { c.GetFreeSampleCount() }).unwrap_or(0);
-        self.spare = self.spare.min(free.max(0) as u32);
         if now - self.since < CALM {
             return;
         }
-        // One or two more or less are not worth the change.
-        if self.spare != u32::MAX && self.spare >= 3 && self.made.len() > 4 && let Ok(room) = Self::make(&self.keeps, &self.takes) {
+        // Two are what a film takes that has the card for itself: one is written while the next one is made.
+        if self.spare.min(self.free()) > 0 && self.made.len() > 2 && let Ok(room) = Self::make(&self.keeps, &self.takes) {
             self.now = room;
             self.made.clear();
         }
@@ -235,7 +251,7 @@ impl Drop for Taken {
 /// Where the pictures of the screen come from.
 enum Eyes {
     /// Its second copy, which is looked at when the next picture is due. 8 MB less on the card than the other.
-    Twin(Box<Twin>, Sender<i64>),
+    Twin(Box<Twin>, i64),
     /// What Windows hands over by itself: for a screen that is turned or shows HDR, and where there is no second copy.
     Pool { pool: Direct3D11CaptureFramePool, session: GraphicsCaptureSession, screen: SizeInt32 },
 }
@@ -307,11 +323,11 @@ fn writer(card: &IDXGIAdapter, format: windows_core::GUID) -> Result<IMFTransfor
 
 impl Film {
     /// `shared`: the device the windows of this process draw with. A second one is 13 MB on the card.
-    pub fn begin(how: How, to: &Sender<Msg>, shared: Option<Device>) -> Result<Self> {
+    pub fn begin(how: How, to: &Post, shared: Option<Device>) -> Result<Self> {
         Self::with(how, to, true, shared)
     }
 
-    fn with(how: How, to: &Sender<Msg>, twin: bool, shared: Option<Device>) -> Result<Self> {
+    fn with(how: How, to: &Post, twin: bool, shared: Option<Device>) -> Result<Self> {
         // SAFETY: objects of our own; descriptions outlive the calls.
         unsafe {
             let screen = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY);
@@ -328,9 +344,15 @@ impl Film {
                 dev.ok_or_else(gone)?
             };
             let twin = if twin { Twin::of(&dev, &card, screen).ok() } else { None };
-            let item: GraphicsCaptureItem = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(screen)?;
-            let size = item.Size()?;
-            let from = twin.as_ref().map_or((size.Width as u32, size.Height as u32), Twin::size);
+            // Desktop duplication already knows its size. Only load the WinRT
+            // capture stack when we actually need the fallback.
+            let (from, fallback) = if let Some(copy) = &twin {
+                (copy.size(), None)
+            } else {
+                let item: GraphicsCaptureItem = factory::<GraphicsCaptureItem, IGraphicsCaptureItemInterop>()?.CreateForMonitor(screen)?;
+                let size = item.Size()?;
+                ((size.Width as u32, size.Height as u32), Some((item, size)))
+            };
             let out = how.size(from);
             let turn = Turn::new(&dev, from, out, how.rate)?;
 
@@ -389,10 +411,9 @@ impl Film {
             });
 
             let eyes = if let Some(twin) = twin {
-                let wake = waker(to.clone())?;
-                let _ = wake.send(0);
-                Eyes::Twin(Box::new(twin), wake)
+                Eyes::Twin(Box::new(twin), 0)
             } else {
+                let (item, size) = fallback.ok_or_else(gone)?;
                 let seen: IDirect3DDevice = CreateDirect3D11DeviceFromDXGIDevice(&dev.cast::<IDXGIDevice>()?)?.cast()?;
                 let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(&seen, DirectXPixelFormat::B8G8R8A8UIntNormalized, POOL, size)?;
                 let tell = std::sync::Mutex::new(to.clone());
@@ -420,6 +441,13 @@ impl Film {
         self.give()
     }
 
+    pub fn deadline(&self) -> Option<i64> {
+        match &self.eyes {
+            Eyes::Twin(_, at) => Some(*at),
+            Eyes::Pool { .. } => None,
+        }
+    }
+
     /// The screen changed.
     pub fn frame(&mut self) -> Result<()> {
         let beat = self.beat();
@@ -445,16 +473,17 @@ impl Film {
                     }
                 }
             }
-            Eyes::Twin(twin, wake) => {
+            Eyes::Twin(twin, deadline) => {
                 let (next, room, turn) = (&mut self.next, &mut self.room, &self.turn);
                 let found = alone(&self.shared, || twin.look(|from, at| put(next, room, turn, from, at)))?;
                 let now = super::now();
-                let _ = wake.send(match found {
+                *deadline = match found {
                     Some(at) => self.last.max(at) + beat - EARLY,
-                    // Soon again while it moves, so that none is missed; at the pace of the film while it is still.
-                    None if now < due + 4 * beat => now + beat / 6,
-                    None => now + beat,
-                });
+                    None => twin.retry_at().unwrap_or_else(|| now + retry_after(now - due, beat)),
+                };
+                if found.is_none() && self.next.is_none() && now - self.last >= CALM && self.room.made.len() > 2 {
+                    self.room.tidy(now);
+                }
             }
         }
         self.give()
@@ -572,6 +601,24 @@ impl Drop for Film {
 pub(super) mod tests {
     use super::*;
 
+    #[test]
+    fn quiet_screen_backs_off_within_one_frame() {
+        for fps in [30, 60, 120] {
+            let beat = 10_000_000 / fps;
+            assert_eq!(retry_after(EARLY, beat), beat / 6);
+            let mut late = 0;
+            let mut polls = 0;
+            while late < 4 * beat {
+                let step = retry_after(late, beat);
+                assert!(step > 0 && step <= beat);
+                late += step;
+                polls += 1;
+            }
+            assert!(polls <= 9);
+            assert_eq!(retry_after(beat, beat), beat);
+        }
+    }
+
     /// Something small moves with every picture of the screen, until the program ends.
     pub fn moves() {
         use windows::Win32::Foundation::{COLORREF, RECT};
@@ -617,7 +664,7 @@ pub(super) mod tests {
             moves();
         }
         crate::replay::promptly();
-        let (to, from) = std::sync::mpsc::channel();
+        let (to, from) = super::super::inbox::pair().unwrap();
         // MENISCUS_HOW: another rate and other lines, as 120x720, with an h behind it for HEVC.
         let how = std::env::var("MENISCUS_HOW").unwrap_or("60x1080".into());
         let (rate, lines) = how.trim_end_matches('h').split_once('x').unwrap();
@@ -664,7 +711,10 @@ pub(super) mod tests {
         for round in 1..=std::env::var("MENISCUS_ROUNDS").ok().and_then(|n| n.parse().ok()).unwrap_or(3) {
             let (until, mut n) = (Instant::now() + Duration::from_secs(2), 0);
             let mut longest = 0;
-            while let Ok(m) = from.recv_timeout(until.saturating_duration_since(Instant::now())) {
+            let end = super::super::now() + until.saturating_duration_since(Instant::now()).as_nanos() as i64 / 100;
+            while Instant::now() < until {
+                let m = from.next(film.deadline(), Some(end)).unwrap();
+                if matches!(m, Msg::Trim) { break; }
                 let last = film.last;
                 match m {
                     Msg::Frame => (came, waited) = (came + 1, waited + u32::from(film.wants == 0)),

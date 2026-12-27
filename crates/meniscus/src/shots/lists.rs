@@ -202,6 +202,6 @@ fn fill(film: &mut Film) {
     more.bt = bt::Read { devices: vec![device(1, "AirPods Pro", bt::Kind::Audio, true, Some(84)), device(2, "Keychron K3", bt::Kind::Keyboard, true, Some(18)), device(3, "Studio Headphones", bt::Kind::Audio, false, None)], ..Default::default() };
 }
 
-fn net(name: &str, quality: u32, used: bool) -> wifi::Net {
+pub fn net(name: &str, quality: u32, used: bool) -> wifi::Net {
     wifi::Net { ssid: name.into(), name: name.into(), quality, auth: wifi::Auth::Wpa2, used, ..Default::default() }
 }

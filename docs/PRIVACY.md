@@ -22,6 +22,7 @@ In `%LOCALAPPDATA%\Meniscus`, readable for you and for every program that runs a
 
 **Clipboard history** is Windows' own. Meniscus shows it and keeps nothing of it.
 **Notifications** are read from Windows and shown. Meniscus writes none of them down.
+**Messages and questions of other apps** are read to be shown in glass, if you switch that on, and not kept.
 **Text in screenshots** is read by Windows, on your PC.
 **Screenshots** go to the clipboard, and to Pictures, Screenshots unless you switch that off.
 

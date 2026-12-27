@@ -106,13 +106,19 @@ impl Ear {
                 }
                 let (mut from, mut n, mut how, mut at) = (std::ptr::null_mut(), 0, 0, 0);
                 self.takes.GetBuffer(&mut from, &mut n, &mut how, None, Some(&mut at))?;
+                let quiet = how & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || from.is_null();
+                // The mixer fills gaps by timestamp. A silent batch needs no PCM allocation.
+                if quiet && all.is_none() {
+                    self.takes.ReleaseBuffer(n)?;
+                    continue;
+                }
                 let sound = all.get_or_insert_with(|| Sound { at: at as i64, px: Vec::with_capacity((u64::from(RATE) * super::FETCH.as_millis() as u64 / 1000 + 960) as usize * 2) });
                 // A gap within one stretch: silence.
                 let gap = (at as i64 - sound.ends()) * i64::from(RATE) / 10_000_000;
                 if gap > CLOSE {
                     sound.px.resize(sound.px.len() + gap.min(i64::from(RATE)) as usize * 2, 0);
                 }
-                if how & AUDCLNT_BUFFERFLAGS_SILENT.0 as u32 != 0 || from.is_null() {
+                if quiet {
                     sound.px.resize(sound.px.len() + n as usize * 2, 0);
                 } else {
                     sound.px.extend_from_slice(std::slice::from_raw_parts(from.cast::<i16>(), n as usize * 2));

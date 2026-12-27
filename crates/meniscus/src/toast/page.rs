@@ -182,9 +182,7 @@ impl Page {
             let r = Rect::around(full.center(), full.w * size, full.h * size);
             // The window ends there, so that clicks beside a card reach what lies below: its shadow has to fit.
             self.stand.push(r.grown(EDGE));
-            let mut look = Recipe::panel(ui.tone());
-            look.shadow = [look.shadow[0], 6.5, 2.0];
-            let pane = Pane { look, opacity: seen, ..Pane::new(r, CORNER.min(r.shorter() / 2.0), ui.tone()) };
+            let pane = Pane { look: Recipe { shadow: 0.0, ..Recipe::panel(ui.tone()) }, opacity: seen, ..Pane::new(r, CORNER.min(r.shorter() / 2.0), ui.tone()) };
             let _ = match &self.under {
                 Some(u) => ui.board.pane(&pane.over(u)),
                 None => ui.board.pane(&pane),
@@ -201,10 +199,8 @@ impl Page {
                 let b = Rect::new(r.x + 12.0 + (w + 8.0) * i as f32, r.bottom() - 46.0, w, 34.0);
                 let t = if live { ui.touch(key.with(("does", i)), b) } else { none };
                 pressed |= t.hover;
-                let b = b.grown(t.flex() * 2.0);
-                ui::controls::tile(ui, b, 17.0, ui.ink.fill, seen);
-                ui.paint.plate(b, 17.0, faded(ui.ink.hover, t.wash * seen));
-                ui.paint.text(b.grown(-6.0), name, 14.0, Weight::Bold, Side::Middle, faded(ui.ink.text, seen));
+                let b = ui::controls::pressed(ui, key.with(("does", i)), &t, b, ui.ink.fill, seen);
+                ui.paint.text(b.grown(-6.0), name, 14.0, Weight::Medium, Side::Middle, faded(ui.ink.text, seen));
                 if t.clicked {
                     card.leaving = true;
                     act.push(Do::Go(card.note.id, card.note.from.clone(), way.clone()));
@@ -230,9 +226,7 @@ impl Page {
             if card.text[1] > 0.0 {
                 ui.paint.lines(Rect::new(x, y, wide, card.text[1] + 1.0), &card.note.body, 14.0, Weight::Regular, faded(ui.ink.text, 0.78 * seen));
             }
-            ui.paint.disc(close.center(), 13.0 + shut.flex(), faded(ui.ink.fill, near * seen));
-            ui.paint.disc(close.center(), 13.0 + shut.flex(), faded(ui.ink.hover, shut.wash * seen));
-            ui.paint.icon(close.center(), Icon::Close, 10.0, faded(ui.ink.text, near * seen), 0.0);
+            ui::controls::knob(ui, key.with("close"), &shut, close, (Icon::Close, 11.0), ui.ink.fill, near * seen);
             if shut.clicked {
                 card.leaving = true;
                 act.push(Do::Drop(card.note.id));

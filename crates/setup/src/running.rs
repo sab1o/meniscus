@@ -225,6 +225,15 @@ pub fn start(exe: &Path, entry: Option<&Path>) -> Result<(), String> {
     c.creation_flags(NORMAL_PRIORITY_CLASS.0).spawn().map(drop).map_err(|e| format!("Meniscus did not start: {e}"))
 }
 
+/// Shows what there is to choose, once, after it was installed for the first time.
+pub fn welcome(exe: &Path) {
+    let mut c = Command::new(exe);
+    if let Some(dir) = exe.parent() {
+        c.current_dir(dir);
+    }
+    let _ = c.args(["--settings", "Setup"]).spawn();
+}
+
 /// Whether the dock comes, and is still there and answers a moment later. The one before it has ended.
 pub fn stands() -> bool {
     let dock = || windows(&[DOCK]).into_iter().next();
@@ -280,12 +289,17 @@ fn bars_back() {
 
 /// Has the installed program do one thing and waits for it. False where that did not work.
 pub fn asks(exe: &Path, args: &[&str]) -> bool {
+    asks_for(exe, args, COMES)
+}
+
+/// As [`asks`], as long as `most`: Windows may ask the user in between.
+pub fn asks_for(exe: &Path, args: &[&str], most: Duration) -> bool {
     let Ok(mut child) = Command::new(exe).args(args).spawn() else { return false };
     let began = Instant::now();
     loop {
         match child.try_wait() {
             Ok(Some(end)) => return end.success(),
-            Ok(None) if began.elapsed() < COMES => std::thread::sleep(LOOK),
+            Ok(None) if began.elapsed() < most => std::thread::sleep(LOOK),
             _ => return false,
         }
     }

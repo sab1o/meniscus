@@ -1,18 +1,19 @@
 //! A pane of glass that floats over whatever is on the screen, in a window of its own as large as
 //! the pane and its shadow. It swells in, and nothing runs while it is away or at rest.
 
+use crate::boxes::Boxed;
 use crate::clips::Clips;
 use crate::config::Config;
 use crate::emoji::Emoji;
 use crate::switcher::Switcher;
 use render::glass::board::Pane;
 use render::glass::morph::Layer;
-use render::glass::recipe::Recipe;
 use render::glass::{Canvas, geometry::Rect};
 use render::{Device, Surface, style};
 use std::cell::RefCell;
 use std::time::Instant;
 use ui::ink::Ink;
+use ui::panel::Panel;
 use ui::{Ui, id, point};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -37,6 +38,7 @@ pub enum View {
     Switcher(Switcher),
     Clips(Clips),
     Emoji(Emoji),
+    Box(Boxed),
 }
 
 pub enum Act {
@@ -50,6 +52,7 @@ impl View {
             Self::Switcher(v) => v.draw(ui, r, c),
             Self::Clips(v) => v.draw(ui, r, c),
             Self::Emoji(v) => v.draw(ui, r, c),
+            Self::Box(v) => v.draw(ui, r),
         }
     }
 }
@@ -68,6 +71,8 @@ pub struct Float {
     pub view: View,
     pub config: Config,
     under: Option<Canvas>,
+    /// One that flows like a menu, while any of it is there.
+    panel: Option<Panel<()>>,
     open: bool,
     shown: bool,
     last: Option<Instant>,
@@ -81,6 +86,15 @@ thread_local! {
 
 pub fn with<R>(hwnd: HWND, f: impl FnOnce(&mut Float) -> R) -> Option<R> {
     FLOATS.with(|all| all.try_borrow_mut().ok()?.iter_mut().find(|x| x.hwnd == hwnd).map(f))
+}
+
+/// Takes one away at once.
+pub fn forget(hwnd: HWND) {
+    let gone = FLOATS.with(|all| all.try_borrow_mut().ok().map(|mut all| all.extract_if(.., |f| f.hwnd == hwnd).collect::<Vec<_>>()));
+    if gone.is_some_and(|g| !g.is_empty()) {
+        // SAFETY: a window of this thread.
+        let _ = unsafe { DestroyWindow(hwnd) };
+    }
 }
 
 pub fn forget_all() {
@@ -113,7 +127,7 @@ pub fn make(dev: &Device, quiet: bool, view: impl FnOnce(HWND) -> View) -> Resul
         let ui = Ui::new(dev, (8, 8), 1.0, style::dark())?;
         let view = view(hwnd);
         FLOATS.with(|all| {
-            all.borrow_mut().push(Float { hwnd, ui, surface, view, config: Config::load(), under: None, open: false, shown: false, last: None, lay: None });
+            all.borrow_mut().push(Float { hwnd, ui, surface, view, config: Config::load(), under: None, panel: None, open: false, shown: false, last: None, lay: None });
         });
         Ok(hwnd)
     }
@@ -129,7 +143,7 @@ pub fn main_monitor() -> (RECT, f32) {
     monitor_at(POINT::default())
 }
 
-fn monitor_at(at: POINT) -> (RECT, f32) {
+pub fn monitor_at(at: POINT) -> (RECT, f32) {
     // SAFETY: queries into sized locals.
     unsafe {
         let monitor = MonitorFromPoint(at, MONITOR_DEFAULTTOPRIMARY);
@@ -193,6 +207,20 @@ impl Float {
         self.open
     }
 
+    /// Whether any of it is still to be seen.
+    pub fn is_shown(&self) -> bool {
+        self.shown
+    }
+
+    /// Words are measured at the size they will have, before it is known how large the pane is.
+    pub fn ready_for(&mut self, scale: f32) -> Result<()> {
+        if self.shown { Ok(()) } else { self.ui.board.resize((8, 8), scale) }
+    }
+
+    pub fn ui_ref(&self) -> &Ui {
+        &self.ui
+    }
+
     /// Shows a pane of `size` DIPs beside screen point `at`, clamped inside its monitor.
     pub fn show_at(&mut self, size: (f32, f32), at: POINT) -> Result<()> {
         // SAFETY: queries into sized locals.
@@ -215,7 +243,10 @@ impl Float {
         self.surface.resize(w as u32, h as u32)?;
         if !self.shown {
             let area = RECT { left: x, top: y, right: x + w, bottom: y + h };
-            self.under = Some(Canvas::of_screen(self.ui.board.device(), area)?);
+            let dev = self.ui.board.device();
+            // Where no picture of the screen is to be had, it is glass before an even wall.
+            let wall = || vec![if style::dark() { 60 } else { 200 }; w as usize * h as usize * 4];
+            self.under = Some(Canvas::of_screen(dev, area).or_else(|_| Canvas::of_pixels(dev, w as u32, h as u32, &wall()))?);
         }
         (self.open, self.shown, self.last) = (true, true, None);
         self.ui.pointer = Default::default();
@@ -304,6 +335,9 @@ impl Float {
     }
 
     fn swell(&self) -> Swell {
+        if matches!(self.view, View::Box(_)) {
+            return self.settle();
+        }
         let (goal, response) = if self.open { (1.0, 0.20) } else { (0.0, 0.22) };
         let start = if self.open { 0.35 } else { 1.0 };
         let k = self.ui.spring_from(id("swell"), 0, start, goal, response, if self.open { 0.85 } else { 1.0 });
@@ -312,9 +346,24 @@ impl Float {
         Swell { k: 0.90 + 0.10 * k, seen: seen.clamp(0.0, 1.0), moving }
     }
 
+    /// A question comes to rest from above, and only fades when it goes.
+    fn settle(&self) -> Swell {
+        let goal = if self.open { 1.0 } else { 0.0 };
+        let near = self.ui.spring_from(id("swell"), 0, 0.0, 1.0, 0.275, 1.0);
+        let seen = self.ui.spring_from(id("swell"), 1, 0.0, goal, 0.275, 1.0).clamp(0.0, 1.0);
+        let moving = !self.ui.still && ((near - 1.0).abs() > 0.002 || (seen - goal).abs() > 0.004);
+        // No more than its window has room for.
+        let whole = self.ui.board.bounds();
+        let more = (1.4 * ROOM / (whole.w.max(whole.h) - 2.0 * ROOM)).min(0.16);
+        Swell { k: 1.0 + more * (1.0 - near), seen: seen * (2.0 - seen), moving }
+    }
+
     /// One frame. True while another one is needed.
     pub fn frame(&mut self, dt: f32) -> Result<bool> {
         self.ui.advance(dt);
+        if matches!(self.view, View::Clips(_) | View::Emoji(_)) {
+            return self.flow();
+        }
         let s = self.swell();
         let whole = self.ui.board.bounds();
         let full = whole.grown(-ROOM);
@@ -343,10 +392,8 @@ impl Float {
         }
         self.ui.begin();
         let r = Rect::around(whole.center(), full.w * s.k, full.h * s.k);
-        let mut pane = Pane { look: Recipe::panel(self.ui.tone()), opacity: s.seen, ..Pane::new(r, CORNER * s.k, self.ui.tone()) };
+        let mut pane = Pane { opacity: s.seen, ..Pane::new(r, CORNER * s.k, self.ui.tone()) };
         pane.faces[1] = carried.as_ref().map(|(c, l)| (c, *l));
-        // It bends the middle of what it carries as little as a lens held flat.
-        pane.bend = (-46.0 * (1.0 - s.seen), 40.0);
         if let Some(under) = &self.under {
             self.ui.board.pane(&pane.over(under))?;
         }
@@ -359,19 +406,68 @@ impl Float {
             self.close();
         }
         if !self.open && (!s.moving || s.seen < 0.004) {
-            self.shown = false;
-            self.under = None;
-            if let View::Switcher(v) = &mut self.view {
-                v.rest();
-            }
-            // SAFETY: our own window; what it needs is let go of when it stays away for a while.
-            unsafe {
-                let _ = ShowWindow(self.hwnd, SW_HIDE);
-                SetTimer(Some(self.hwnd), REST, 6000, None);
-            }
+            self.away();
             return Ok(false);
         }
         Ok(moving || s.moving)
+    }
+
+    /// A frame of the clipboard or the emoji: each flows out of a drop of glass as a menu does, and back into it.
+    fn flow(&mut self) -> Result<bool> {
+        let full = self.ui.board.bounds().grown(-ROOM);
+        let drop = match self.view {
+            // Beside the caret, as a menu beside the pointer.
+            View::Emoji(_) => point(full.x + 7.0, full.y + 7.0),
+            _ => point(full.center().x, full.bottom() - 7.0),
+        };
+        let home = Rect::around(drop, 14.0, 14.0);
+        let mut p = self.panel.take().unwrap_or_else(|| Panel::new((), home, full));
+        p.retarget(full);
+        p.turn(self.open, home);
+        p.step(self.ui.dt(), self.ui.still);
+        if !self.open && !p.moving() {
+            self.away();
+            return Ok(false);
+        }
+        let mut act = Act::None;
+        if p.moving() {
+            let at = self.ui.pointer.at;
+            self.ui.pointer.at = at.and_then(|at| p.inward(at));
+            self.ui.flat.set(true);
+            self.ui.asleep.set(!self.open);
+            let (ui, view, config) = (&self.ui, &mut self.view, &self.config);
+            let face = ui.board.canvas(home.w, home.h, || ());
+            let rows = ui.board.canvas(full.w, full.h, || act = view.draw(ui, Rect::new(0.0, 0.0, full.w, full.h), config));
+            self.ui.flat.set(false);
+            self.ui.asleep.set(false);
+            self.ui.pointer.at = at;
+            p.carries(Some([face?, rows?]));
+        }
+        self.ui.begin();
+        p.draw(&self.ui, None, self.under.as_ref())?;
+        if !p.moving() {
+            act = self.view.draw(&self.ui, full, &self.config);
+        }
+        self.ui.show_hint();
+        let moving = self.ui.end()? || p.moving();
+        self.panel = Some(p);
+        if matches!(act, Act::Close) && self.open {
+            self.close();
+        }
+        Ok(moving)
+    }
+
+    /// Nothing of it is left to be seen.
+    fn away(&mut self) {
+        (self.shown, self.under, self.panel) = (false, None, None);
+        if let View::Switcher(v) = &mut self.view {
+            v.rest();
+        }
+        // SAFETY: our own window; what it needs is let go of when it stays away for a while.
+        unsafe {
+            let _ = ShowWindow(self.hwnd, SW_HIDE);
+            SetTimer(Some(self.hwnd), REST, 6000, None);
+        }
     }
 
     fn draw(&mut self) {
@@ -401,7 +497,7 @@ impl Float {
         }
         p.at = to;
         // The shadow is part of the window but not of the pane: a press there is a press beside it.
-        if down == Some(true) && self.open && to.is_some_and(|p| self.beside(p)) {
+        if down == Some(true) && self.open && !matches!(self.view, View::Box(_)) && to.is_some_and(|p| self.beside(p)) {
             if let View::Clips(v) = &mut self.view {
                 v.back();
             }
@@ -441,7 +537,7 @@ impl Float {
         self.config = Config::default();
         match &mut self.view {
             View::Switcher(v) => v.film(&self.ui, room, &self.config),
-            View::Clips(_) | View::Emoji(_) => room,
+            View::Clips(_) | View::Emoji(_) | View::Box(_) => room,
         }
     }
 
@@ -467,6 +563,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 with(hwnd, Float::draw);
                 crate::clips::settle(hwnd);
                 crate::emoji::settle(hwnd);
+                crate::boxes::settle(hwnd);
                 in_turn(hwnd);
             }
             WM_READY | panels::win::MSG_HISTORY => {
@@ -475,7 +572,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     match view {
                         View::Switcher(v) => v.ready(ui),
                         View::Clips(v) => v.ready(ui, msg, lparam),
-                        View::Emoji(_) => {}
+                        View::Emoji(_) | View::Box(_) => {}
                     }
                     f.again();
                 });
@@ -537,7 +634,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     match &mut f.view {
                         View::Clips(v) => v.wheel(f32::from((wparam.0 >> 16) as i16) / 120.0),
                         View::Emoji(v) => v.wheel(f32::from((wparam.0 >> 16) as i16) / 120.0),
-                        View::Switcher(_) => {}
+                        View::Switcher(_) | View::Box(_) => {}
                     }
                     f.again();
                 });
@@ -547,6 +644,10 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     let act = match &mut f.view {
                         View::Clips(v) => v.key(VIRTUAL_KEY(wparam.0 as u16), &f.config),
                         View::Emoji(v) => v.key(VIRTUAL_KEY(wparam.0 as u16), &f.config),
+                        View::Box(v) => {
+                            v.key(VIRTUAL_KEY(wparam.0 as u16));
+                            Act::None
+                        }
                         View::Switcher(v) => {
                             v.key(VIRTUAL_KEY(wparam.0 as u16), &mut f.config);
                             Act::None
@@ -564,6 +665,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                         match &mut f.view {
                             View::Clips(v) => v.typed(c),
                             View::Emoji(v) => v.typed(c),
+                            View::Box(v) => v.typed(c),
                             View::Switcher(v) => {
                                 v.typed(c);
                             }

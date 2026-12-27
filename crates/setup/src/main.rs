@@ -124,8 +124,8 @@ mod setup {
                     let files: Vec<_> = files.iter().map(|(name, bytes)| (*name, &bytes[..])).collect();
                     pc.install(&files, &own, asked.what == What::Update, asked.away)
                 }
-                What::Remove => pc.moves_away(asked.quiet).unwrap_or_else(|| pc.remove()),
-                What::RemoveNow => pc.remove(),
+                What::Remove => pc.moves_away(asked.quiet).unwrap_or_else(|| pc.remove(asked.quiet)),
+                What::RemoveNow => pc.remove(asked.quiet),
             };
             pc.note(asked.what, &done);
             done
@@ -229,6 +229,7 @@ mod setup {
                 // Later it is the user's choice, in Settings.
                 if first {
                     running::asks(&self.exe(), &["--start-with-windows", "on"]);
+                    running::welcome(&self.exe());
                 }
                 let bytes = files.iter().map(|f| f.1.len() as u64).sum();
                 listed::list(&listed::entry(&self.to, &self.to.join(SETUP), bytes));
@@ -268,7 +269,7 @@ mod setup {
         }
 
         /// Settings and files stay.
-        fn remove(&self) -> Result<(), String> {
+        fn remove(&self, quiet: bool) -> Result<(), String> {
             let exe = self.exe();
             if self.real {
                 if !running::free(PATIENCE) {
@@ -278,7 +279,8 @@ mod setup {
                 if exe.exists() {
                     // Folders, archives and text go back to the programs they had, Open and Save windows to Windows.
                     running::asks(&exe, &["--start-with-windows", "off"]);
-                    running::asks(&exe, &["--give-back"]);
+                    // What was turned off in Windows as well, which it asks about: nobody answers a quiet one.
+                    running::asks_for(&exe, if quiet { &["--give-back", "--quiet"] } else { &["--give-back"] }, Duration::from_secs(150));
                 }
                 // The EXE may already have been removed, or --give-back may have failed.
                 super::dialogs::detach(&self.to.join(DLL))?;
@@ -365,13 +367,13 @@ mod setup {
             assert_eq!(fs::read(pc.to.join(DLL)).unwrap(), b"library 3");
             drop(hold);
 
-            pc.remove().unwrap();
+            pc.remove(true).unwrap();
             // Without a payload of its own a test build does not know the names of the licences.
             let _ = fs::remove_dir_all(pc.to.join("licenses"));
             let _ = fs::remove_dir(&pc.to);
             assert!(!pc.to.exists());
             assert_eq!(all(&pc.home), want(&[("meniscus.json", "{}")]));
-            pc.remove().unwrap();
+            pc.remove(true).unwrap();
         }
 
         #[test]

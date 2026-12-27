@@ -1,0 +1,95 @@
+{
+    "when_utc":  "2026-12-27 06:24",
+    "processor":  {
+                      "name":  "AMD Ryzen 7 9700X 8-Core Processor",
+                      "cores":  8,
+                      "threads":  8
+                  },
+    "memory":  {
+                   "gb":  32,
+                   "modules":  2,
+                   "mt_per_second":  6000
+               },
+    "graphics":  [
+                     {
+                         "name":  "NVIDIA GeForce RTX 5070",
+                         "driver":  "32.0.16.3020"
+                     },
+                     {
+                         "name":  "AMD Radeon(TM) Graphics",
+                         "driver":  "32.0.21042.62"
+                     }
+                 ],
+    "screens":  [
+                    {
+                        "size":  "1920 x 1080",
+                        "hz":  165,
+                        "scaling_percent":  100,
+                        "main":  true
+                    },
+                    {
+                        "size":  "1920 x 1080",
+                        "hz":  75,
+                        "scaling_percent":  100,
+                        "main":  false
+                    }
+                ],
+    "drive":  {
+                  "model":  "MSI M450 1TB V1",
+                  "interface":  "NVMe",
+                  "kind":  "SSD",
+                  "file_system":  "NTFS",
+                  "cluster_bytes":  4096,
+                  "size_gb":  931,
+                  "free_gb":  88
+              },
+    "other_drive":  null,
+    "windows":  {
+                    "edition":  "Core",
+                    "version":  "26H2",
+                    "build":  "26340.10280"
+                },
+    "power":  {
+                  "plan":  "Balanced",
+                  "mode":  "Best performance",
+                  "source":  "Online"
+              },
+    "defender":  {
+                     "real_time_protection":  true,
+                     "engine":  "1.1.26110.12",
+                     "exclusions":  "not read",
+                     "others":  [
+
+                                ]
+                 },
+    "tools":  {
+                  "rust":  "rustc 1.96.0 (ac68faa20 2026-05-25)",
+                  "gcc":  "16.1.0",
+                  "node":  "v24.15.0",
+                  "powershell":  "5.1.26100.10280",
+                  "robocopy":  "10.0.26100.10032",
+                  "tar":  "bsdtar 3.8.9 - libarchive 3.8.9 zlib/1.2.13.1-motley liblzma/5.8.3 bz2lib/1.0.8 libzstd/1.5.7 cng/2.0 libb2/bundled "
+              },
+    "meniscus":  {
+                     "source_version":  "1.0.0",
+                     "source_commit":  "22ff4e3cd2c37f37cb03be743b98b863828cadc0",
+                     "source_changed":  false,
+                     "test_build":  "shipping profile: opt-level 3, fat LTO, one codegen unit",
+                     "installed":  {
+                                       "is":  "the setup of release 1.0.0, Instant Replay on",
+                                       "version":  null,
+                                       "bytes":  9628672,
+                                       "sha256":  "c9610a550991f46748cbd6c1db5a3df8f75b965e6d8713acab4297d9b1803cf1"
+                                   }
+                 },
+    "asked":  {
+                  "parts":  [
+                                "memory"
+                            ],
+                  "trial_run":  false,
+                  "short":  true,
+                  "trials":  0,
+                  "warmups":  1,
+                  "seed":  7
+              }
+}

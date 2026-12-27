@@ -15,7 +15,7 @@ use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::*;
 use windows::Win32::System::Memory::{HeapOptimizeResources, HeapSetInformation};
-use windows_core::{BOOL, Error, Interface, Result};
+use windows_core::{BOOL, Error, IUnknown, Interface, Result};
 
 /// The set all windows share.
 static SHARED: Mutex<Option<Device>> = Mutex::new(None);
@@ -199,7 +199,8 @@ impl Device {
     }
 
     /// Waits until all that was uploaded has arrived, but not for ever. A driver keeps as much memory
-    /// for good as was ever on its way at once: call it now and then between many pictures.
+    /// for good as was ever on its way at once: call it now and then between many pictures. The same goes for all that
+    /// was drawn.
     pub fn landed(&self) {
         let desc = D3D11_QUERY_DESC { Query: D3D11_QUERY_EVENT, MiscFlags: 0 };
         let mut mark = None;
@@ -250,6 +251,11 @@ pub(crate) struct SwapChain {
 }
 
 impl SwapChain {
+    /// For a visual, which keeps it.
+    pub(crate) fn content(&self) -> Result<IUnknown> {
+        self.chain.cast()
+    }
+
     /// The caller commits.
     pub(crate) fn attach(&self, visual: &IDCompositionVisual) -> Result<()> {
         // SAFETY: a visual of the same thread.
@@ -290,9 +296,6 @@ impl SwapChain {
         }
     }
 }
-
-/// For a log. There is none here: the crate that has one is not known to this one.
-pub(crate) fn trace(_line: &str) {}
 
 /// Has Windows take back the empty pages of this process's heaps.
 pub fn settle() {

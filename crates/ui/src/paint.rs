@@ -453,6 +453,17 @@ impl Paint {
 
     /// Light that fades to nothing at its edge.
     pub fn glow(&self, at: Point, rx: f32, ry: f32, c: Rgba) {
+        // SAFETY: a brush of our own, and the caller's context.
+        self.glowing(at, rx, ry, c, |brush| unsafe { self.ctx.FillEllipse(&ellipse(at, rx, ry), brush) });
+    }
+
+    /// The same inside a plate, `reach` far.
+    pub fn glow_in(&self, r: Rect, radius: f32, at: Point, reach: f32, c: Rgba) {
+        // SAFETY: as above.
+        self.glowing(at, reach, reach, c, |brush| unsafe { self.ctx.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: corners(r), radiusX: radius, radiusY: radius }, brush) });
+    }
+
+    fn glowing(&self, at: Point, rx: f32, ry: f32, c: Rgba, fill: impl FnOnce(&ID2D1RadialGradientBrush)) {
         let _part = render::meter::part("shapes");
         if c[3] <= 0.0 {
             return;
@@ -481,8 +492,8 @@ impl Paint {
                 brush.SetRadiusX(rx);
                 brush.SetRadiusY(ry);
                 brush.SetOpacity(c[3]);
-                self.ctx.FillEllipse(&ellipse(at, rx, ry), &brush);
             }
+            fill(&brush);
         }
     }
 
@@ -737,6 +748,39 @@ impl Paint {
             let Ok(all) = self.factory.CreateRectangleGeometry(&corners(top.union(&r).grown(1.0))) else { return };
             let Ok(mask) = self.factory.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &[all.cast().ok(), plate.cast().ok()]) else { return };
             self.masked(r, mask.cast().ok(), 1.0, draw);
+        }
+    }
+
+    /// The same for something that is scrolled: what goes on `above` or `below`, in DIPs, dissolves toward that end.
+    pub fn dissolved(&self, r: Rect, above: f32, below: f32, draw: impl FnOnce()) {
+        /// From how far on all of it is there, and how much of it before: how far, and how much.
+        const LONG: f32 = 28.0;
+        const WAY: [(f32, f32); 5] = [(0.0, 0.0), (0.28, 0.025), (0.57, 0.21), (0.89, 0.91), (1.0, 1.0)];
+        let [up, down] = [above, below].map(|v| (v / LONG).clamp(0.0, 1.0));
+        if up + down < 0.01 || r.h < 2.0 * LONG {
+            return self.clipped(r, draw);
+        }
+        let stop = |at: f32, seen: f32, much: f32| D2D1_GRADIENT_STOP { position: at, color: color([0.0, 0.0, 0.0, 1.0 - much * (1.0 - seen)]) };
+        let top = WAY.map(|(at, seen)| stop(at * LONG / r.h, seen, up));
+        let end = WAY.map(|(at, seen)| stop(1.0 - at * LONG / r.h, seen, down));
+        let stops: Vec<_> = top.into_iter().chain(end.into_iter().rev()).collect();
+        let along = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: windows_numerics::Vector2 { X: 0.0, Y: r.y }, endPoint: windows_numerics::Vector2 { X: 0.0, Y: r.bottom() } };
+        // SAFETY: a brush of our own, and a layer pushed and popped here that it outlives.
+        unsafe {
+            let made = <&ID2D1RenderTarget>::from(&self.ctx).CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP);
+            let Ok(brush) = made.and_then(|s| self.ctx.CreateLinearGradientBrush(&along, None, &s)) else { return self.clipped(r, draw) };
+            let mut layer = D2D1_LAYER_PARAMETERS1 {
+                contentBounds: corners(r),
+                maskAntialiasMode: D2D1_ANTIALIAS_MODE_ALIASED,
+                maskTransform: windows_numerics::Matrix3x2::identity(),
+                opacity: 1.0,
+                opacityBrush: std::mem::ManuallyDrop::new(brush.cast().ok()),
+                ..Default::default()
+            };
+            self.ctx.PushLayer(&layer, None);
+            draw();
+            self.ctx.PopLayer();
+            std::mem::ManuallyDrop::drop(&mut layer.opacityBrush);
         }
     }
 

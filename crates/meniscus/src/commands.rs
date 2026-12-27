@@ -4,7 +4,7 @@ use crate::scene::Asked;
 use menu::model::{Entry, Kind};
 use render::glass::Canvas;
 use ui::ink::{faded, white};
-use ui::list::{self, ROW, grow, head, label, line};
+use ui::list::{self, ROW, grow, head, line, named};
 use ui::{Icon, Id, Point, Rect, Side, Ui, Weight, apart, id};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
@@ -39,6 +39,8 @@ struct Level {
     max: f32,
     parent: Option<usize>,
     serial: usize,
+    /// Its menu is gone: it goes at once.
+    goes: bool,
 }
 
 /// Whether the short menu has this already, by what the command is called among programs, else by name.
@@ -231,7 +233,7 @@ impl Commands {
         let w = W.max(row.w + 2.0 * PAD + WIDER);
         // Its icon stays where it was.
         let to = Rect::new(row.x - PAD, 0.0, w, 0.0);
-        let mut l = Level { icon: Some(Icon::Dots), picture: None, name: name.into(), from: row, to, rows: Vec::new(), waits: true, scroll: 0.0, max: 0.0, parent: None, serial: self.serial };
+        let mut l = Level { icon: Some(Icon::Dots), picture: None, name: name.into(), from: row, to, rows: Vec::new(), waits: true, scroll: 0.0, max: 0.0, parent: None, serial: self.serial, goes: false };
         l.place(ui, ROW, floor);
         self.levels.push(l);
     }
@@ -261,7 +263,7 @@ impl Commands {
         let r = &p.rows[index];
         let from = Rect::new(p.to.x + PAD, p.to.y + PAD + HEAD + r.y - p.scroll, p.to.w - 2.0 * PAD, ROW);
         let to = Rect::new(p.to.x - WIDER / 2.0, 0.0, p.to.w + WIDER, 0.0);
-        let mut l = Level { icon: r.glyph, picture: r.icon.clone(), name: r.entry.label.clone(), from, to, rows: Vec::new(), waits: false, scroll: 0.0, max: 0.0, parent: Some(index), serial };
+        let mut l = Level { icon: r.glyph, picture: r.icon.clone(), name: r.entry.label.clone(), from, to, rows: Vec::new(), waits: false, scroll: 0.0, max: 0.0, parent: Some(index), serial, goes: false };
         l.fill(ui, entries, self.floor, &[]);
         self.levels.push(l);
     }
@@ -297,6 +299,12 @@ impl Commands {
         self.gone.extend(self.levels.drain(n.min(self.levels.len())..).rev());
         self.pending = None;
         self.hover = None;
+    }
+
+    /// The menu it lies on closes too.
+    pub fn leave(&mut self) {
+        self.close();
+        self.gone.iter_mut().for_each(|l| l.goes = true);
     }
 
     pub fn close(&mut self) {
@@ -347,8 +355,9 @@ impl Commands {
                 _ => {}
             }
         }
-        self.gone.retain(|l| {
-            let g = grow(ui, l.key(), l.from, l.to, false);
+        self.gone.retain_mut(|l| {
+            l.goes |= below.is_none();
+            let g = if l.goes { list::go(ui, l.key(), l.from, l.to) } else { grow(ui, l.key(), l.from, l.to, false) };
             g.is_some_and(|g| {
                 level(ui, l, g, wall, false, None);
                 true
@@ -434,7 +443,7 @@ fn level(ui: &Ui, l: &Level, g: list::Grown, wall: Option<&Canvas>, live: bool, 
         if l.rows.is_empty() && !l.waits {
             ui.paint.text(area, "Nothing here", 14.0, Weight::Regular, Side::Middle, faded(ui.ink.second, came));
         }
-        ui.paint.clipped(area, || {
+        let rows = || ui.paint.dissolved(area, scroll, l.max - scroll, || {
             let mut last = 0.0;
             for (i, row) in l.rows.iter().enumerate() {
                 let e = &row.entry;
@@ -469,7 +478,7 @@ fn level(ui: &Ui, l: &Level, g: list::Grown, wall: Option<&Canvas>, live: bool, 
                 } else {
                     74.0
                 };
-                label(ui, k, Rect::new(r.x + 44.0, r.y, r.w - 44.0 - right, ROW), &e.label, 15.0, ink, t.hover);
+                named(ui, k, Rect::new(r.x + 44.0, r.y, r.w - 44.0 - right, ROW), &e.label, ink, t.hover);
                 if sub {
                     ui.paint.icon(ui::point(r.right() - 18.0, p.y), Icon::Right, 12.0, faded(ui.ink.third, came), 0.0);
                 } else if !e.shortcut.is_empty() {
@@ -480,6 +489,7 @@ fn level(ui: &Ui, l: &Level, g: list::Grown, wall: Option<&Canvas>, live: bool, 
                 }
             }
         });
+        g.rows(ui, rows);
     });
     if l.max > 0.0 {
         let height = area.h * area.h / (area.h + l.max);

@@ -38,8 +38,11 @@ fn stamp(path: &str, program: &str) -> Stamp {
 /// The icon of `path`, which starts `program` where that is known.
 pub fn icon(path: &str, program: &str) -> Option<Image> {
     let read = || shelldata::icons::icon_for_path(path, ICON_PX).map(art::trimmed);
-    // The bin looks full or empty. Of Windows' question for an administrator an empty window may be kept from before.
-    if path == art::BIN || shelldata::icons::asks_for_admin(path) {
+    if path == art::BIN {
+        return shelldata::icons::bin(crate::fileops::in_bin().0 == 0, ICON_PX).map(art::trimmed).or_else(read);
+    }
+    // Of Windows' question for an administrator an empty window may be kept from before.
+    if shelldata::icons::asks_for_admin(path) {
         return read();
     }
     let stamp = stamp(path, program);

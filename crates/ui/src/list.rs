@@ -6,7 +6,7 @@ use crate::{Icon, Id, Rect, Side, Touch, Ui, Weight, apart, point};
 use render::glass::Canvas;
 use std::borrow::Cow;
 use render::glass::board::Pane;
-use render::glass::recipe::{Recipe, Tone};
+use render::glass::recipe::Tone;
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 pub const ROW: f32 = 37.0;
@@ -16,11 +16,19 @@ const QUICK: f32 = 60.0;
 /// From the edge of a row to the middle of its icon, and to its words.
 const ICON: f32 = 22.0;
 const WORDS: f32 = 44.0;
+const SIZE: f32 = 15.0;
 
 /// The end of a long label shows once while the pointer is on it. At rest it asks for no frames.
 pub fn label(ui: &Ui, key: Id, r: Rect, text: &str, size: f32, ink: Rgba, hover: bool) {
     if !slide(ui, key, r, text, size, Weight::Regular, ink, hover) {
         ui.paint.text(r, text, size, Weight::Regular, Side::Left, ink);
+    }
+}
+
+/// The name of a row in a menu, whatever draws that.
+pub fn named(ui: &Ui, key: Id, r: Rect, name: &str, ink: Rgba, hover: bool) {
+    if !slide(ui, key, r, name, SIZE, Weight::Medium, ink, hover) {
+        ui.paint.text(r, name, SIZE, Weight::Medium, Side::Left, ink);
     }
 }
 
@@ -200,7 +208,7 @@ impl<'a, T: Copy + PartialEq> List<'a, T> {
             let wash = if a.red {
                 faded(ui.ink.warm, t.wash.max(lit))
             } else {
-                faded(if ui.white() { white(0.12) } else { ui.ink.hover }, t.wash.max(lit))
+                faded(ui.ink.text, 0.07 * t.wash.max(lit) + 0.05 * t.flex())
             };
             if quick {
                 ui.paint.plate(at.grown(-2.0), 18.0, wash);
@@ -210,13 +218,13 @@ impl<'a, T: Copy + PartialEq> List<'a, T> {
                 ui.paint.plate(apart(at), ROW / 2.0 - 2.0, wash);
                 let c = point(at.x + ICON, at.center().y);
                 if a.checked {
-                    ui.paint.icon(c, Icon::Check, 16.0, if ui.tone() == Tone::Light { ui.ink.lit } else { ui.ink.accent }, 0.0);
+                    ui.paint.icon(c, Icon::Check, 16.0, ui.ink.accent, 0.0);
                 } else if let Some(icon) = a.icon {
                     ui.paint.icon(c, icon, if icon == Icon::Close { 14.0 } else { 17.5 }, ink, t.t);
                 } else if let Some(p) = (look.image)(&a.what) {
                     ui.paint.image(Rect::around(c, 18.0, 18.0), &p, if a.on { 1.0 } else { 0.5 });
                 }
-                label(ui, key, Rect::new(at.x + WORDS, at.y, at.w - WORDS - right(ui, a), at.h), &a.name, 15.0, ink, t.hover);
+                named(ui, key, Rect::new(at.x + WORDS, at.y, at.w - WORDS - right(ui, a), at.h), &a.name, ink, t.hover);
                 if a.more {
                     ui.paint.icon(point(at.right() - 18.0, at.center().y), Icon::Right, 12.0, ui.ink.third, 0.0);
                 } else if !a.keys.is_empty() {
@@ -263,7 +271,7 @@ pub const MOST: f32 = 400.0;
 
 /// What a name takes, with the air it needs not to be cut.
 pub fn room(ui: &Ui, name: &str) -> f32 {
-    ui.paint.width(name, 15.0, Weight::Regular).ceil() + 4.0
+    ui.paint.width(name, SIZE, Weight::Medium).ceil() + 4.0
 }
 
 /// What stands on the right of a name.
@@ -273,11 +281,18 @@ fn right<T>(ui: &Ui, a: &Act<T>) -> f32 {
 
 /// Between two groups.
 pub fn line(ui: &Ui, r: Rect, y: f32, seen: f32) {
-    ui.paint.hairline(r.x + 14.0, r.right() - 14.0, y, faded(ui.ink.line, seen));
+    ui.paint.hairline(r.x, r.right(), y, faded(ui.ink.line, seen));
 }
 
 /// The corner of a menu at rest.
 pub const ROUND: f32 = 30.0;
+
+/// How a pane leaves its row and goes back into it, and how what stands below its head comes and goes.
+const OPEN: (f32, f32) = (0.4, 0.85);
+const CLOSE: (f32, f32) = (0.4, 1.0);
+const LOOK: (f32, f32) = (0.2, 1.0);
+/// The spring of that, beside those that whoever draws it keeps under the same key.
+const KEPT: u8 = 20;
 
 /// A pane on its way out of a row of the menu below it, or back into it.
 #[derive(Clone, Copy)]
@@ -286,16 +301,21 @@ pub struct Grown {
     /// How far it is, 0 to 1.
     pub k: f32,
     pub seen: f32,
+    /// How much there is of what stands below its head.
+    pub kept: f32,
 }
 
 impl Grown {
+    /// On its way it is as round as a drop, and has its corners once it is there.
     pub fn round(&self) -> f32 {
-        ROUND.min(self.r.shorter() / 2.0)
+        let (most, k) = (self.r.shorter() / 2.0, ((self.k - 0.55) / 0.45).clamp(0.0, 1.0));
+        let drop = most.min(2.6 * ROUND);
+        (drop + (ROUND.min(most) - drop) * k * k * (3.0 - 2.0 * k)).min(most)
     }
 
     /// Its glass. `wall`: what is behind it, where the window has nothing of its own there.
     pub fn pane(&self, ui: &Ui, wall: Option<&Canvas>) {
-        let pane = Pane { look: Recipe::panel(ui.tone()), opacity: self.seen, ..Pane::new(self.r, self.round(), ui.tone()) };
+        let pane = Pane { opacity: self.seen, ..Pane::new(self.r, self.round(), ui.tone()) };
         let _ = ui.board.pane(&if let Some(wall) = wall { pane.over(wall) } else { pane });
     }
 
@@ -304,36 +324,52 @@ impl Grown {
         ui.paint.rounded(self.r, self.round(), self.seen, || ui.paint.clipped(self.r, draw));
     }
 
+    /// Draws what stands below its head.
+    pub fn rows(&self, ui: &Ui, draw: impl FnOnce()) {
+        if self.kept > 0.99 { draw() } else if self.kept > 0.01 { ui.paint.rounded(self.r, self.round(), self.kept, draw) }
+    }
+
     /// The menu below steps back.
     pub fn veil(&self, ui: &Ui, below: Rect, round: f32) {
         let k = self.k.clamp(0.0, 1.0);
         ui.paint.plate(below, round, match ui.tone() {
             Tone::Dark => black(0.34 * k),
-            Tone::Light => black(0.2 * k),
             Tone::Page => white(0.42 * k),
         });
     }
 }
 
-/// The row itself becomes the pane: each of its edges travels to where it belongs. None once it is a
-/// row again: its edges are let go of then, and it sets out from where its row is the next time.
+/// The row itself becomes the pane: sideways it swings, downwards it only opens, so that its head never leaves the row.
+/// None once it is a row again: it sets out from where its row is the next time.
 pub fn grow(ui: &Ui, key: Id, row: Rect, to: Rect, open: bool) -> Option<Grown> {
-    let k = ui.spring_from(key, 0, 0.0, if open { 1.0 } else { 0.0 }, if open { 0.24 } else { 0.3 }, 1.0);
+    let (there, pace) = if open { (1.0, OPEN) } else { (0.0, CLOSE) };
+    let k = ui.spring_from(key, 0, 0.0, there, pace.0, pace.1);
     if !open && k < 0.012 {
         return None;
     }
-    let (response, damping) = if open { (0.36, 0.78) } else { (0.24, 1.0) };
-    let edge = |part, from: f32, to: f32| ui.spring_from(key, part, from, if open { to } else { from }, response, damping);
-    let (l, t) = (edge(1, row.x, to.x), edge(2, row.y, to.y));
-    let (r, b) = (edge(3, row.right(), to.right()), edge(4, row.bottom(), to.bottom()));
-    let seen = (k / 0.22).clamp(0.0, 1.0);
-    Some(Grown { r: Rect::new(l, t, (r - l).max(8.0), (b - t).max(8.0)), k, seen: seen * seen * (3.0 - 2.0 * seen) })
+    // Where it goes may change on its way.
+    let end = |part: u8, to: f32| ui.spring_from(key, part, to, to, OPEN.0, OPEN.1);
+    let to = Rect::new(end(1, to.x), end(2, to.y), end(3, to.w), end(4, to.h));
+    let mix = |from: f32, to: f32, k: f32| from + (to - from) * k;
+    let down = k.clamp(0.0, 1.0);
+    let r = Rect::new(mix(row.x, to.x, k), mix(row.y, to.y, down), mix(row.w, to.w, k).max(8.0), mix(row.h, to.h, down).max(8.0));
+    let kept = ui.spring_from(key, KEPT, 0.0, there, LOOK.0, LOOK.1).clamp(0.0, 1.0);
+    let seen = (k / if open { 0.22 } else { 0.4 }).clamp(0.0, 1.0);
+    Some(Grown { r, k, seen: seen * seen * (3.0 - 2.0 * seen), kept })
+}
+
+/// The same for a pane whose menu goes too: it has no row to go back into, and is not to be seen for longer than the
+/// menu is. None once it is gone.
+pub fn go(ui: &Ui, key: Id, row: Rect, to: Rect) -> Option<Grown> {
+    let left = ui.spring_from(key, 5, 1.0, 0.0, 0.11, 1.0);
+    let g = grow(ui, key, row, to, false)?;
+    (left > 0.02).then(|| Grown { seen: g.seen * left.min(1.0), ..g })
 }
 
 /// The row it came out of, on top of what was behind it. A click on it goes back.
 pub fn head(ui: &Ui, key: Id, r: Rect, icon: Option<Icon>, picture: Option<&ID2D1Bitmap1>, name: &str, less: Option<&str>, k: f32, live: bool) -> Touch {
     let t = if live { ui.touch(key, r) } else { Touch::default() };
-    ui.paint.plate(apart(r), r.h / 2.0 - 2.0, faded(if ui.white() { white(0.12) } else { ui.ink.hover }, t.wash.max(1.0 - k.clamp(0.0, 1.0))));
+    ui.paint.plate(apart(r), r.h / 2.0 - 2.0, faded(ui.ink.hover, t.wash.max(1.0 - k.clamp(0.0, 1.0))));
     let at = point(r.x + ICON, r.center().y);
     let k = k.clamp(0.0, 1.0);
     if let (Some(less), Some(icon)) = (less, icon) {
@@ -361,6 +397,32 @@ pub fn head(ui: &Ui, key: Id, r: Rect, icon: Option<Icon>, picture: Option<&ID2D
 mod tests {
     use super::*;
     use crate::id;
+
+    /// With its menu gone a pane goes at once, not back into a row that is no more.
+    #[test]
+    fn a_pane_without_its_menu_goes_with_it() {
+        let mut ui = Ui::new(&render::Device::new().unwrap(), (64, 64), 1.0, true).unwrap();
+        let (row, to) = (Rect::new(0.0, 0.0, 60.0, 30.0), Rect::new(0.0, 0.0, 60.0, 200.0));
+        let mut last = |key, gone: bool| {
+            let mut n = 0;
+            for i in 0..200 {
+                ui.advance(1.0 / 100.0);
+                ui.begin();
+                let g = match (i < 100, gone) {
+                    (true, _) => grow(&ui, key, row, to, true),
+                    (_, true) => go(&ui, key, row, to),
+                    _ => grow(&ui, key, row, to, false),
+                };
+                if i >= 100 && g.is_some_and(|g| g.seen > 0.05) {
+                    n = i - 99;
+                }
+                let _ = ui.end();
+            }
+            n
+        };
+        let (back, gone) = (last(id("back"), false), last(id("gone"), true));
+        assert!(gone <= 14 && gone * 2 < back, "{gone} {back}");
+    }
 
     /// A pane that went back is forgotten: opened again, it comes out of its row where that is now. One that
     /// is still on its way turns around where it is.

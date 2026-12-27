@@ -771,7 +771,7 @@ pub fn mem(dark: bool) -> windows_core::Result<()> {
         }
     }
     step("the desktops out of one picture");
-    for round in 0..12 {
+    for round in 0..4 {
         // All of the window, and as much as Start needs.
         let top = [0, 256][round % 2];
         for (s, on) in all.iter_mut().filter(|s| s.0.dock_only) {
@@ -804,10 +804,45 @@ pub fn mem(dark: bool) -> windows_core::Result<()> {
             dev.trim();
         }
     };
-    all.iter_mut().for_each(|s| s.0.rest());
-    all.iter().for_each(|s| s.1.let_go());
-    settled();
-    step("at rest once more");
+    // The docks as boxes, and back: over something, then over the bare wallpaper as it mostly is.
+    let bare = all[0].0.plain().map(|p| p.0.0.read(&dev)).transpose()?;
+    for (what, photo) in [("over something", Some(photo)), ("over the bare wallpaper", bare)] {
+        let Some(photo) = photo else { continue };
+        for (s, on) in all.iter_mut().filter(|s| s.0.dock_only) {
+            s.behind((0, 0), SIZE, &photo);
+            for round in 0..6 {
+                let t = Instant::now();
+                s.frame(1.0 / 120.0)?;
+                match s.high() {
+                    top if top >= on.from() => s.ui.board.show(on)?,
+                    top => s.ui.board.widen(on, top)?,
+                }
+                let asked = ms(t);
+                dev.landed();
+                if round > 0 {
+                    println!("  {what}: the first frame of a still dock {asked:.2} ms, {:.2} until the card had done it", ms(t));
+                }
+                let Some((top, boxes)) = s.still() else {
+                    println!("  the dock is not still");
+                    break;
+                };
+                let t = Instant::now();
+                s.ui.board.settle(on, top, &boxes)?;
+                let took = ms(t);
+                s.rest();
+                if round == 0 {
+                    println!("  {what}: {} boxes with {:.0} % of the strip, made in {took:.2} ms, at rest in {:.2} ms", boxes.len(), boxes.iter().map(|b| b.w * b.h).sum::<f32>() / (SIZE.0 * (SIZE.1 - top)) as f32 * 100.0, ms(t));
+                }
+                std::thread::sleep(std::time::Duration::from_millis(60));
+                on.let_go();
+                dev.trim();
+            }
+        }
+        all.iter_mut().filter(|s| s.0.desktop_only).for_each(|s| s.0.rest());
+        all.iter().for_each(|s| s.1.let_go());
+        settled();
+        step(&format!("at rest once more, {what}"));
+    }
     while let Some((mut s, on)) = all.pop() {
         let what = if s.dock_only { "dock" } else { "desktop" };
         s.no_behind();

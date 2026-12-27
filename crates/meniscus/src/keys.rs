@@ -396,7 +396,6 @@ fn take_with(vk: VIRTUAL_KEY, down: bool, sync: bool) -> bool {
             }
             let held = WIN.swap(down, Relaxed);
             if down && !held {
-                crate::files::standby::near();
                 crate::eye::ahead();
                 ALONE.store(true, Relaxed);
             } else if !down && ALONE.swap(false, Relaxed) {
@@ -412,17 +411,10 @@ fn take_with(vk: VIRTUAL_KEY, down: bool, sync: bool) -> bool {
         }
         VK_LSHIFT | VK_RSHIFT | VK_SHIFT => {
             SHIFT.store(down, Relaxed);
-            if down && CTRL.load(Relaxed) {
-                crate::files::standby::near();
-            }
             return false;
         }
         VK_LCONTROL | VK_RCONTROL | VK_CONTROL => {
             CTRL.store(down, Relaxed);
-            // On the way to Ctrl + Shift + Escape.
-            if down && SHIFT.load(Relaxed) {
-                crate::files::standby::near();
-            }
             return false;
         }
         _ => {}

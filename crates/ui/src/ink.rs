@@ -60,10 +60,10 @@ pub struct Ink {
     pub link: Rgba,
     pub green: Rgba,
     pub red: Rgba,
-    /// What is on, and what stands on it: the accent under white, or white under the accent on light glass.
+    /// What is on, and what stands on it.
     pub lit: Rgba,
     pub on_lit: Rgba,
-    /// Red words, and the wash under them: pale on light glass, where red is lost on red.
+    /// Red words, and the wash under them.
     pub warn: Rgba,
     pub warm: Rgba,
     pub yellow: Rgba,
@@ -115,18 +115,14 @@ impl Ink {
         let accent = if self.dark { dark } else { light };
         let link = match self.tone {
             Tone::Dark => accent,
-            // Next to white on glass of any colour.
-            Tone::Light => mixed(accent, WHITE, 0.78),
             Tone::Page => deepened(accent),
         };
         let (warn, warm) = match self.tone {
-            Tone::Light => (mixed(self.red, WHITE, 0.74), faded(self.red, 0.3)),
             Tone::Dark => (mixed(self.red, WHITE, 0.4), faded(self.red, 0.16)),
             // Apple's red for small words on white.
             Tone::Page => (rgb(215, 0, 21), faded(self.red, 0.16)),
         };
-        let (lit, on_lit) = if self.tone == Tone::Light { (white(0.95), deepened(accent)) } else { (accent, WHITE) };
-        Self { accent, link, lit, on_lit, warn, warm, ..self }
+        Self { accent, link, lit: accent, on_lit: WHITE, warn, warm, ..self }
     }
 
     const fn plain(dark: bool) -> Self {
@@ -137,14 +133,14 @@ impl Ink {
                 text: WHITE,
                 second: rgba(235, 235, 245, 0.68),
                 third: rgba(235, 235, 245, 0.4),
-                line: white(0.1),
+                line: white(0.15),
                 card: white(0.08),
                 fill: white(0.11),
                 groove: white(0.11),
                 edge: white(0.0),
                 pick: white(0.16),
-                hover: white(0.08),
-                thumb: white(0.3),
+                hover: white(0.07),
+                thumb: black(0.3),
                 accent: rgb(0, 145, 255),
                 link: rgb(0, 145, 255),
                 green: rgb(48, 209, 88),
@@ -163,22 +159,22 @@ impl Ink {
         } else {
             Self {
                 dark,
-                tone: Tone::Light,
-                text: WHITE,
-                second: white(0.86),
-                third: white(0.62),
-                line: white(0.2),
-                card: white(0.16),
-                fill: white(0.2),
-                groove: white(0.17),
-                edge: white(0.22),
-                pick: white(0.26),
-                hover: white(0.14),
-                thumb: white(0.4),
+                tone: Tone::Page,
+                text: rgb(0, 0, 0),
+                second: rgba(30, 30, 36, 0.72),
+                third: rgba(40, 40, 46, 0.46),
+                line: black(0.15),
+                card: white(0.34),
+                fill: black(0.06),
+                groove: black(0.07),
+                edge: white(0.0),
+                pick: black(0.09),
+                hover: black(0.07),
+                thumb: WHITE,
                 accent: rgb(0, 136, 255),
                 link: rgb(0, 136, 255),
                 green: rgb(52, 199, 89),
-                red: rgb(255, 78, 80),
+                red: rgb(255, 56, 60),
                 warn: WHITE,
                 warm: WHITE,
                 lit: WHITE,
@@ -187,8 +183,8 @@ impl Ink {
                 pink: rgb(255, 45, 85),
                 page: rgb(242, 242, 247),
                 side: rgb(251, 251, 253),
-                well: white(0.3),
-                track: white(0.28),
+                well: black(0.16),
+                track: black(0.12),
             }
         }
     }
@@ -205,15 +201,12 @@ impl Ink {
                 groove: rgba(118, 118, 128, 0.24),
                 pick: rgba(118, 118, 128, 0.22),
                 hover: white(0.055),
-                thumb: rgb(108, 108, 113),
+                thumb: rgb(88, 88, 93),
                 track: white(0.15),
                 ..on_glass
             }
         } else {
             Self {
-                tone: Tone::Page,
-                text: rgb(0, 0, 0),
-                red: rgb(255, 56, 60),
                 well: rgba(60, 60, 67, 0.26),
                 second: rgba(60, 60, 67, 0.65),
                 third: rgba(60, 60, 67, 0.3),

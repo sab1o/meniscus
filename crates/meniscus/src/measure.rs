@@ -421,10 +421,15 @@ fn ways(suite: &str) -> &'static [&'static str] {
     match suite {
         "copy" => &["meniscus", "windows-shell", "robocopy-mt16"],
         // The first three as each of them is by itself. The others at the lightest level that they have, which is the one of ours.
-        "pack" => &["meniscus", "tar", "compress-archive", "tar-level1", "compress-archive-fastest"],
-        "unpack" => &["meniscus", "meniscus-marked", "tar", "expand-archive", "windows-zip-folder"],
+        "pack" => &["meniscus", "tar", "compress-archive", "tar-level1", "compress-archive-fastest", "7-zip", "7-zip-fastest"],
+        "unpack" => &["meniscus", "meniscus-marked", "tar", "expand-archive", "windows-zip-folder", "7-zip"],
         other => panic!("no such suite: {other}"),
     }
+}
+
+/// It takes part where somebody has installed it.
+fn seven() -> Option<PathBuf> {
+    std::env::var_os("ProgramFiles").map(|p| PathBuf::from(p).join("7-Zip").join("7z.exe")).filter(|p| p.exists())
 }
 
 fn command(way: &str, suite: &str, from: &Path, to: &Path) -> (Command, bool) {
@@ -435,7 +440,20 @@ fn command(way: &str, suite: &str, from: &Path, to: &Path) -> (Command, bool) {
     };
     let (top, name) = (from.parent().unwrap().as_os_str().to_owned(), from.file_name().unwrap().to_owned());
     let to_os = to.as_os_str().to_owned();
+    let seven = |args: &[OsString]| {
+        let mut c = Command::new(seven().unwrap());
+        // Nothing written to the screen, and nothing asked.
+        c.args(args).args(["-bso0", "-bsp0", "-y"]);
+        (c, false)
+    };
     match (suite, way) {
+        ("pack", "7-zip") => seven(&["a".into(), "-tzip".into(), to_os, from.as_os_str().to_owned()]),
+        ("pack", "7-zip-fastest") => seven(&["a".into(), "-tzip".into(), "-mx=1".into(), to_os, from.as_os_str().to_owned()]),
+        ("unpack", "7-zip") => {
+            let mut out = OsString::from("-o");
+            out.push(to_os);
+            seven(&["x".into(), from.as_os_str().to_owned(), out])
+        }
         ("copy", "meniscus") => (own("copy", from, to), true),
         ("copy", "windows-shell") => (own("copy-shell", from, to), true),
         ("copy", _) => {
@@ -494,6 +512,7 @@ impl Suite {
             Some(only) => ways(suite).iter().copied().filter(|w| only.split(',').any(|o| o == *w)).collect(),
             None => ways(suite).to_vec(),
         };
+        let ways: Vec<&str> = ways.into_iter().filter(|w| !w.starts_with("7-zip") || seven().is_some()).collect();
         for round in 0..self.warmups + self.trials {
             for turn in 0..ways.len() {
                 let way = ways[(round + turn) % ways.len()];

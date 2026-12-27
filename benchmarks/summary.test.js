@@ -36,6 +36,15 @@ test("warm-ups and what went wrong count in no figure, and are told", () => {
   assert.match(text, /only 2 runs/);
 });
 
+test("dir /s stands next to the same words only, and its warm-up counts in nothing", () => {
+  const ask = (asked, ms, first) => ({ kind: "run", bench: "search", drive: "real", asked, sort: "common word", first, ms, refresh_ms: 0, ok: true });
+  const dir = (asked, ms, warmup) => ({ kind: "run", bench: "search-dir", drive: "real", asked, warmup, ms, ok: true });
+  const s = sum([ask("readme", 50, true), ask("readme", 2), ask("readme", 4), ask("e", 90), dir("readme", 9000, true), dir("readme", 6000, false)]);
+  assert.equal(s.search[0].dir.ours.median, 3);
+  assert.equal(s.search[0].dir.ms.median, 6000);
+  assert.match(words(s, {}, "x"), /2,000 times as long/);
+});
+
 test("memory is added up look by look, and nothing is made of a figure that is missing", () => {
   const holds = (look, part, n, card) => ({ kind: "holds", bench: "memory", phase: "p", look, part, private_working_set: n, private_commit: n * 2, gpu_dedicated: card, gpu_shared: 0, ok: true });
   const [p] = sum([holds(1, "dock and desktop", 100, 5), holds(1, "files, open", 10, null), holds(1, "files, open", 10, 1), holds(1, "Windows' compositor (dwm)", 7, 1), holds(2, "dock and desktop", 104, 5), holds(2, "files, open", 10, 1), holds(2, "files, open", 10, 1)]).memory;

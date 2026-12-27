@@ -12,12 +12,10 @@ use crate::icons::key;
 use crate::learned;
 use crate::scene::{Entry, tidy};
 use render::glass::board::Pane;
-use render::glass::recipe::Recipe;
 use start::power::Power;
 use start::search::fold;
 use start::units::Answer;
 use ui::alert::Alert;
-use ui::controls::landing;
 use ui::ink::{WHITE, faded, mixed, white};
 use ui::popup::Popup;
 use ui::list::{List, act};
@@ -314,6 +312,8 @@ pub struct Launcher {
     geo: Option<Geo>,
     /// The page it opens on is set.
     placed: bool,
+    /// Last all-apps page whose neighbours still have textures.
+    resident_page: usize,
     was_searching: Option<bool>,
     /// The result that was copied, and whether the button has yet to show it.
     copied: (String, bool),
@@ -560,7 +560,8 @@ impl Launcher {
             self.folder_scroll = (self.folder_scroll + by as f32 * 56.0).max(0.0);
             return;
         }
-        let last = self.pages(self.found(apps, find, c).len(), self.measures(c)) - 1;
+        let count = if self.searching() { self.found(apps, find, c).len() } else { apps.len() };
+        let last = self.pages(count, self.measures(c)) - 1;
         self.page = self.page.saturating_add_signed(by).min(last);
         self.menu.close();
     }
@@ -610,23 +611,40 @@ impl Launcher {
         }
 
         self.search(ui, Rect::new(r.x + PAD, r.y + PAD, r.w - 2.0 * PAD, FIELD));
-        let mut found = self.found(apps, find, c);
-        let plan = if self.searching() { Plan::of(&found, apps, find, &self.query, g) } else { Plan::default() };
+        let searching = self.searching();
+        // Alphabetical order is already the order of the catalog.
+        let ordered = searching || c.most_used;
+        let mut found = if ordered { self.found(apps, find, c) } else { Vec::new() };
+        let plan = if searching { Plan::of(&found, apps, find, &self.query, g) } else { Plan::default() };
         if plan.line {
             found.truncate(plan.apps);
         }
-        let rows = if self.searching() { &find.rows[..] } else { &[] };
-        let pages = self.pages(found.len(), g);
-        self.pick = self.pick.min(plan.len().max(found.len()).saturating_sub(1));
+        let count = if ordered { found.len() } else { apps.len() };
+        let rows = if searching { &find.rows[..] } else { &[] };
+        let pages = self.pages(count, g);
+        self.pick = self.pick.min(plan.len().max(count).saturating_sub(1));
         self.page = self.page.min(pages - 1);
         let area = Rect::new(r.x + PAD, r.y + PAD + FIELD + 16.0, r.w - 2.0 * PAD, g.area);
         let turned = ui.spring(id("launcher-page"), 0, self.page as f32, 0.42, 0.86);
-        let home = usize::from(!self.searching());
-        let picked = if self.searching() { plan.item(self.pick) } else { None };
+        let home = usize::from(!searching);
+        let picked = if searching { plan.item(self.pick) } else { None };
+        let per = g.cols * g.rows;
+        let index = |n: usize| if ordered { found[n] } else { n };
+        let page = turned.round() as usize;
+        if !searching && page != self.resident_page {
+            self.resident_page = page;
+            // Keep both neighbours for quick reversals. File-backed icons can be read again.
+            if page >= 2 {
+                let first = ((page - 2) * per).min(count);
+                let end = ((page + 1) * per).min(count);
+                for n in (0..first).chain(end..count) {
+                    apps[index(n)].icon.off();
+                }
+            }
+        }
         let mut go = None;
         let clip = Rect::new(r.x + 1.0, area.y, r.w - 2.0, area.h);
         // Home and what is found come in where the other stood.
-        let searching = self.searching();
         if self.was_searching.replace(searching).is_some_and(|was| was != searching) {
             ui.put(id("launcher-mode"), 0, 0.0);
         }
@@ -652,16 +670,23 @@ impl Launcher {
                 }
                 top += ROW;
             }
-            for (n, &i) in found.iter().enumerate() {
-                let off = (n / (g.cols * g.rows) + home) as f32 - turned;
+            let first = turned.floor() as usize;
+            let start = first.saturating_sub(home) * per;
+            let end = ((first + 2 - home) * per).min(count);
+            let w = area.w / if plan.line { count.clamp(4.min(g.cols), g.cols) } else { g.cols } as f32;
+            for n in start..end {
+                let off = (n / per + home) as f32 - turned;
                 if off.abs() > 0.999 {
                     continue;
                 }
-                let (col, row) = (n % g.cols, n % (g.cols * g.rows) / g.cols);
-                // Few found have more room for their names.
-                let w = area.w / if plan.line { found.len().clamp(4.min(g.cols), g.cols) } else { g.cols } as f32;
+                let (col, row) = (n % g.cols, n % per / g.cols);
                 let from = if plan.line { top } else { area.y };
                 let tile = Rect::new(area.x + w * col as f32 + off * r.w, from + g.tile_h * row as f32, w, g.tile_h);
+                // Do not upload an entire incoming page on its first frame.
+                if tile.right() < clip.x || tile.x > clip.right() {
+                    continue;
+                }
+                let i = index(n);
                 if picked.is_some_and(|p| p == if plan.line { Item::App(n) } else { plan.item(n).unwrap_or(Item::Answer) }) {
                     ui.paint.plate(Rect::new(tile.x + 5.0, tile.y + 2.0, tile.w - 10.0, tile.h - 4.0), 24.0, ui.ink.hover);
                 }
@@ -757,7 +782,7 @@ impl Launcher {
         ui::sheet::dim(ui, r, ui::panel::corner(r), seen);
         let (w, h) = ask.size(ui);
         let full = Rect::around(r.center(), w, h);
-        let _ = ui.board.pane(&Pane { look: Recipe::panel(ui.tone()), opacity: seen, ..Pane::new(full, 34.0, ui.tone()) });
+        let _ = ui.board.pane(&Pane { opacity: seen, ..Pane::new(full, 34.0, ui.tone()) });
         let picked = ask.within(ui, full, seen);
         let over = picked.is_some() || !ask.is_open();
         let go = picked.filter(|yes| *yes).map(|_| self.sure());
@@ -813,7 +838,7 @@ impl Launcher {
             let grid = Rect::new(full.x + 16.0, full.y + 58.0, full.w - 32.0, full.h - 74.0);
             self.folder_scroll = self.folder_scroll.clamp(0.0, (whole - grid.h).max(0.0));
             let off = ui.spring(id("folder-scroll"), 0, self.folder_scroll, 0.2, 1.0);
-            ui.paint.clipped(grid, || {
+            ui.paint.dissolved(grid, off, whole - grid.h - off, || {
                 for (n, &i) in items.iter().enumerate() {
                     let tile = Rect::new(grid.x + cw * (n % cols) as f32, grid.y + ch * (n / cols) as f32 - off, cw, ch);
                     if tile.bottom() < grid.y || tile.y > grid.bottom() {
@@ -1083,12 +1108,14 @@ impl Launcher {
     }
 
     fn search(&mut self, ui: &Ui, r: Rect) {
-        let touch = ui.touch(id("search"), r);
-        ui::controls::tile(ui, r, r.h / 2.0, ui.ink.fill, 1.0);
-        ui.paint.icon(point(r.x + 28.0, r.center().y), Icon::Search, 21.0, ui.ink.second, touch.t);
-        let words = Rect::new(r.x + 52.0, r.y, r.w - 72.0, r.h);
-        self.field.mouse(ui, r, words, 17.0, Side::Left);
-        self.field.draw(ui, words, 17.0, Side::Left, "Search");
+        let find = ui::controls::finder(ui, id("search"), r, !self.field.words().is_empty(), false);
+        self.field.mouse(ui, find.field, find.words, 17.0, Side::Left);
+        self.field.draw(ui, find.words, 17.0, Side::Left, "Search");
+        if find.stop {
+            self.field.say("");
+            (self.query, self.page, self.pick) = (String::new(), 0, 0);
+            ui.go_on(true);
+        }
     }
 
     /// `part`: the list it stands in, as one app can stand in several.
@@ -1142,7 +1169,7 @@ impl Launcher {
         let buttons: Vec<usize> = (0..4).filter(|&i| c.foot[i]).collect();
         let shown = pages.min(12);
         let step = if shown > 8 && r.w < 560.0 { 13.0 } else { 18.0 };
-        let dots = if pages > 1 { step * shown as f32 } else { 0.0 };
+        let dots = ui::controls::dots(shown, step);
         // What the name may take beside the dots and the buttons.
         let free = r.w - 46.0 * buttons.len() as f32 - dots - 16.0;
         let mut me = false;
@@ -1155,8 +1182,8 @@ impl Launcher {
             let t = ui.touch(id("me"), at);
             me = t.clicked;
             left = at.right();
-            ui.paint.plate(at, at.h / 2.0, faded(ui.ink.hover, t.wash));
-            let round = Rect::around(point(r.x + 21.0, y), 36.0 - 2.0 * t.flex(), 36.0 - 2.0 * t.flex());
+            ui::controls::pressed(ui, id("me"), &t, at, white(0.0), 1.0);
+            let round = Rect::around(point(r.x + 21.0, y), 36.0, 36.0);
             if let Some((_, face)) = &self.face {
                 ui.paint.rounded(round, 18.0, 1.0, || ui.paint.image(round, face, 1.0));
                 // A dark picture would look like a hole in the glass.
@@ -1177,32 +1204,18 @@ impl Launcher {
         if pages > 1 {
             let right = r.right() - 46.0 * buttons.len() as f32;
             let middle = dots_middle(r.center().x, (left, right), dots);
-            let x = middle - step * (shown - 1) as f32 / 2.0;
             // The question takes their place where it needs it.
             if self.asks.is_none() || middle + dots / 2.0 < r.right() - 232.0 {
-                for p in 0..shown {
-                    let at = point(x + step * p as f32, y);
-                    let area = Rect::around(at, step, 30.0);
-                    let touch = ui.touch(id(("page", p)), area);
-                    if touch.clicked {
-                        self.page = p;
-                    }
-                    if p == 0 && !self.searching() {
-                        ui.hint(&touch, "Home", area);
-                    }
-                    ui.paint.disc(at, 3.5, ui.ink.third);
-                }
-                let along = turned.min((shown - 1) as f32);
-                let stretch = 14.0 * (along - along.round()).abs();
-                ui.paint.plate(Rect::around(point(x + step * along, y), 15.0 + stretch, 7.0), 3.5, ui.ink.text);
+                let first = if self.searching() { "" } else { "Home" };
+                self.page = ui::controls::pages(ui, id("page"), point(middle, y), shown, step, turned, first).unwrap_or(self.page);
             }
         }
 
         self.power(ui, r, &buttons).or(me.then_some(Go::Me))
     }
 
-    /// What ends the session asks first. A drop leaves the row where the click was and grows into
-    /// the word; the row draws together into the way back. On Cancel they run into one again.
+    /// What ends the session asks first. The button that was clicked fills with colour and spreads over the end of the
+    /// row; what is left of the row draws back into the way out.
     fn power(&mut self, ui: &Ui, r: Rect, buttons: &[usize]) -> Option<Go> {
         let icons = [(Icon::Gear, "Settings"), (Icon::Moon, "Sleep"), (Icon::Refresh, "Restart"), (Icon::Power, "Shut down")];
         let (step, round) = (46.0, r.h / 2.0);
@@ -1211,16 +1224,16 @@ impl Launcher {
         let cell = |i: usize| Rect::new(row.x + step * i as f32, r.y, step, r.h);
         let me = id("power");
         let open = self.asks.is_some();
-        let far = ui.spring(me, 0, if open { 1.0 } else { 0.0 }, if open { 0.36 } else { 0.4 }, if open { 0.74 } else { 0.86 });
+        let far = ui.spring(me, 0, if open { 1.0 } else { 0.0 }, 0.34, 0.9);
         let t = far.clamp(0.0, 1.0);
-        // How much of it is glass: it is a solid plate at both ends.
-        let lift = (4.0 * t * (1.0 - t) * 1.8).clamp(0.0, 1.0);
-        let mid = |a: f32, b: f32| a + (b - a) * far;
-        let between = |a: Rect, b: Rect| Rect::new(mid(a.x, b.x), mid(a.y, b.y), mid(a.w, b.w).max(1.0), mid(a.h, b.h).max(1.0));
-        let no = between(row, Rect::new(r.right() - 224.0, r.y, 92.0, r.h));
+        let mid = |a: f32, b: f32| a + (b - a) * t;
         // One that has no button here comes from the end of the row.
-        let from = buttons.iter().position(|&i| i == self.asked).map_or(point(r.right() - 23.0, r.center().y), |n| cell(n).center());
-        let yes = between(Rect::around(from, 38.0, 38.0), Rect::new(r.right() - 124.0, r.y, 124.0, r.h));
+        let from = buttons.iter().position(|&i| i == self.asked).map_or(Rect::new(r.right() - step, r.y, step, r.h), cell);
+        let to = Rect::new(r.right() - 124.0, r.y, 124.0, r.h);
+        let yes = Rect::new(mid(from.x, to.x), r.y, mid(from.w, to.w), r.h);
+        // It never touches the other: the row ends where that one begins, and a gap opens between them.
+        let no = Rect::new(mid(row.x, r.right() - 224.0), r.y, 0.0, r.h);
+        let no = Rect { w: (mid(row.right(), yes.x - 8.0 * t) - no.x).max(r.h * t), ..no };
         let mut go = None;
 
         // The words feel the pointer where they end up. The yes waits until its word can be read, so
@@ -1229,32 +1242,28 @@ impl Launcher {
             true => (ui.touch(id("power-no"), no), ui.touch(id("power-yes"), yes)),
             false => Default::default(),
         };
-        let (no, yes) = (no.grown(back.flex() * 2.5), yes.grown(on.flex() * 2.5));
-        if lift > 0.004 && !ui.asleep.get() && !ui.flat.get() {
-            let look = Recipe::lens(r.h, ui.tone(), lift);
-            let pane = Pane { look, opacity: landing(lift), other: Some((yes, yes.shorter() / 2.0)), melt: 9.0 * lift, ..Pane::new(no, no.shorter() / 2.0, ui.tone()) };
-            let _ = ui.board.pane(&pane);
-        }
+        let (no, yes) = (ui.give(id("power-no"), &back, no), ui.give(id("power-yes"), &on, yes));
         if wide == 0.0 && far < 0.004 && !open {
             return None;
         }
-        ui.paint.plate(no, round, faded(ui.ink.fill, 1.0 - 0.6 * lift));
+        ui.paint.plate(no, round, ui.ink.fill);
         ui.paint.plate(no, round, faded(ui.ink.hover, back.wash));
-        ui.paint.plate(yes, yes.shorter() / 2.0, faded(ui.ink.lit, t * 2.4));
-        ui.paint.plate(yes, yes.shorter() / 2.0, faded(white(0.14), on.wash));
+        ui.paint.plate(yes, yes.shorter() / 2.0, faded(ui.ink.lit, t * 3.0));
+        ui.paint.plate(yes, yes.shorter() / 2.0, faded(white(0.1), on.wash));
+        ui.shine(id("power-shine"), if open { yes } else { no }, round);
 
         for (n, &i) in buttons.iter().enumerate() {
             let (icon, name) = icons[i];
             let chosen = i == self.asked;
-            let at = if chosen && t > 0.0 { yes.center() } else { point(no.x + no.w * (n as f32 + 0.5) / buttons.len() as f32, no.center().y) };
-            let seen = 1.0 - t * if chosen { 1.9 } else { 2.6 };
+            let at = if chosen { yes.center() } else { cell(n).center() };
+            let seen = 1.0 - t * if chosen { 2.2 } else { 3.6 };
             let touch = if open { Default::default() } else { ui.touch(id(("power", i)), cell(n)) };
             if !open {
                 ui.hint(&touch, name, cell(n));
-                ui.paint.disc(at, 19.0 + touch.flex() * 2.0, faded(if ui.white() { white(0.16) } else { white(0.8) }, touch.wash * seen));
+                ui::controls::pressed(ui, id(("power", i)), &touch, Rect::around(at, 38.0, 38.0), white(0.0), seen);
             }
             if seen > 0.0 {
-                ui.paint.icon(at, icon, 19.0, faded(if chosen { mixed(ui.ink.text, ui.ink.on_lit, t * 3.0) } else { ui.ink.text }, seen), touch.t);
+                ui.paint.icon(at, icon, 19.0 * (0.7 + 0.3 * seen), faded(if chosen { mixed(ui.ink.text, ui.ink.on_lit, t * 3.0) } else { ui.ink.text }, seen), touch.t);
             }
             if touch.clicked && !self.hush {
                 if i == 0 { go = Some(Go::Settings) } else { (self.asks, self.asked) = (Some(i), i) }
@@ -1262,8 +1271,8 @@ impl Launcher {
         }
         let words = (t - 0.42) / 0.5;
         if words > 0.0 {
-            ui.paint.text(Rect::around(no.center(), 92.0, r.h), "Cancel", 15.0, Weight::Bold, Side::Middle, faded(ui.ink.text, words));
-            ui.paint.text(Rect::around(yes.center(), 124.0, r.h), icons[self.asked].1, 15.0, Weight::Bold, Side::Middle, faded(ui.ink.on_lit, words));
+            ui.paint.text(no, "Cancel", 15.0, Weight::Bold, Side::Middle, faded(ui.ink.text, words));
+            ui.paint.text(yes, icons[self.asked].1, 15.0, Weight::Bold, Side::Middle, faded(ui.ink.on_lit, words));
         }
         if back.clicked {
             self.asks = None;

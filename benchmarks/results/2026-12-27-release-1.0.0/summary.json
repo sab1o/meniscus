@@ -1,0 +1,1350 @@
+{
+ "bad": 0,
+ "wrong": [],
+ "copy": [
+  {
+   "workload": "small-5000",
+   "place": "same-drive",
+   "files": 5000,
+   "folders": 50,
+   "bytes": 163840000,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 712.94,
+      "least": 690.67,
+      "most": 998.24
+     },
+     "cpu_ms": 1843.8,
+     "peak_commit": 9981952,
+     "out_bytes": null,
+     "all_ms": [
+      707.63,
+      998.24,
+      796.19,
+      712.94,
+      690.67
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 8252,
+      "least": 8209.9,
+      "most": 8309.9
+     },
+     "cpu_ms": 7406.3,
+     "peak_commit": 9863168,
+     "out_bytes": null,
+     "all_ms": [
+      8309.9,
+      8252,
+      8209.9,
+      8281.9,
+      8228
+     ],
+     "times_ours": 11.575
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1061.8,
+      "least": 1033.3,
+      "most": 1097.3
+     },
+     "cpu_ms": 2906.3,
+     "peak_commit": 7049216,
+     "out_bytes": null,
+     "all_ms": [
+      1033.3,
+      1037,
+      1097.3,
+      1065.2,
+      1061.8
+     ],
+     "times_ours": 1.4894
+    }
+   ]
+  },
+  {
+   "workload": "small-10000",
+   "place": "same-drive",
+   "files": 10000,
+   "folders": 100,
+   "bytes": 40960000,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1447.5,
+      "least": 1416.6,
+      "most": 1483.6
+     },
+     "cpu_ms": 3953.1,
+     "peak_commit": 13221888,
+     "out_bytes": null,
+     "all_ms": [
+      1431.7,
+      1447.5,
+      1416.6,
+      1455.7,
+      1483.6
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 16175,
+      "least": 16132,
+      "most": 16246
+     },
+     "cpu_ms": 14594,
+     "peak_commit": 12107776,
+     "out_bytes": null,
+     "all_ms": [
+      16166,
+      16246,
+      16175,
+      16228,
+      16132
+     ],
+     "times_ours": 11.174
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2099.9,
+      "least": 2044.9,
+      "most": 2150.9
+     },
+     "cpu_ms": 5890.6,
+     "peak_commit": 9932800,
+     "out_bytes": null,
+     "all_ms": [
+      2044.9,
+      2099.9,
+      2073.2,
+      2150.9,
+      2127.5
+     ],
+     "times_ours": 1.4507
+    }
+   ]
+  },
+  {
+   "workload": "one-large",
+   "place": "same-drive",
+   "files": 1,
+   "folders": 0,
+   "bytes": 1073741824,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 252.33,
+      "least": 248.71,
+      "most": 254.66
+     },
+     "cpu_ms": 156.25,
+     "peak_commit": 4939776,
+     "out_bytes": null,
+     "all_ms": [
+      252.33,
+      253.04,
+      254.66,
+      248.71,
+      251.67
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "windows-shell",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 314.19,
+      "least": 308.93,
+      "most": 316.72
+     },
+     "cpu_ms": 218.75,
+     "peak_commit": 6438912,
+     "out_bytes": null,
+     "all_ms": [
+      316.72,
+      314.19,
+      316.71,
+      310.61,
+      308.93
+     ],
+     "times_ours": 1.2452
+    },
+    {
+     "way": "robocopy-mt16",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 270.94,
+      "least": 264.98,
+      "most": 348.17
+     },
+     "cpu_ms": 140.63,
+     "peak_commit": 3145728,
+     "out_bytes": null,
+     "all_ms": [
+      270.94,
+      269.51,
+      271.02,
+      348.17,
+      264.98
+     ],
+     "times_ours": 1.0738
+    }
+   ]
+  }
+ ],
+ "pack": [
+  {
+   "workload": "small-5000",
+   "place": "same-drive",
+   "files": 5000,
+   "folders": 50,
+   "bytes": 163840000,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 174.44,
+      "least": 170.48,
+      "most": 210.27
+     },
+     "cpu_ms": 1234.4,
+     "peak_commit": 26132480,
+     "out_bytes": 58780027,
+     "all_ms": [
+      170.48,
+      174.44,
+      171.99,
+      210.27,
+      189.49
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 4648.1,
+      "least": 4598.1,
+      "most": 4668
+     },
+     "cpu_ms": 4484.4,
+     "peak_commit": 4157440,
+     "out_bytes": 54479661,
+     "all_ms": [
+      4668,
+      4653.9,
+      4598.1,
+      4642.2,
+      4648.1
+     ],
+     "times_ours": 26.646
+    },
+    {
+     "way": "compress-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 7868.8,
+      "least": 7847.2,
+      "most": 7903
+     },
+     "cpu_ms": 7765.6,
+     "peak_commit": 376696832,
+     "out_bytes": 54111527,
+     "all_ms": [
+      7868.8,
+      7903,
+      7854.3,
+      7847.2,
+      7869.7
+     ],
+     "times_ours": 45.11
+    },
+    {
+     "way": "tar-level1",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1272.7,
+      "least": 1237.7,
+      "most": 1282
+     },
+     "cpu_ms": 1250,
+     "peak_commit": 4153344,
+     "out_bytes": 59176988,
+     "all_ms": [
+      1281,
+      1237.7,
+      1270.2,
+      1282,
+      1272.7
+     ],
+     "times_ours": 7.296
+    },
+    {
+     "way": "compress-archive-fastest",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 4515.6,
+      "least": 4498.5,
+      "most": 4568.4
+     },
+     "cpu_ms": 4593.8,
+     "peak_commit": 375156736,
+     "out_bytes": 63058038,
+     "all_ms": [
+      4514.9,
+      4498.5,
+      4520.7,
+      4568.4,
+      4515.6
+     ],
+     "times_ours": 25.886
+    },
+    {
+     "way": "7-zip",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1855.5,
+      "least": 1838.2,
+      "most": 1872.3
+     },
+     "cpu_ms": 13219,
+     "peak_commit": 569614336,
+     "out_bytes": 52623360,
+     "all_ms": [
+      1838.2,
+      1841.4,
+      1872.3,
+      1868.5,
+      1855.5
+     ],
+     "times_ours": 10.637
+    },
+    {
+     "way": "7-zip-fastest",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 407.75,
+      "least": 399.74,
+      "most": 443.82
+     },
+     "cpu_ms": 2453.1,
+     "peak_commit": 568561664,
+     "out_bytes": 58490477,
+     "all_ms": [
+      412.42,
+      443.82,
+      399.74,
+      403.75,
+      407.75
+     ],
+     "times_ours": 2.3375
+    }
+   ]
+  }
+ ],
+ "unpack": [
+  {
+   "workload": "small-5000",
+   "place": "same-drive",
+   "files": 5000,
+   "folders": 50,
+   "bytes": 163840000,
+   "archive_bytes": 54479661,
+   "ways": [
+    {
+     "way": "meniscus",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 3025.4,
+      "least": 2541.6,
+      "most": 3134.1
+     },
+     "cpu_ms": 1968.8,
+     "peak_commit": 10084352,
+     "out_bytes": null,
+     "all_ms": [
+      2541.6,
+      3134.1,
+      3025.4,
+      3060.7,
+      2583
+     ],
+     "times_ours": 1
+    },
+    {
+     "way": "meniscus-marked",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 3817.2,
+      "least": 3502,
+      "most": 3920.4
+     },
+     "cpu_ms": 3578.1,
+     "peak_commit": 10747904,
+     "out_bytes": null,
+     "all_ms": [
+      3502,
+      3678.3,
+      3817.2,
+      3920.4,
+      3819.5
+     ],
+     "times_ours": 1.2617
+    },
+    {
+     "way": "tar",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 1397.1,
+      "least": 1303.1,
+      "most": 1426.8
+     },
+     "cpu_ms": 1281.3,
+     "peak_commit": 4481024,
+     "out_bytes": null,
+     "all_ms": [
+      1426.8,
+      1367.7,
+      1397.1,
+      1303.1,
+      1407.3
+     ],
+     "times_ours": 0.46179
+    },
+    {
+     "way": "expand-archive",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 6072.2,
+      "least": 6047,
+      "most": 6678.4
+     },
+     "cpu_ms": 6093.8,
+     "peak_commit": 157585408,
+     "out_bytes": null,
+     "all_ms": [
+      6072.2,
+      6047,
+      6096.8,
+      6678.4,
+      6066.5
+     ],
+     "times_ours": 2.0071
+    },
+    {
+     "way": "windows-zip-folder",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 16787,
+      "least": 16740,
+      "most": 16897
+     },
+     "cpu_ms": 15422,
+     "peak_commit": 12914688,
+     "out_bytes": null,
+     "all_ms": [
+      16740,
+      16897,
+      16787,
+      16762,
+      16791
+     ],
+     "times_ours": 5.5488
+    },
+    {
+     "way": "7-zip",
+     "went_wrong": 0,
+     "ms": {
+      "runs": 5,
+      "median": 2455.2,
+      "least": 2354.8,
+      "most": 2478.2
+     },
+     "cpu_ms": 2218.8,
+     "peak_commit": 6811648,
+     "out_bytes": null,
+     "all_ms": [
+      2478.2,
+      2463,
+      2354.8,
+      2455.2,
+      2388.1
+     ],
+     "times_ours": 0.81152
+    }
+   ]
+  }
+ ],
+ "search": [
+  {
+   "drive": "made",
+   "index": {
+    "kind": "index",
+    "drive": "made",
+    "names": 2400000,
+    "folders": 300000,
+    "files": 2100000,
+    "bytes": 91321708,
+    "seed": 7,
+    "questions": 30
+   },
+   "checked": true,
+   "build_ms": null,
+   "open_first_ms": {
+    "runs": 1,
+    "median": 3.2029,
+    "least": 3.2029,
+    "most": 3.2029
+   },
+   "open_again_ms": {
+    "runs": 10,
+    "median": 2.213,
+    "least": 2.1674,
+    "most": 2.2423
+   },
+   "first_ms": {
+    "runs": 30,
+    "median": 2.0724,
+    "least": 1.3872,
+    "most": 6.5401,
+    "p95": 5.8431
+   },
+   "ms": {
+    "runs": 600,
+    "median": 2.0727,
+    "least": 1.1768,
+    "most": 6.3011,
+    "p95": 5.0094,
+    "p99": 5.7879
+   },
+   "only_told": false,
+   "refresh_ms": {
+    "runs": 600,
+    "median": 0,
+    "least": 0,
+    "most": 0.0002,
+    "p95": 0.0001,
+    "p99": 0.0001
+   },
+   "kinds": [
+    {
+     "sort": "nothing",
+     "ms": {
+      "runs": 60,
+      "median": 2.0597,
+      "least": 1.8356,
+      "most": 5.0792,
+      "p95": 4.9413
+     }
+    },
+    {
+     "sort": "mistake",
+     "ms": {
+      "runs": 60,
+      "median": 2.229,
+      "least": 1.933,
+      "most": 6.3011,
+      "p95": 5.8722
+     }
+    },
+    {
+     "sort": "several words",
+     "ms": {
+      "runs": 100,
+      "median": 4.0558,
+      "least": 3.2303,
+      "most": 5.573,
+      "p95": 4.7341,
+      "p99": 5.1639
+     }
+    },
+    {
+     "sort": "three letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.7101,
+      "least": 1.4663,
+      "most": 2.3283,
+      "p95": 1.9759
+     }
+    },
+    {
+     "sort": "two letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.8579,
+      "least": 1.4136,
+      "most": 2.22,
+      "p95": 2.071
+     }
+    },
+    {
+     "sort": "rare word",
+     "ms": {
+      "runs": 40,
+      "median": 2.0759,
+      "least": 1.7737,
+      "most": 2.3847,
+      "p95": 2.3329
+     }
+    },
+    {
+     "sort": "less common word",
+     "ms": {
+      "runs": 60,
+      "median": 1.5119,
+      "least": 1.1768,
+      "most": 2.2183,
+      "p95": 1.8722
+     }
+    },
+    {
+     "sort": "common word",
+     "ms": {
+      "runs": 80,
+      "median": 1.6224,
+      "least": 1.3517,
+      "most": 1.9997,
+      "p95": 1.8615
+     }
+    },
+    {
+     "sort": "one letter",
+     "ms": {
+      "runs": 40,
+      "median": 4.8415,
+      "least": 4.4022,
+      "most": 5.2168,
+      "p95": 5.1109
+     }
+    },
+    {
+     "sort": "ending",
+     "ms": {
+      "runs": 60,
+      "median": 2.3659,
+      "least": 1.6079,
+      "most": 3.7588,
+      "p95": 3.1411
+     }
+    },
+    {
+     "sort": "whole name",
+     "ms": {
+      "runs": 20,
+      "median": 2.2233,
+      "least": 2.0364,
+      "most": 2.6219,
+      "p95": 2.5415
+     }
+    }
+   ]
+  },
+  {
+   "drive": "real",
+   "index": {
+    "kind": "index",
+    "drive": "real",
+    "names": 2494535,
+    "folders": 273460,
+    "files": 2221075,
+    "bytes": 117073012,
+    "drives": 1,
+    "questions": 30
+   },
+   "checked": null,
+   "build_ms": {
+    "runs": 5,
+    "median": 3378.4,
+    "least": 3024.3,
+    "most": 4823.4
+   },
+   "open_first_ms": {
+    "runs": 1,
+    "median": 4.4003,
+    "least": 4.4003,
+    "most": 4.4003
+   },
+   "open_again_ms": null,
+   "first_ms": {
+    "runs": 30,
+    "median": 2.6689,
+    "least": 0.8622,
+    "most": 8.2483,
+    "p95": 4.8816
+   },
+   "ms": {
+    "runs": 600,
+    "median": 2.5838,
+    "least": 0.7981,
+    "most": 20.507,
+    "p95": 4.1708,
+    "p99": 4.5818
+   },
+   "only_told": false,
+   "refresh_ms": {
+    "runs": 600,
+    "median": 0.0438,
+    "least": 0.0086,
+    "most": 0.1035,
+    "p95": 0.0711,
+    "p99": 0.0842
+   },
+   "dir": {
+    "words": [
+     "readme",
+     "invoice",
+     "screenshot"
+    ],
+    "ms": {
+     "runs": 6,
+     "median": 17039,
+     "least": 16995,
+     "most": 17249
+    },
+    "ours": {
+     "runs": 60,
+     "median": 1.1633,
+     "least": 0.7981,
+     "most": 1.5743,
+     "p95": 1.5245
+    }
+   },
+   "kinds": [
+    {
+     "sort": "nothing",
+     "ms": {
+      "runs": 60,
+      "median": 2.6902,
+      "least": 2.4209,
+      "most": 4.2857,
+      "p95": 3.7998
+     }
+    },
+    {
+     "sort": "mistake",
+     "ms": {
+      "runs": 60,
+      "median": 3.3834,
+      "least": 2.7461,
+      "most": 5.4988,
+      "p95": 4.5385
+     }
+    },
+    {
+     "sort": "several words",
+     "ms": {
+      "runs": 100,
+      "median": 3.4337,
+      "least": 2.5126,
+      "most": 5.0176,
+      "p95": 4.2196,
+      "p99": 4.879
+     }
+    },
+    {
+     "sort": "three letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.6009,
+      "least": 1.2518,
+      "most": 2.3704,
+      "p95": 1.8498
+     }
+    },
+    {
+     "sort": "two letters",
+     "ms": {
+      "runs": 40,
+      "median": 1.9269,
+      "least": 1.6083,
+      "most": 2.8055,
+      "p95": 2.3511
+     }
+    },
+    {
+     "sort": "rare word",
+     "ms": {
+      "runs": 40,
+      "median": 2.9157,
+      "least": 2.5565,
+      "most": 3.5116,
+      "p95": 3.1793
+     }
+    },
+    {
+     "sort": "less common word",
+     "ms": {
+      "runs": 60,
+      "median": 1.1164,
+      "least": 0.7981,
+      "most": 1.6345,
+      "p95": 1.4802
+     }
+    },
+    {
+     "sort": "common word",
+     "ms": {
+      "runs": 80,
+      "median": 1.384,
+      "least": 1.0376,
+      "most": 1.873,
+      "p95": 1.7715
+     }
+    },
+    {
+     "sort": "one letter",
+     "ms": {
+      "runs": 40,
+      "median": 3.2391,
+      "least": 2.7602,
+      "most": 20.507,
+      "p95": 4.1179
+     }
+    },
+    {
+     "sort": "ending",
+     "ms": {
+      "runs": 60,
+      "median": 1.8901,
+      "least": 0.9336,
+      "most": 2.8354,
+      "p95": 2.5315
+     }
+    },
+    {
+     "sort": "whole name",
+     "ms": {
+      "runs": 20,
+      "median": 2.7879,
+      "least": 2.6566,
+      "most": 3.0389,
+      "p95": 2.883
+     }
+    }
+   ]
+  }
+ ],
+ "folders": [
+  {
+   "workload": "1000 files",
+   "way": "waiting",
+   "went_wrong": 0,
+   "look_ms": 6.04,
+   "steps": {
+    "started": {
+     "runs": 5,
+     "median": 2.11,
+     "least": 1.88,
+     "most": 2.34
+    },
+    "taken": {
+     "runs": 5,
+     "median": 17.1,
+     "least": 16.66,
+     "most": 17.49
+    },
+    "window": {
+     "runs": 5,
+     "median": 19.95,
+     "least": 17.52,
+     "most": 20.09
+    },
+    "visible": {
+     "runs": 5,
+     "median": 30.91,
+     "least": 29.23,
+     "most": 33.84
+    },
+    "answers": {
+     "runs": 5,
+     "median": 45.93,
+     "least": 45.25,
+     "most": 49.97
+    },
+    "first": {
+     "runs": 5,
+     "median": 98.98,
+     "least": 98.59,
+     "most": 106.29
+    },
+    "names": {
+     "runs": 5,
+     "median": 238.81,
+     "least": 236.16,
+     "most": 245.62
+    },
+    "opaque": {
+     "runs": 5,
+     "median": 45.94,
+     "least": 45.25,
+     "most": 49.97
+    },
+    "still": {
+     "runs": 5,
+     "median": 288.16,
+     "least": 280.48,
+     "most": 306.63
+    }
+   }
+  },
+  {
+   "workload": "1000 files",
+   "way": "from scratch",
+   "went_wrong": 0,
+   "look_ms": 6.13,
+   "steps": {
+    "started": {
+     "runs": 5,
+     "median": 1.96,
+     "least": 1.78,
+     "most": 2.2
+    },
+    "window": {
+     "runs": 5,
+     "median": 19.73,
+     "least": 19.65,
+     "most": 19.85
+    },
+    "visible": {
+     "runs": 5,
+     "median": 39.28,
+     "least": 39.21,
+     "most": 60.19
+    },
+    "answers": {
+     "runs": 5,
+     "median": 53.87,
+     "least": 52.73,
+     "most": 74.71
+    },
+    "first": {
+     "runs": 5,
+     "median": 113.37,
+     "least": 109.71,
+     "most": 132.86
+    },
+    "names": {
+     "runs": 5,
+     "median": 252.49,
+     "least": 248.27,
+     "most": 272.06
+    },
+    "opaque": {
+     "runs": 5,
+     "median": 53.87,
+     "least": 52.73,
+     "most": 74.71
+    },
+    "still": {
+     "runs": 5,
+     "median": 293.92,
+     "least": 287.95,
+     "most": 320.95
+    }
+   }
+  },
+  {
+   "workload": "1000 files",
+   "way": "waiting, pointer near",
+   "went_wrong": 0,
+   "look_ms": 6.09,
+   "steps": {
+    "started": {
+     "runs": 5,
+     "median": 1.94,
+     "least": 1.89,
+     "most": 2.08
+    },
+    "taken": {
+     "runs": 5,
+     "median": 16.74,
+     "least": 16.65,
+     "most": 16.89
+    },
+    "window": {
+     "runs": 5,
+     "median": 16.85,
+     "least": 16.74,
+     "most": 16.92
+    },
+    "visible": {
+     "runs": 5,
+     "median": 28.77,
+     "least": 28.66,
+     "most": 28.99
+    },
+    "answers": {
+     "runs": 5,
+     "median": 43.05,
+     "least": 41.39,
+     "most": 44.33
+    },
+    "first": {
+     "runs": 5,
+     "median": 101.42,
+     "least": 95.72,
+     "most": 120.58
+    },
+    "names": {
+     "runs": 5,
+     "median": 241.88,
+     "least": 232.39,
+     "most": 242.34
+    },
+    "opaque": {
+     "runs": 5,
+     "median": 43.05,
+     "least": 41.4,
+     "most": 44.33
+    },
+    "still": {
+     "runs": 5,
+     "median": 283.49,
+     "least": 280.85,
+     "most": 308.25
+    }
+   }
+  },
+  {
+   "workload": "100000 files",
+   "way": "waiting",
+   "went_wrong": 0,
+   "look_ms": 6.07,
+   "steps": {
+    "started": {
+     "runs": 5,
+     "median": 2,
+     "least": 1.6,
+     "most": 2.14
+    },
+    "taken": {
+     "runs": 5,
+     "median": 17.05,
+     "least": 16.56,
+     "most": 18.1
+    },
+    "window": {
+     "runs": 5,
+     "median": 18.63,
+     "least": 16.59,
+     "most": 20.06
+    },
+    "visible": {
+     "runs": 5,
+     "median": 49.98,
+     "least": 49.6,
+     "most": 50.11
+    },
+    "answers": {
+     "runs": 5,
+     "median": 66.06,
+     "least": 62.48,
+     "most": 77.58
+    },
+    "first": {
+     "runs": 5,
+     "median": 126.64,
+     "least": 124.04,
+     "most": 132.38
+    },
+    "names": {
+     "runs": 5,
+     "median": 263.84,
+     "least": 259.3,
+     "most": 266.57
+    },
+    "opaque": {
+     "runs": 5,
+     "median": 66.06,
+     "least": 62.48,
+     "most": 77.67
+    },
+    "still": {
+     "runs": 5,
+     "median": 304.42,
+     "least": 303.44,
+     "most": 305.99
+    }
+   }
+  },
+  {
+   "workload": "100000 files",
+   "way": "from scratch",
+   "went_wrong": 0,
+   "look_ms": 6.12,
+   "steps": {
+    "started": {
+     "runs": 5,
+     "median": 2.01,
+     "least": 1.82,
+     "most": 2.22
+    },
+    "window": {
+     "runs": 5,
+     "median": 19.81,
+     "least": 19.76,
+     "most": 20.21
+    },
+    "visible": {
+     "runs": 5,
+     "median": 53.21,
+     "least": 52.82,
+     "most": 53.26
+    },
+    "answers": {
+     "runs": 5,
+     "median": 74.53,
+     "least": 69.54,
+     "most": 79.21
+    },
+    "first": {
+     "runs": 5,
+     "median": 129.61,
+     "least": 123.85,
+     "most": 129.93
+    },
+    "names": {
+     "runs": 5,
+     "median": 263.11,
+     "least": 262.71,
+     "most": 264.22
+    },
+    "opaque": {
+     "runs": 5,
+     "median": 74.53,
+     "least": 69.55,
+     "most": 79.21
+    },
+    "still": {
+     "runs": 5,
+     "median": 311.55,
+     "least": 308.61,
+     "most": 312.99
+    }
+   }
+  },
+  {
+   "workload": "100000 files",
+   "way": "waiting, pointer near",
+   "went_wrong": 0,
+   "look_ms": 6.08,
+   "steps": {
+    "started": {
+     "runs": 5,
+     "median": 1.89,
+     "least": 1.63,
+     "most": 2.24
+    },
+    "taken": {
+     "runs": 5,
+     "median": 16.79,
+     "least": 14.72,
+     "most": 17.25
+    },
+    "window": {
+     "runs": 5,
+     "median": 16.81,
+     "least": 14.73,
+     "most": 17.26
+    },
+    "visible": {
+     "runs": 5,
+     "median": 69.22,
+     "least": 68.91,
+     "most": 73.46
+    },
+    "answers": {
+     "runs": 5,
+     "median": 84.68,
+     "least": 82.73,
+     "most": 100.97
+    },
+    "first": {
+     "runs": 5,
+     "median": 146.84,
+     "least": 143.9,
+     "most": 168.96
+    },
+    "names": {
+     "runs": 5,
+     "median": 282.54,
+     "least": 281.78,
+     "most": 287.54
+    },
+    "opaque": {
+     "runs": 5,
+     "median": 84.68,
+     "least": 82.73,
+     "most": 100.97
+    },
+    "still": {
+     "runs": 5,
+     "median": 503.9,
+     "least": 501.43,
+     "most": 507.73
+    }
+   }
+  }
+ ],
+ "memory": [
+  {
+   "phase": "as it was found",
+   "looks": 3,
+   "parts": [
+    {
+     "part": "watchdog",
+     "count": 1,
+     "private_working_set": 745472,
+     "private_commit": 4591616,
+     "gpu_dedicated": 0,
+     "gpu_shared": 0,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "dock and desktop",
+     "count": 1,
+     "private_working_set": 6008832,
+     "private_commit": 110456832,
+     "gpu_dedicated": 37167104,
+     "gpu_shared": 7409664,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "files, waiting",
+     "count": 1,
+     "private_working_set": 356352,
+     "private_commit": 6238208,
+     "gpu_dedicated": 0,
+     "gpu_shared": 0,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "Windows' compositor (dwm)",
+     "count": 1,
+     "private_working_set": 47476736,
+     "private_commit": 220901376,
+     "gpu_dedicated": 2699882496,
+     "gpu_shared": 18714624,
+     "cpu_percent_of_one_core": null,
+     "gpu_percent": null
+    }
+   ],
+   "together": {
+    "private_working_set": 7110656,
+    "private_commit": 121286656,
+    "gpu_dedicated": 37167104,
+    "gpu_shared": 7409664,
+    "cpu_percent_of_one_core": 0,
+    "gpu_percent": 0
+   }
+  },
+  {
+   "phase": "three windows of files open",
+   "looks": 3,
+   "parts": [
+    {
+     "part": "watchdog",
+     "count": 1,
+     "private_working_set": 745472,
+     "private_commit": 4591616,
+     "gpu_dedicated": 0,
+     "gpu_shared": 0,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "dock and desktop",
+     "count": 1,
+     "private_working_set": 7778304,
+     "private_commit": 110411776,
+     "gpu_dedicated": 37167104,
+     "gpu_shared": 7065600,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "files, open",
+     "count": 1,
+     "private_working_set": 1814528,
+     "private_commit": 75202560,
+     "gpu_dedicated": 33943552,
+     "gpu_shared": 2297856,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "files, waiting",
+     "count": 1,
+     "private_working_set": 352256,
+     "private_commit": 6238208,
+     "gpu_dedicated": 0,
+     "gpu_shared": 0,
+     "cpu_percent_of_one_core": 0,
+     "gpu_percent": 0
+    },
+    {
+     "part": "Windows' compositor (dwm)",
+     "count": 1,
+     "private_working_set": 47620096,
+     "private_commit": 221192192,
+     "gpu_dedicated": 2723422208,
+     "gpu_shared": 18472960,
+     "cpu_percent_of_one_core": null,
+     "gpu_percent": null
+    }
+   ],
+   "together": {
+    "private_working_set": 10690560,
+    "private_commit": 196444160,
+    "gpu_dedicated": 71110656,
+    "gpu_shared": 9363456,
+    "cpu_percent_of_one_core": 0,
+    "gpu_percent": 0
+   }
+  }
+ ]
+}

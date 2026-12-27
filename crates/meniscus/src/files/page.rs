@@ -20,7 +20,6 @@ use crate::job::Job;
 use crate::tabs;
 use render::Device;
 use render::glass::board::{Pane, Print};
-use render::glass::recipe::Recipe;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
@@ -63,6 +62,8 @@ const PART: f32 = 52.0;
 const CLOSE: f32 = 38.0;
 pub const PAD: f32 = 22.0;
 const ITEM: f32 = 40.0;
+/// A drive, with how full it is.
+const DRIVE: f32 = 56.0;
 const TWICE: f32 = 0.45;
 /// Pictures kept on the graphics card.
 const FACES: usize = 420;
@@ -267,6 +268,8 @@ pub struct Files {
     line: Line,
     /// Where the path is, for the rows below it.
     bar: Rect,
+    /// The path as it was typed last: it fades once it is not any more.
+    typed: Field,
     query: String,
     /// The folder as it was before the words.
     left: Option<search::Left>,
@@ -649,6 +652,7 @@ impl Files {
             typing: None,
             line: Line::default(),
             bar: Rect::default(),
+            typed: Field::default(),
             query: String::new(),
             left: None,
             doomed: Vec::new(),
@@ -1834,7 +1838,7 @@ impl Files {
 
     /// `from`: the button it grows out of, or the `spot` that was clicked.
     fn menu_of(&mut self, from: Rect, rows: List<'static, Pick>) {
-        self.extra.close();
+        self.extra.leave();
         self.full = None;
         if rows.acts().any(|a| a.what == Pick::More && a.on) {
             self.asks += 1;
@@ -1984,7 +1988,7 @@ impl Files {
         let (l, t) = (mix(p.from.x, full.x), mix(p.from.y, full.y));
         let r = Rect::new(l, t, mix(p.from.right(), full.right()) - l, mix(p.from.bottom(), full.bottom()) - t);
         let round = 28.0_f32.min(r.shorter() / 2.0);
-        let _ = ui.board.pane(&Pane { look: Recipe::panel(ui.tone()), opacity: seen, ..Pane::new(r, round, ui.tone()) });
+        let _ = ui.board.pane(&Pane { opacity: seen, ..Pane::new(r, round, ui.tone()) });
         let (mut open, mut close) = (false, false);
         ui.paint.rounded(r, round, seen, || {
             let body = Rect::new(r.x + 10.0, r.y + BAR, r.w - 20.0, r.h - BAR - 10.0);
@@ -2026,11 +2030,9 @@ impl Files {
             ui.paint.text(head, row.name(), 17.0, Weight::Bold, Side::Left, ui.ink.text);
             ui.paint.text(Rect { y: head.y + 22.0, h: 20.0, ..head }, &look::facts(&row, p.holds), 13.0, Weight::Regular, Side::Left, ui.ink.second);
             for (n, (icon, name)) in [(Icon::Open, "Open"), (Icon::Close, "Close")].into_iter().enumerate() {
-                let at = point(r.right() - 74.0 + 42.0 * n as f32, r.y + BAR / 2.0);
-                let spot = Rect::around(at, 38.0, 38.0);
+                let spot = Rect::around(point(r.right() - 74.0 + 42.0 * n as f32, r.y + BAR / 2.0), 36.0, 36.0);
                 let t = if p.open { ui.touch(id(("files-look", n)), spot) } else { Default::default() };
-                ui.paint.disc(at, 19.0 + 2.0 * t.flex(), faded(ui.ink.hover, 0.6 + t.wash));
-                ui.paint.icon(at, icon, 18.0, ui.ink.text, t.t);
+                ui::controls::knob(ui, id(("files-look", n)), &t, spot, (icon, if n == 0 { 18.0 } else { 14.0 }), ui.ink.fill, 1.0);
                 ui.hint(&t, name, spot);
                 if t.clicked {
                     if n == 0 { open = true } else { close = true }
@@ -2341,6 +2343,13 @@ impl Files {
     fn search(&mut self) {
         let n = self.query.chars().count();
         self.typing = Some((Typing::Search, Field::new(&self.query, n)));
+    }
+
+    /// Done with typing a path or what to look for, and nothing comes of it.
+    pub fn unfocus(&mut self) {
+        if matches!(self.typing, Some((Typing::Path | Typing::Search, _))) {
+            self.typing = None;
+        }
     }
 
     fn type_path(&mut self) {
@@ -2944,7 +2953,9 @@ impl Files {
         let a = self.area();
         let top = self.top() + self.split_head();
         let r = Rect::new(a.x + PAD, top + 2.0, a.w - 2.0 * PAD, HEAD);
-        crate::settings::veil(&self.ui, Rect::new(a.x, top, a.w, HEAD + 26.0), faded(self.ui.ink.page, (off / 20.0).clamp(0.0, 1.0)));
+        // From where the ground of the toolbar begins to fade: between the two the rows would show.
+        let from = self.top() - 12.0;
+        crate::settings::veil(&self.ui, Rect::new(a.x, from, a.w, top + HEAD + 26.0 - from), faded(self.ui.ink.page, (off / 20.0).clamp(0.0, 1.0)));
         if self.inside() {
             let ink = self.ui.ink.second;
             self.ui.paint.text(Rect::new(r.x + 14.0, r.y, r.w * 0.34, r.h), "Name", 13.0, Weight::Bold, Side::Left, ink);
@@ -2980,7 +2991,7 @@ impl Files {
         let y = ROW;
         // Back and on again.
         let nav = Rect::new(a.x + PAD, y, 88.0, 44.0);
-        match bar(&self.ui, "files-nav", nav, &[Icon::Left, Icon::Right], None) {
+        match bar(&self.ui, "files-nav", nav, &[Icon::Left, Icon::Right]) {
             Some(Icon::Left) => self.step(true),
             Some(_) => self.step(false),
             None => {}
@@ -2990,7 +3001,7 @@ impl Files {
         let icons = if self.wish.is_some() { &icons[2..] } else { &icons[..] };
         let wide = 42.0 * icons.len() as f32;
         let win = Rect::new(b.right() - 14.0 - wide, 9.0, wide, 40.0);
-        match bar(&self.ui, "window", win, icons, Some(Icon::Close)) {
+        match bar(&self.ui, "window", win, icons) {
             Some(Icon::Min) => self.act.push(Do::Min),
             Some(Icon::Close) => self.act.push(Do::Close),
             Some(_) => self.act.push(Do::Max),
@@ -3036,32 +3047,37 @@ impl Files {
         // The search grows when it is used.
         let searching = self.typing.as_ref().is_some_and(|t| t.0 == Typing::Search) || !self.query.is_empty();
         let room = view.x - 34.0 - nav.right() - 12.0;
-        let wide = self.ui.spring(id("files-search"), 9, if searching { 240.0_f32.min(room * 0.5) } else { 44.0 }, 0.36, 0.8);
+        let opened = if searching { 292.0_f32.min(room * 0.5) } else { 44.0 };
+        let wide = self.ui.spring(id("files-search"), 9, opened, 0.3, 0.8);
         let s = Rect::new(view.x - 34.0 - wide, y, wide, 44.0);
-        let t = self.ui.touch(id("files-search"), s);
-        let _ = self.ui.board.pane(&Pane::new(s, 22.0, self.ui.tone()));
-        self.ui.paint.plate(s, 22.0, faded(self.ui.ink.hover, t.wash));
-        self.ui.paint.icon(point(s.x + 22.0, s.center().y), Icon::Search, 18.0, self.ui.ink.text, t.t);
+        let find = ui::controls::finder(&self.ui, id("files-search"), s, searching, true);
+        let (t, field, words) = (find.touch, find.field, find.words);
         if !searching {
             self.ui.hint(&t, "Search", s);
         }
-        let words = Rect::new(s.x + 40.0, s.y, (s.w - 54.0).max(0.0), s.h);
         if words.w > 30.0 {
             match &mut self.typing {
-                Some((Typing::Search, field)) => {
-                    field.mouse(&self.ui, s, words, 15.0, Side::Left);
-                    field.draw(&self.ui, words, 15.0, Side::Left, "Search");
+                Some((Typing::Search, typed)) => {
+                    typed.mouse(&self.ui, field, words, 15.0, Side::Left);
+                    typed.draw(&self.ui, words, 15.0, Side::Left, "Search");
                 }
                 _ => self.ui.paint.text(words, &self.query, 15.0, Weight::Medium, Side::Left, self.ui.ink.text),
             }
         }
-        if t.clicked && !self.typing.as_ref().is_some_and(|t| t.0 == Typing::Search) {
+        if find.stop {
+            self.typing = None;
+            if !self.query.is_empty() {
+                self.end_search();
+            }
+        } else if t.clicked && !self.typing.as_ref().is_some_and(|t| t.0 == Typing::Search) {
             self.search();
         }
         // Everything out of the archive on show.
         let mut end = s.x - 12.0;
+        // How much further that is once all has come to rest.
+        let mut more = wide - opened;
         // What the words are looked for in.
-        let choice = searching && self.searches_inside() && end - nav.right() > 300.0;
+        let choice = searching && self.searches_inside() && end + more - nav.right() > 300.0;
         let come = self.ui.spring(id("files-within-comes"), 0, if choice { 1.0 } else { 0.0 }, 0.24, 1.0).clamp(0.0, 1.0);
         if come > 0.01 && choice {
             let r = Rect::new(end - 168.0, y + 4.0, 168.0, 36.0);
@@ -3075,6 +3091,7 @@ impl Files {
                 self.searched();
             }
             end -= (r.w + 12.0) * come;
+            more -= (r.w + 12.0) * (1.0 - come);
         }
         if let Some((archive, _)) = self.archive.clone() {
             let w = self.ui.paint.width("Extract all", 15.0, Weight::Bold) + 40.0;
@@ -3098,8 +3115,9 @@ impl Files {
                 let w = self.ui.spring(key, 9, goal, 0.3, 0.86);
                 let r = Rect::new(end - w, y, w, 44.0);
                 let t = if live { self.ui.touch(key, r) } else { Default::default() };
-                let r = r.grown(t.flex() * 2.0);
-                let _ = self.ui.board.pane(&Pane::new(r, r.h / 2.0, self.ui.tone()));
+                let light = self.ui.light(key.with("light"), r);
+                let r = self.ui.give(key, &t, r);
+                let _ = self.ui.board.pane(&Pane { light, ..Pane::new(r, r.h / 2.0, self.ui.tone()) });
                 self.ui.paint.plate(r, r.h / 2.0, faded(self.ui.ink.hover, t.wash));
                 let ink = if !live { self.ui.ink.third } else if red { self.ui.ink.warn } else { self.ui.ink.text };
                 self.ui.paint.text(r, name, 15.0, Weight::Bold, Side::Middle, ink);
@@ -3109,7 +3127,8 @@ impl Files {
                 end -= w + 10.0;
             }
         }
-        self.crumbs(Rect::new(nav.right() + 12.0, y, (end - nav.right() - 12.0).max(60.0), 44.0));
+        let bar = Rect::new(nav.right() + 12.0, y, (end - nav.right() - 12.0).max(60.0), 44.0);
+        self.crumbs(bar, (bar.w + more).max(60.0));
         self.strip(Rect::new(a.x + PAD - 6.0, 11.0, win.x - a.x - PAD - 6.0, 36.0));
         if self.bare > 0 {
             return;
@@ -3177,7 +3196,7 @@ impl Files {
         let to = self.rows_at();
         let tall = if open { ui.spring_from(key, 1, to.h, to.h, 0.2, 0.9) } else { ui.spring_now(key, 1) };
         let r = Rect::new(to.x, to.y - 8.0 * (1.0 - seen), to.w, tall);
-        let _ = ui.board.pane(&Pane { look: Recipe::panel(ui.tone()), opacity: seen, ..Pane::new(r, 24.0, ui.tone()) });
+        let _ = ui.board.pane(&Pane { opacity: seen, ..Pane::new(r, 24.0, ui.tone()) });
         ui.asleep.set(!open);
         let mut go = None;
         ui.paint.clipped(r, || {
@@ -3201,41 +3220,83 @@ impl Files {
         }
     }
 
-    /// The path, a step at a time. The bare glass beside it lets one be typed.
-    fn crumbs(&mut self, r: Rect) {
+    /// The path, a step at a time. The bare glass beside it lets one be typed. `rests`: how wide it comes to be. The
+    /// steps are laid out for that at once and glide there: they do not change with each frame of the way.
+    fn crumbs(&mut self, r: Rect, rests: f32) {
         self.bar = r;
         let ui = &self.ui;
         let _ = ui.board.pane(&Pane::new(r, 22.0, ui.tone()));
-        if let Some((Typing::Path, field)) = &mut self.typing {
-            let words = Rect::new(r.x + 20.0, r.y, r.w - 40.0, r.h);
-            field.mouse(ui, r, words, 15.0, Side::Left);
-            field.draw(ui, words, 15.0, Side::Left, "A folder, a program or a command");
-            return;
+        let words = Rect::new(r.x + 20.0, r.y, r.w - 40.0, r.h);
+        let beside = ui.pointer.pressed && !ui.over(r) && self.listed().is_none_or(|l| !ui.over(l));
+        if beside && self.typing.as_ref().is_some_and(|t| t.0 == Typing::Path) {
+            self.typing = None;
         }
-        if self.bare > 0 {
-            return;
-        }
+        let typing = self.typing.as_ref().is_some_and(|t| t.0 == Typing::Path);
+        // The steps glide to where they stand in the path as it is typed, and turn into that on the way.
+        let k = ui.spring(id("crumbs typed"), 0, if typing { 1.0 } else { 0.0 }, 0.3, 1.0).clamp(0.0, 1.0);
+        let part = |a: f32, b: f32| ((k - a) / (b - a)).clamp(0.0, 1.0);
         let path = self.path();
+        // One that is too long to glide into waits until the steps are gone: no words over words.
+        let fits = ui.paint.width(&path, 15.0, Weight::Medium) <= words.w;
+        let (typed, stepped) = if fits { (part(0.35, 0.95), 1.0 - part(0.3, 0.8)) } else { (part(0.5, 1.0), 1.0 - part(0.0, 0.5)) };
+        if let Some((Typing::Path, field)) = &mut self.typing {
+            field.mouse(ui, r, words, 15.0, Side::Left);
+            self.typed = field.ghost();
+        }
+        if typed > 0.0 {
+            let draw = |f: &Field| f.draw(ui, words, 15.0, Side::Left, "A folder, a program or a command");
+            match &self.typing {
+                Some((Typing::Path, field)) if typed >= 1.0 => draw(field),
+                Some((Typing::Path, field)) => ui.paint.rounded(r, 22.0, typed, || draw(field)),
+                _ => ui.paint.rounded(r, 22.0, typed, || draw(&self.typed)),
+            }
+        }
+        if self.bare > 0 || stepped <= 0.0 {
+            return;
+        }
         let steps = steps(&path);
         let widths: Vec<f32> = steps.iter().map(|s| crumb(ui.paint.width(&s.1, 15.0, Weight::Medium))).collect();
-        let from = crumbs_from(&widths, r.w);
-        let (mut x, mut go, mut on, mut edit) = (r.x + 9.0, None, false, false);
-        for i in from..steps.len() {
-            let c = Rect::new(x, r.y + 6.0, widths[i].min(r.right() - 9.0 - x).max(0.0), r.h - 12.0);
-            let t = ui.touch(id(("crumb", i)), c);
-            // The folder one is in already: a click on it types, as beside it.
-            on |= (t.hover || t.held) && i + 1 != steps.len();
-            ui.paint.plate(c, 16.0, faded(ui.ink.hover, t.wash));
+        let from = crumbs_from(&widths, rests);
+        let gone: f32 = widths[..from].iter().map(|w| w + 16.0).sum();
+        // Another folder has its own: nothing glides from one to the next.
+        let off = ui.length(id(("crumbs off", &path)), 0, gone, 0.3, 1.0);
+        let (mut x, mut go, mut on, mut edit) = (r.x + 9.0 - off, None, false, false);
+        let inside = Rect::new(r.x + 9.0, r.y, r.w - 18.0, r.h);
+        let mut read = 0;
+        ui.paint.clipped(inside, || for i in 0..steps.len() {
             let last = i + 1 == steps.len();
-            ui.paint.text(Rect::new(c.x + 9.0, c.y, c.w - 18.0, c.h), &steps[i].1, 15.0, if last { Weight::Bold } else { Weight::Medium }, Side::Middle, if last { ui.ink.text } else { ui.ink.second });
+            let w = if last { widths[i].min(rests - 18.0 - (x + off - r.x - 9.0 - gone)).max(0.0) } else { widths[i] };
+            let c = Rect::new(x, r.y + 6.0, w, r.h - 12.0);
+            // The front ones dissolve on their way out.
+            let seen = (1.0 - (inside.x - x) / (0.6 * w).max(1.0)).clamp(0.0, 1.0) * stepped;
             x = c.right() + 16.0;
+            // Its own place in the path, if that is all on show.
+            let there = path.get(read..).and_then(|p| p.find(&steps[i].1)).map(|n| read + n);
+            if let Some(n) = there {
+                read = n + steps[i].1.len();
+            }
+            let c = match there.filter(|_| k > 0.0 && fits) {
+                Some(n) => c.shifted((words.x + ui.paint.width(&path[..n], 15.0, Weight::Medium) - c.x - 11.0) * k, 0.0),
+                None => c,
+            };
+            if seen <= 0.0 {
+                continue;
+            }
+            let t = ui.touch(id(("crumb", i)), if i >= from && !typing { c } else { Rect::default() });
+            // The folder one is in already: a click on it types, as beside it.
+            on |= (t.hover || t.held) && !last;
+            ui.paint.plate(c, 16.0, faded(ui.ink.hover, t.wash * seen));
+            ui.paint.text(Rect::new(c.x + 9.0, c.y, c.w - 18.0, c.h), &steps[i].1, 15.0, if last { Weight::Bold } else { Weight::Medium }, Side::Middle, faded(if last { ui.ink.text } else { ui.ink.second }, seen));
             if !last {
-                ui.paint.icon(point(c.right() + 8.0, c.center().y), Icon::Right, 10.0, ui.ink.third, 0.0);
+                ui.paint.icon(point(c.right() + 8.0, c.center().y), Icon::Right, 10.0, faded(ui.ink.third, seen), 0.0);
             }
             if t.clicked && !last {
                 go = Some(steps[i].0.clone());
             }
             edit |= t.clicked && last;
+        });
+        if typing {
+            return;
         }
         let rest = ui.touch(id("crumbs"), r);
         if let Some(to) = go {
@@ -3293,7 +3354,7 @@ impl Files {
         let off = ui.spring(id("files-side"), 2, self.side_off, 0.2, 1.0);
         let mut y = 72.0 - off;
         let mut add = |y: &mut f32, icon, name: &str, to: String, used: Option<f32>| {
-            let h = if used.is_some() { 66.0 } else { ITEM };
+            let h = if used.is_some() { DRIVE } else { ITEM };
             spots.push((Rect::new(14.0, *y, SIDE - 28.0, h), icon, name.to_string(), to, used));
             *y += h;
         };
@@ -3400,16 +3461,15 @@ impl Files {
             }
             let aimed = ui.spring(id(("place", i)), 7, if self.over.is_some_and(|p| p.x < SIDE) && self.aimed.as_ref() == Some(to) { 1.0 } else { 0.0 }, 0.18, 1.0);
             ui.paint.plate(apart(*a), 18.0, faded(ui.ink.accent, 0.35 * aimed));
-            let lift = if used.is_some() { -17.0 } else { 0.0 };
+            let (lift, size) = if used.is_some() { (-12.0, 14.0) } else { (0.0, 15.5) };
             ui.paint.icon(point(a.x + 24.0, a.center().y), *icon, 19.0 - t.flex(), ui.ink.accent, t.t);
-            ui.paint.text(Rect::new(a.x + 46.0, a.y + lift, a.w - 58.0, a.h), name, 15.5, Weight::Regular, Side::Left, ui.ink.text);
+            ui.paint.text(Rect::new(a.x + 46.0, a.y + lift, a.w - 58.0, a.h), name, size, Weight::Regular, Side::Left, ui.ink.text);
             if let Some(used) = used {
-                let well = Rect::new(a.x + 46.0, a.y + 30.0, a.w - 66.0, 4.0);
-                ui.paint.plate(well, 2.0, ui.ink.track);
-                ui.paint.plate(Rect { w: (well.w * used).max(4.0), ..well }, 2.0, if *used > 0.9 { ui.ink.red } else { ui.ink.accent });
+                let well = Rect::new(a.x + 46.0, a.y + 28.0, a.w - 66.0, 4.0);
+                ui::controls::gauge(ui, well, 0.0, *used, if *used > 0.9 { ui.ink.red } else { ui.ink.accent }, 1.0);
                 if let Some(d) = self.drives.iter().find(|d| d.path == *to) {
                     let words = format!("{} free of {}", folder::bytes(d.free), folder::bytes(d.all));
-                    ui.paint.text(Rect::new(well.x, well.bottom() + 5.0, a.w - 52.0, 18.0), &words, 12.5, Weight::Regular, Side::Left, ui.ink.second);
+                    ui.paint.text(Rect::new(well.x, well.bottom() + 3.0, a.w - 52.0, 16.0), &words, 11.5, Weight::Regular, Side::Left, ui.ink.second);
                 }
             }
             if t.clicked && hand.as_ref().is_none_or(|h| !h.2) {
@@ -3492,7 +3552,7 @@ impl Files {
 
     fn shut(&mut self) {
         self.menu.close();
-        self.extra.close();
+        self.extra.leave();
     }
 
     pub fn left(&mut self) {
@@ -3744,5 +3804,56 @@ mod tests {
         assert_eq!(grouped(1000), "1,000");
         assert_eq!(grouped(100_000), "100,000");
         assert_eq!(grouped(1_234_567), "1,234,567");
+    }
+}
+
+#[cfg(test)]
+mod gap {
+    use super::*;
+
+    /// Between the toolbar and the names of the columns nothing of the list shows, however far it is scrolled.
+    #[test]
+    fn no_row_shows_above_the_names_of_the_columns() {
+        const SIZE: (u32, u32) = (900, 600);
+        let dir = std::env::temp_dir().join(format!("meniscus-gap-{}", std::process::id()));
+        let (full, bare) = (dir.join("same"), dir.join("bare").join("same"));
+        std::fs::create_dir_all(&full).unwrap();
+        std::fs::create_dir_all(&bare).unwrap();
+        for i in 0..80 {
+            std::fs::write(full.join(format!("MMMMMMMM {i:02}.txt")), "x").unwrap();
+        }
+        let dev = Device::new().unwrap();
+        // A busy computer may take its time to read the folder.
+        let of = |at: &std::path::Path, files: usize| {
+            let mut f = crate::files::film_of(&dev, SIZE, true, &at.to_string_lossy()).unwrap();
+            f.ui.still = true;
+            for n in 0..2000 {
+                f.ready();
+                if n >= 40 && f.shown.len() == files {
+                    break;
+                }
+                f.frame(0.016).unwrap();
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            f
+        };
+        // The strip between the two, over the whole width of the list but for the path, whose shadow lies in it.
+        let strip = |f: &mut Files| {
+            let px = f.ui.board.read().unwrap();
+            (103..112usize).flat_map(|y| px[(y * SIZE.0 as usize + SIDE as usize + 4) * 4..][..640 * 4].to_vec()).collect::<Vec<u8>>()
+        };
+        let (mut list, mut none) = (of(&full, 80), of(&bare, 0));
+        let want = strip(&mut none);
+        let mut worst = 0;
+        for down in (25..105).step_by(8) {
+            list.tabs[list.now].scroll = down as f32;
+            for _ in 0..3 {
+                list.frame(0.016).unwrap();
+            }
+            assert!((list.off() - down as f32).abs() < 1.0, "{} {down}", list.off());
+            worst = worst.max(strip(&mut list).iter().zip(&want).map(|(a, b)| a.abs_diff(*b)).max().unwrap());
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(worst <= 4, "{worst}");
     }
 }

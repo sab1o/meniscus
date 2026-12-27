@@ -14,4 +14,9 @@ screen it takes longer, and that is not measured here.
 - **Writing** it means reading all folders of all NTFS drives, five times over. It is written to a temporary folder, not over the index that
   the installed Meniscus has.
 
+**Next to `dir /s`.** Three of the thirty words are also looked for with `dir /s /b /a C:\*word*`, what every Windows has for finding a name
+without an index, on every NTFS drive. A first round, with the folders not in memory yet, is not counted. Its output goes nowhere, so nothing but
+the looking is timed. The two do not do the same: `dir` reads every folder and finds all there is, an index has done that beforehand and gives the 50
+best. It is the comparison others make as well.
+
 `crates/seek/src/measure.rs`, or `dev\benchmark.ps1 -Only search`.

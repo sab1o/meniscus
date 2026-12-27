@@ -298,14 +298,19 @@ fn plan(files: &[String], into: &str, cut: bool, way: Way, apart: bool) -> std::
     Ok(p)
 }
 
-fn room(plan: &Plan, into: &Path) -> std::result::Result<(), String> {
-    let need: u64 = plan.files.iter().filter(|f| !f.rename).map(|f| f.size).sum();
+/// Whether so much more has room there. Yes where the drive does not say.
+pub fn fits(need: u64, into: &Path) -> bool {
     let mut free = 0u64;
     // SAFETY: a path and a number to be written.
     let known = unsafe { GetDiskFreeSpaceExW(&long(into), Some(&mut free), None, None) };
+    known.is_err() || need <= free
+}
+
+fn room(plan: &Plan, into: &Path) -> std::result::Result<(), String> {
+    let need: u64 = plan.files.iter().filter(|f| !f.rename).map(|f| f.size).sum();
     // A drive that clones needs no room for a copy of its own files; there the copy says it itself.
     let cloned = || plan.files.first().is_some_and(|f| volume(&f.from) == volume(into) && file_system(into) == "ReFS");
-    if known.is_ok() && need > free && !cloned() {
+    if !fits(need, into) && !cloned() {
         return Err("There is not enough room for this.".into());
     }
     Ok(())

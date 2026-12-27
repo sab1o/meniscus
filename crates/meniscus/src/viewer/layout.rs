@@ -21,6 +21,9 @@ pub fn text_button((w, _): (f32, f32), bar: Rect) -> Rect {
 pub const PENS: usize = 5;
 pub const INKS: usize = 6;
 
+/// A button with a word on it swells when it is pressed: so far from the next one it does not touch it.
+const APART: f32 = 12.0;
+
 pub struct Edit {
     /// The colours are behind one dot.
     pub folded: bool,
@@ -37,7 +40,7 @@ pub struct Edit {
 
 /// `shown`: how much of the colours is there, 0 to 1.
 pub fn edit((w, h): (f32, f32), shown: f32) -> Edit {
-    let wide = |cell: f32, inks: f32, button: f32| 8.0 + cell * (PENS as f32 + 2.0) + inks + 9.0 + 9.0 + button * 2.0 + 6.0 + 8.0;
+    let wide = |cell: f32, inks: f32, button: f32| 8.0 + cell * (PENS as f32 + 2.0) + inks + 7.0 + APART + button * 2.0 + APART + 14.0;
     let all = 30.0 * INKS as f32 + 12.0;
     // The fullest that fits, judged with the colours out, so that it does not change with the tool.
     let room = w - 16.0;
@@ -58,8 +61,8 @@ pub fn edit((w, h): (f32, f32), shown: f32) -> Edit {
     let first = start + inks_wide;
     let steps = [at(first + 5.0, cell), at(first + 5.0 + cell, cell)];
     let second = first + 5.0 + cell * 2.0 + 2.0;
-    let copy = Rect::new(second + 2.0 + 5.0 - 2.0, bar.y + 9.0, button, 36.0);
-    let save = Rect::new(copy.right() + 6.0, copy.y, button, 36.0);
+    let copy = Rect::new(second + APART, bar.y + 9.0, button, 36.0);
+    let save = Rect::new(copy.right() + APART, copy.y, button, 36.0);
     let beside = Rect::new(bar.x - 54.0, bar.y + 5.0, 44.0, 44.0);
     let back = if beside.x >= 8.0 { beside } else { Rect::new(14.0, 66.0, 44.0, 44.0) };
     Edit { folded, back, bar, tools, inks, lines: [first, second], steps, copy, save }

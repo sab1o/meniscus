@@ -44,7 +44,7 @@ impl Far {
 
 /// Lays the pixels of many icons down in a file: a few of them are looked at now and then, and all of them would
 /// take 64 KB each on the graphics card for good. Those it fails for keep theirs.
-fn far(apps: &mut [App]) {
+pub(crate) fn far(apps: &mut [App]) {
     use std::io::Write;
     use std::os::windows::fs::OpenOptionsExt;
     const GONE_WHEN_SHUT: u32 = 0x0400_0000;

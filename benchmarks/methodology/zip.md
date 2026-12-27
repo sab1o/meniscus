@@ -12,7 +12,7 @@ Time and size belong together: a ZIP can always be made faster by making it larg
 | `packed` | 144 MiB that cannot be made smaller either, in files whose names say so |
 | `few-large` | three text files of 256 MiB |
 
-**As each comes:** Meniscus, `tar -a -cf`, `Compress-Archive`.
+**As each comes:** Meniscus, `tar -a -cf`, `Compress-Archive`, and `7z a -tzip` where 7-Zip is installed.
 
 **At the lightest level of each:** `tar --options zip:compression-level=1` and `Compress-Archive -CompressionLevel Fastest`. Meniscus always
 packs at level 1 and has no other, so it cannot be compared at the usual level of the others. Level 1 is not the same in every

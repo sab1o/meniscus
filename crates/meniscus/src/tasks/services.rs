@@ -234,6 +234,33 @@ fn stop_all(m: &Sc, name: &str) -> Result<Vec<String>, &'static str> {
     Ok(needs)
 }
 
+/// How a service starts, as Windows counts it: 2 by itself, 3 when needed, 4 never. None where there is no such service.
+pub fn starts_as(name: &str) -> Option<u32> {
+    let s = open(&manager(SC_MANAGER_CONNECT)?, name, SERVICE_QUERY_CONFIG).ok()?;
+    let (mut buf, mut needed) = (vec![0u64; 1024], 0);
+    // SAFETY: a buffer as long as told and aligned for the struct Windows puts there.
+    unsafe {
+        QueryServiceConfigW(s.0, Some(buf.as_mut_ptr().cast()), 8192, &mut needed).ok()?;
+        Some((*buf.as_ptr().cast::<QUERY_SERVICE_CONFIGW>()).dwStartType.0)
+    }
+}
+
+/// Has it start so from now on. One that never starts stops too, where it can: otherwise it is gone after a restart.
+pub fn starts_so(name: &str, how: u32) -> bool {
+    let Some(m) = manager(SC_MANAGER_CONNECT) else { return false };
+    let Ok(s) = open(&m, name, SERVICE_CHANGE_CONFIG) else { return false };
+    let (same, none) = (SERVICE_NO_CHANGE, PCWSTR::null());
+    // SAFETY: nothing but the start type changes.
+    let done = unsafe { ChangeServiceConfigW(s.0, ENUM_SERVICE_TYPE(same), SERVICE_START_TYPE(how), SERVICE_ERROR(same), none, none, None, none, none, none, none) }.is_ok();
+    if done && how == SERVICE_DISABLED.0 {
+        let _ = stop(&m, name);
+    }
+    if done && how == SERVICE_AUTO_START.0 {
+        let _ = start(&m, name);
+    }
+    done
+}
+
 pub fn act(verb: Verb, name: &str) -> Result<(), &'static str> {
     let m = manager(SC_MANAGER_CONNECT).ok_or(NEEDS_ADMIN)?;
     match verb {

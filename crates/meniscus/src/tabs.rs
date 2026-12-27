@@ -1,7 +1,7 @@
 //! The row of tabs at the top of a window: it is dragged, closed and added to the same way in all
 //! of them.
 
-use ui::ink::faded;
+use ui::ink::{faded, white};
 use ui::{Icon, Point, Rect, Side, Ui, Weight, id, point};
 
 /// One tab as it is drawn. `n` stays its own for as long as it lives.
@@ -120,11 +120,12 @@ impl Strip {
             }
             let on = ui.spring_from(key, 13, 0.0, if i == now { 1.0 } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0);
             let shut = Rect::around(point(c.right() - 19.0, c.center().y), 24.0, 24.0);
-            let over_shut = ui.over(shut);
+            let end = ui.touch(key.with("shut"), shut);
             let t = ui.touch(key, c);
+            let wash = t.wash.max(end.wash);
             let aimed = ui.spring(key, 14, if tab.aimed { 1.0 } else { 0.0 }, 0.16, 1.0).clamp(0.0, 1.0);
             let round = c.h / 2.0;
-            ui.paint.plate(c, round, faded(ui.ink.hover, (0.45 + 0.55 * t.wash) * (1.0 - on) * seen));
+            ui.paint.plate(c, round, faded(ui.ink.hover, (0.45 + 0.55 * wash) * (1.0 - on) * seen));
             ui.paint.plate(c, round, faded(ui.ink.pick, on * seen));
             ui.paint.plate(c, round, faded(ui.ink.accent, 0.4 * aimed));
             let ink = if i == now { ui.ink.text } else { ui.ink.second };
@@ -133,30 +134,27 @@ impl Strip {
             if words.w > 12.0 {
                 ui.paint.text(words, &tab.name, 14.0, Weight::Medium, Side::Left, faded(ink, seen));
             }
-            if !over_shut && ui.paint.width(&tab.name, 14.0, Weight::Medium) > words.w {
+            if ui.paint.width(&tab.name, 14.0, Weight::Medium) > words.w {
                 ui.hint(&t, tab.full, c);
             }
             // The dot of what is not saved makes room for the cross.
-            let dot = ui.spring(key, 15, if tab.dot { 1.0 } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0) * (1.0 - t.wash);
+            let dot = ui.spring(key, 15, if tab.dot { 1.0 } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0) * (1.0 - wash);
             ui.paint.disc(shut.center(), 4.0 * dot, faded(ui.ink.accent, dot * seen));
-            ui.paint.disc(shut.center(), 11.0, faded(ui.ink.hover, if over_shut { 1.6 } else { 0.0 }));
-            ui.paint.icon(shut.center(), Icon::Close, 9.0, faded(ui.ink.text, t.wash.max(0.6 * on) * (1.0 - dot) * seen), 0.0);
-            if p.pressed && t.hover && !over_shut {
+            ui::controls::knob(ui, key.with("shut"), &end, shut.grown(-1.0), (Icon::Close, 9.5), white(0.0), wash.max(0.6 * on) * (1.0 - dot) * seen);
+            if p.pressed && t.hover {
                 // It comes forward as the button goes down: nothing waits for a click to end.
                 self.held = Some((tab.n, p.at.unwrap_or_default(), p.at.map_or(0.0, |a| a.x - c.x), false));
                 act = Some(Act::Show(i));
             }
-            if t.clicked && over_shut {
+            if end.clicked {
                 act = Some(Act::Shut(i));
             }
         }
         let end = spots.last().map_or(r.x, Rect::right);
         self.at = spots;
         let add = Rect::around(point(end + 22.0, r.center().y), 32.0, 32.0);
-        let t = ui.touch(id("tab-add"), add);
+        let t = ui::controls::round(ui, id("tab-add"), add, (Icon::Add, 14.0), white(0.0), 1.0);
         ui.hint(&t, "New tab", add);
-        ui.paint.disc(add.center(), 16.0, faded(ui.ink.hover, t.wash));
-        ui.paint.icon(add.center(), Icon::Add, 14.0, ui.ink.text, t.t);
         if t.clicked { Some(Act::Add) } else { act }
     }
 }

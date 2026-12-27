@@ -9,6 +9,8 @@ use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 pub const WIDTH: f32 = 304.0;
 const STEP: f32 = 52.0;
 const COLS: usize = 5;
+/// From the dot of one page to the next.
+const DOTS: f32 = 16.0;
 
 #[derive(Clone, Debug)]
 pub enum Target {
@@ -161,14 +163,9 @@ impl Tray {
         let title = Rect::new(r.x + 26.0, r.y + 15.0, r.w - 52.0, 30.0);
         ui.paint.text(title, "System tray", 17.0, Weight::Bold, Side::Left, ui.ink.text);
         if self.pages() > 1 {
-            for i in 0..2 {
-                let at = point(title.right() - 44.0 + 32.0 * i as f32, title.center().y);
-                let t = ui.touch(id(("tray-page", i)), Rect::around(at, 32.0, 32.0));
-                ui.paint.icon(at, if i == 0 { Icon::Left } else { Icon::Right }, 16.0, ui.ink.text, t.t);
-                if t.clicked {
-                    self.page = (self.page + if i == 0 { self.pages() - 1 } else { 1 }) % self.pages();
-                }
-            }
+            let at = ui.spring(id("tray-page"), 0, self.page as f32, 0.3, 1.0);
+            let middle = point(title.right() - ui::controls::dots(self.pages(), DOTS) / 2.0, title.center().y);
+            self.page = ui::controls::pages(ui, id("tray-page"), middle, self.pages(), DOTS, at, "").unwrap_or(self.page);
         }
         let (mut caption, mut picked) = (None, None);
         // Read at last, or another page of them: they come up.

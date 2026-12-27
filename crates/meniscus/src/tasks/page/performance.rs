@@ -317,10 +317,7 @@ impl Page {
             ui.paint.text(Rect::new(14.0 + each * i as f32, b.h - 26.0, each, 18.0), &format!("{name} {value:.0}%"), 11.5, Weight::Regular, Side::Left, ui.ink.second);
         }
         let close = Rect::new(b.w - 36.0, 6.0, 28.0, 28.0);
-        let t = ui.touch(id("mini-close"), close);
-        ui.paint.plate(close, 14.0, faded(ui.ink.hover, t.wash));
-        ui.paint.icon(close.center(), Icon::Close, 10.0, ui.ink.second, t.t);
-        if t.clicked {
+        if ui::controls::round(ui, id("mini-close"), close, (Icon::Close, 10.5), ui::ink::white(0.0), 1.0).clicked {
             self.act.push(Do::Mini(false));
         }
     }

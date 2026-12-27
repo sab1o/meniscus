@@ -1,13 +1,30 @@
 # Changes
 
-## Not released yet
+## [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0), 27 December 2026
 
+The first version, for Windows 11 on 64-bit Intel and AMD processors. It replaces the one that stood here for a day under the same number:
+if you have that one, download the setup again, as it does not see this one as newer.
+
+- Dock, launcher, control center, switcher, notifications, volume display and desktop, in live liquid glass
+- Files, with tabs, two panes, a preview, archives that open like folders, and Open and Save windows for other apps
+- Tasks, Settings, Notepad, a viewer for pictures and a player for films
+- Screenshots with text recognition, clipboard history, run box, emoji and Instant Replay
+- A setup without an administrator, updates that are signed, and a watchdog
+
+`Meniscus-Setup.exe`: 5,425,664 bytes, SHA-256 `f21dd11eb118407951d04794a9e54a3107cdeabb98048bd5cb23b81962b79454`. It has no Windows certificate, so Windows warns of an
+unknown publisher.
+
+### New since the one of 26 December
+
+- Everything is drawn anew: clearer glass that bends more, menus and panels that flow out of the button you clicked and back into it, and a light mode of its own
+- Messages and questions of other apps can be shown in glass as well. Off until you switch it on in Settings, Setup
+- The brightness of every screen moves in even steps, together or one by one
+- A wired network, a muted sound and a new microphone show as what they are
 - Pages about [installing and going back](docs/INSTALLATION.md), [what it keeps and sends](docs/PRIVACY.md), [when something is wrong](docs/TROUBLESHOOTING.md),
   [how it fits together](docs/ARCHITECTURE.md) and [working on it](CONTRIBUTING.md)
 - A [benchmark runner](benchmarks/README.md) that compares every file it copies and packs, with its method and every result in the open
-- Taken back: "15× faster" for 10,000 files, which put two measurements from different runs together. Next to `robocopy` it is 1.5×, side by side
-- Opening a folder: names and pictures of 1,000 files are there after 172 ms instead of 251, of 100,000 after 171 instead of 297
-  ([before](benchmarks/results/2026-12-26-release-1.0.0-folders/SUMMARY.md), [after](benchmarks/results/2026-12-26-next-folders-memory/SUMMARY.md))
+- Opening a folder: the window has faded in after 46 ms instead of 232, and names and pictures of 100,000 files after 264 ms instead of 297
+  ([before](benchmarks/results/2026-12-26-release-1.0.0-folders/SUMMARY.md), [after](benchmarks/results/2026-12-27-release-1.0.0/SUMMARY.md))
 - All windows of Files share one process: with four of them open 87 MB instead of 288 of private commit, and 39 MB instead of 78 on the
   graphics card. Should it crash, their folders are opened again
 - The glass of the dock takes about 17 MB less of the graphics card per screen while the dock is used
@@ -27,20 +44,12 @@
   in the middle or in tiles, with the colour of the desktop beside it
 - Searching inside files: a word at the end of one line of 4 MB is found in 1.6 ms instead of 24, with next to no memory for it
 - Instant Replay gives back the 30 MB of the graphics card that a busy moment takes
+- Making a ZIP: of text files it is a quarter to a third smaller in nearly the same time, and a large file is packed by all
+  cores: three of 256 MB in 0.45 s instead of 2.0
+- Extracting a ZIP that the drive has no room for is not begun, and says why
+- Glass that melts into other glass, as when a menu grows out of its button, takes half the time of the graphics card
+- A soft light in the glass of the dock, the panels and the menus follows the mouse
+- Settings, Setup: choose what Meniscus does in place of Windows, and turn off ads, data sent to Microsoft and things that run in the background. It opens after the first install, and all of it can be turned back
 - Windows fade in without a stop while they still load
 - Settings for the speed of animations, for icons that keep still, and for the dock, the launcher and Alt+Tab on the main screen only
 - "Copy as path" in the first menu of a file, and "Edit" of a script opens our Notepad
-- The benchmark of folders took a wrong dot for the ground of the list. It is mended, and says what it measures: names and pictures
-
-## [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0), 26 December 2026
-
-The first public version, for Windows 11 on 64-bit Intel and AMD processors.
-
-- Dock, launcher, control center, switcher, notifications, volume display and desktop, in live liquid glass
-- Files, with tabs, two panes, a preview, archives that open like folders, and Open and Save windows for other apps
-- Tasks, Settings, Notepad, a viewer for pictures and a player for films
-- Screenshots with text recognition, clipboard history, run box, emoji and Instant Replay
-- A setup without an administrator, updates that are signed, and a watchdog
-
-`Meniscus-Setup.exe`: 5,213,184 bytes, SHA-256 `ebe60f858087760d0b81016c480a381b8b36f8d417cb6e6887042c47bb5cc1df`. It has no Windows certificate, so Windows warns of an
-unknown publisher.
