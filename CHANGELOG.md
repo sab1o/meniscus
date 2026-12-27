@@ -1,5 +1,15 @@
 # Changes
 
+## [1.0.3](https://github.com/sab1o/meniscus/releases/tag/v1.0.3), 27 December 2026
+
+An installed Meniscus updates to it by itself.
+
+- Point at an app in the dock that plays music or a video: its preview has previous, play and next, and follows the name of the song
+- An open group of notifications has one quiet line: click the app's name to fold it, or the cross to clear it
+- Task Manager opens with a fifth less work, reads almost nothing from the disk for it, and sees your graphics card sooner
+
+`Meniscus-Setup.exe`: 4,709,376 bytes, SHA-256 `61734f780819871da10512500ee1d9fa001ffe8283fb0431319c08afc6f09e0a`
+
 ## [1.0.2](https://github.com/sab1o/meniscus/releases/tag/v1.0.2), 27 December 2026
 
 An installed 1.0.0 or 1.0.1 updates to it by itself.

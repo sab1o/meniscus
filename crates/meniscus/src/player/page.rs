@@ -975,15 +975,21 @@ mod tests {
         p.opened(Facts { size: (1920, 1080), long: 100.0, sounds: vec![Track { at: 1, name: "One".into(), on: true }], heard: true });
         p.pretend((64, 36), &[90; 64 * 36 * 4]).unwrap();
         p.time(20.0);
+        p.moved = Some(late());
         frames(&mut p, 60);
         p
     }
 
-    /// What so many frames ask for. The controls go by the real clock: on a slow PC they would hide in the middle.
+    /// The controls go by the real clock: on a slow PC they would hide in the middle, even of one frame.
+    fn late() -> Instant {
+        Instant::now() + Duration::from_secs(60)
+    }
+
+    /// What so many frames ask for.
     fn frames(p: &mut Page, n: usize) -> Vec<Do> {
         let mut one = |_| {
             if show::Page::awake(p) {
-                show::Page::stir(p);
+                p.moved = Some(late());
             }
             show::Page::frame(p, 0.01).unwrap().1
         };
