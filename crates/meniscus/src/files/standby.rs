@@ -215,7 +215,7 @@ pub(super) fn rest(made: &Made) {
 }
 
 /// Waits until it is told what to open, then lives as any window of files does.
-pub(super) fn run(forced: Option<bool>) -> Result<()> {
+pub(crate) fn run(forced: Option<bool>) -> Result<()> {
     if find().is_some() || !room() {
         return Ok(());
     }
@@ -296,9 +296,7 @@ pub(super) fn run(forced: Option<bool>) -> Result<()> {
         _ => {
             let (dev, surface) = made.map(|m| (m.dev, m.surface)).unzip();
             leave(hwnd, surface);
-            let done = if other { become_other(forced, &args) } else { super::fresh(forced, &args) };
-            drop(dev);
-            done
+            if other { become_other(forced, &args, dev) } else { drop(dev); super::fresh(forced, &args) }
         }
     };
     // What cannot be done here, after a graphics driver's update say, is done the usual way.
@@ -320,10 +318,10 @@ fn leave(hwnd: HWND, surface: Option<Surface>) {
     style::refresh();
 }
 
-/// Another window of ours than one of files.
-fn become_other(forced: Option<bool>, args: &[String]) -> Result<()> {
+/// Another window of ours than one of files. It draws with the driver that is loaded already: a second one would take 3 to 5 MB.
+fn become_other(forced: Option<bool>, args: &[String], dev: Option<Device>) -> Result<()> {
     super::another();
-    crate::other(forced, args)
+    crate::other(forced, args, dev)
 }
 
 /// A new process that does not look for one that waits.

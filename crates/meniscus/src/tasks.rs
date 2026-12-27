@@ -53,6 +53,8 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 const READ: u32 = WM_APP + 1;
 const CARET: usize = 1;
 const SAID: usize = 2;
+/// Nothing was drawn for a while.
+const QUIET: usize = 3;
 const EVERY: Duration = Duration::from_secs(1);
 /// Sooner than this after one reading, another would say little.
 const SOON: Duration = Duration::from_millis(250);
@@ -383,7 +385,7 @@ fn timed(what: &str) {
     }
 }
 
-pub fn run(forced: Option<bool>) -> Result<()> {
+pub fn run(forced: Option<bool>, dev: Option<Device>) -> Result<()> {
     crate::lean::steady(true);
     // One is enough.
     if front() || crate::files::standby::hand(&["--tasks".into()]) {
@@ -402,7 +404,7 @@ pub fn run(forced: Option<bool>) -> Result<()> {
         let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED, class.lpszClassName, w!("Task Manager"), WS_OVERLAPPEDWINDOW, x, y, w, h, None, None, Some(instance.into()), None)?;
         let dark = forced.unwrap_or_else(style::dark);
         crate::frame::dress(hwnd, dark);
-        let dev = Device::new()?;
+        let dev = dev.map_or_else(Device::new, Ok)?;
         let size = (w.max(1) as u32, h.max(1) as u32);
         let surface = Surface::on(&dev, hwnd, size.0, size.1, 2)?;
         let config = Config::load();
@@ -464,6 +466,9 @@ impl Window {
         crate::blink::next(self.hwnd, CARET);
         if moving {
             self.again();
+        } else {
+            // SAFETY: a timer of our own window; each frame puts it off.
+            unsafe { SetTimer(Some(self.hwnd), QUIET, 1500, None) };
         }
         self.todo.extend(act);
         // SAFETY: timers of our own window.
@@ -1017,6 +1022,14 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                         w.page.typed(c);
                     }
                     w.again();
+                });
+            }
+            WM_TIMER if wparam.0 == QUIET => {
+                let _ = KillTimer(Some(hwnd), QUIET);
+                with(|w| {
+                    if w.last.is_none() {
+                        w.page.ui.rest();
+                    }
                 });
             }
             WM_TIMER if wparam.0 == SAID => {
@@ -1843,6 +1856,86 @@ mod tests {
         assert!(!perf.cpu.0.is_empty());
         if cards.is_some() {
             assert!(second.iter().all(|p| p.gpu.is_some()), "every process has a GPU figure once opened");
+        }
+    }
+
+    /// Real-window launch measurement: Private WS, Commit, I/O, and CPU over the first 2.6 s,
+    /// both cold and via warm standby handoff.
+    #[test]
+    #[ignore = "a measurement; opens and closes Task Manager"]
+    fn launch_spike() {
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessIoCounters, GetProcessTimes, IO_COUNTERS};
+        let mode = std::env::var("MENISCUS_LAUNCH_MODE").unwrap_or_default();
+        if mode.is_empty() {
+            // SAFETY: a lookup by class.
+            assert!(unsafe { FindWindowW(w!("meniscus.Tasks"), None) }.is_err(), "a Task Manager is open, which this would close");
+            let me = std::env::current_exe().unwrap();
+            for m in ["cold", "warm-standby"] {
+                let out = std::process::Command::new(&me)
+                    .args(["--exact", "tasks::tests::launch_spike", "--ignored", "--nocapture"])
+                    .env("MENISCUS_LAUNCH_MODE", m)
+                    .output()
+                    .unwrap();
+                print!("{}", String::from_utf8_lossy(&out.stdout));
+                assert!(out.status.success(), "{m}: {}", String::from_utf8_lossy(&out.stderr));
+            }
+            return;
+        }
+        let sample = || {
+            let mut io = IO_COUNTERS::default();
+            let mut t = [FILETIME::default(); 4];
+            // SAFETY: queries into locals about this process.
+            unsafe {
+                let me = GetCurrentProcess();
+                let _ = GetProcessIoCounters(me, &mut io);
+                let [a, b, c, d] = &mut t;
+                let _ = GetProcessTimes(me, a, b, c, d);
+            }
+            let cpu: u64 = t[2..].iter().map(|t| u64::from(t.dwHighDateTime) << 32 | u64::from(t.dwLowDateTime)).sum();
+            (
+                crate::lean::holds() as f64 / 1048576.0,
+                crate::lean::commits() as f64 / 1048576.0,
+                (io.ReadTransferCount + io.WriteTransferCount) as f64 / 1048576.0,
+                cpu as f64 / 1e4,
+            )
+        };
+        let watch = |label: &'static str, from: Instant, base_io: f64, base_cpu: f64| {
+            std::thread::spawn(move || {
+                let mut peak = 0.0f64;
+                let mut rows = Vec::new();
+                for _ in 0..17 {
+                    let (ws, commit, io, cpu) = sample();
+                    peak = peak.max(ws);
+                    rows.push(format!("t={:4}ms WS={:4.1}MB C={:3.0}MB IO={:4.2}MB CPU={:4.0}ms", from.elapsed().as_millis(), ws, commit, (io - base_io).max(0.0), (cpu - base_cpu).max(0.0)));
+                    std::thread::sleep(Duration::from_millis(150));
+                }
+                // SAFETY: closes our own test window cleanly.
+                unsafe {
+                    if let Ok(h) = FindWindowW(w!("meniscus.Tasks"), None) {
+                        let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                }
+                println!("=== {label} (PEAK WS = {peak:.1} MB) ===");
+                for r in rows {
+                    println!("  {r}");
+                }
+            })
+        };
+        if mode == "cold" {
+            let (_, _, bio, bcpu) = sample();
+            let j = watch("cold", Instant::now(), bio, bcpu);
+            run(Some(true), None).unwrap();
+            j.join().unwrap();
+        } else {
+            let standby = std::thread::spawn(|| crate::files::standby::run(Some(true)).unwrap());
+            std::thread::sleep(Duration::from_millis(350));
+            crate::files::standby::near();
+            std::thread::sleep(Duration::from_millis(800));
+            let (_, _, bio, bcpu) = sample();
+            let j = watch("warm-standby", Instant::now(), bio, bcpu);
+            assert!(crate::files::standby::hand(&["--tasks".into()]));
+            standby.join().unwrap();
+            j.join().unwrap();
         }
     }
 }

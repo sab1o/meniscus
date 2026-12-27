@@ -29,15 +29,121 @@ const BYTES: u64 = 64 << 20;
 /// The program's own main icon from its PE resources (never Windows' generic placeholder), drawn
 /// sharp from a larger frame and reduced to `target` pixels when possible.
 pub fn of_exe(path: &Path, target: u32) -> Option<Image> {
-    let groups = from_program(path);
-    let first = groups.into_iter().find(|g| !g.frames.is_empty())?;
-    let best = first
-        .frames
-        .iter()
-        .filter(|f| f.width >= target)
-        .min_by_key(|f| (f.width, std::cmp::Reverse(f.bits)))
-        .or_else(|| first.frames.iter().filter(|f| f.width <= 256).max_by_key(|f| (f.width, f.bits)))?;
-    let image = draw(best)?;
+    // SAFETY: loaded as data only, so nothing of it runs; let go at the end.
+    unsafe {
+        let module = LoadLibraryExW(&HSTRING::from(path.as_os_str()), None, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE).ok()?;
+        let icon = first_icon(module, target);
+        let _ = FreeLibrary(module);
+        icon
+    }
+}
+
+/// Reads `FileDescription` from `RT_VERSION` and the main icon from the first `RT_GROUP_ICON` in a
+/// single `LoadLibraryExW` mapping, avoiding redundant PE opens and full resource enumeration.
+pub fn exe_face(path: &Path, target: u32) -> (Option<String>, Option<Image>) {
+    // SAFETY: loaded as data only, so nothing of it runs; let go at the end.
+    unsafe {
+        let Ok(module) = LoadLibraryExW(&HSTRING::from(path.as_os_str()), None, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE) else {
+            return (None, None);
+        };
+        let desc = resource(module, PCWSTR(1 as _), PCWSTR(16 as _)).and_then(|v| version_string(&v, "FileDescription"));
+        let icon = first_icon(module, target);
+        let _ = FreeLibrary(module);
+        (desc, icon)
+    }
+}
+
+/// Reads one string (e.g. `FileDescription`) out of a raw `VS_VERSIONINFO` (`RT_VERSION`) resource.
+fn version_string(block: &[u8], want: &str) -> Option<String> {
+    fn node(buf: &[u8], at: usize) -> Option<(usize, u16, u16, String, usize)> {
+        let len = usize::from(u16_at(buf, at)?);
+        let val_len = u16_at(buf, at + 2)?;
+        let kind = u16_at(buf, at + 4)?;
+        if len < 6 || at + len > buf.len() {
+            return None;
+        }
+        let mut p = at + 6;
+        let mut units = Vec::new();
+        while p + 2 <= at + len {
+            let u = u16_at(buf, p)?;
+            p += 2;
+            if u == 0 {
+                break;
+            }
+            units.push(u);
+        }
+        let val = (p + 3) & !3;
+        Some((at + len, val_len, kind, String::from_utf16_lossy(&units), val))
+    }
+    let (root_end, root_vlen, _, root_key, root_val) = node(block, 0)?;
+    if root_key != "VS_VERSION_INFO" {
+        return None;
+    }
+    let mut at = (root_val + usize::from(root_vlen) + 3) & !3;
+    while at + 6 <= root_end {
+        let (end, _, _, key, val) = node(block, at)?;
+        if key == "StringFileInfo" {
+            let mut tbl = val;
+            while tbl + 6 <= end {
+                let (tbl_end, _, _, _, tbl_val) = node(block, tbl)?;
+                let mut cur = tbl_val;
+                while cur + 6 <= tbl_end {
+                    let (s_end, s_vlen, s_kind, s_key, s_val) = node(block, cur)?;
+                    if s_key.eq_ignore_ascii_case(want) && s_kind == 1 && s_vlen > 0 {
+                        let bytes = usize::from(s_vlen).saturating_mul(2).min(s_end.saturating_sub(s_val));
+                        let words: Vec<u16> = block[s_val..s_val + bytes].chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).take_while(|&c| c != 0).collect();
+                        let text = String::from_utf16_lossy(&words).trim().to_string();
+                        if !text.is_empty() {
+                            return Some(text);
+                        }
+                    }
+                    cur = (s_end + 3) & !3;
+                }
+                tbl = (tbl_end + 3) & !3;
+            }
+        }
+        at = (end + 3) & !3;
+    }
+    None
+}
+
+unsafe extern "system" fn first_group(module: HMODULE, _: PCWSTR, name: PCWSTR, to: isize) -> BOOL {
+    let (group, icon) = (PCWSTR(14 as _), PCWSTR(3 as _));
+    // SAFETY: `to` points to `(target, Option<Frame>)` on the caller's stack.
+    let state = unsafe { &mut *(to as *mut (u32, Option<Frame>)) };
+    let Some(dir) = (unsafe { resource(module, name, group) }) else {
+        return BOOL(1);
+    };
+    let target = state.0;
+    let picked = entries(&dir, 14)
+        .filter_map(|(width, bits, e)| Some((width, bits, u16_at(e, 12)?)))
+        .fold(None, |best: Option<(u32, u16, u16)>, cur| match best {
+            None => Some(cur),
+            Some(b) => {
+                let better = match (cur.0 >= target, b.0 >= target) {
+                    (true, false) => true,
+                    (false, true) => false,
+                    (true, true) => (cur.0, std::cmp::Reverse(cur.1)) < (b.0, std::cmp::Reverse(b.1)),
+                    (false, false) => cur.0 <= 256 && (b.0 > 256 || (cur.0, cur.1) > (b.0, b.1)),
+                };
+                Some(if better { cur } else { b })
+            }
+        });
+    if let Some((width, bits, id)) = picked
+        && let Some(data) = (unsafe { resource(module, PCWSTR(usize::from(id) as _), icon) })
+    {
+        state.1 = Some(Frame { width, bits, data });
+        return BOOL(0);
+    }
+    BOOL(1)
+}
+
+unsafe fn first_icon(module: HMODULE, target: u32) -> Option<Image> {
+    let mut state: (u32, Option<Frame>) = (target, None);
+    // SAFETY: callback reads from `module` and stops on the first non-empty icon group.
+    let _ = unsafe { EnumResourceNamesW(Some(module), PCWSTR(14 as _), Some(first_group), (&raw mut state) as isize) };
+    let best = state.1?;
+    let image = draw(&best)?;
     if !image.bgra.chunks_exact(4).any(|p| p[3] > 8) {
         return None;
     }
@@ -542,5 +648,19 @@ mod tests {
         half.bgra.chunks_exact_mut(4).enumerate().filter(|(i, _)| i % 16 >= 8).for_each(|(_, p)| p[3] = 0);
         let row: Vec<u8> = fit(&half, 48).bgra.chunks_exact(4).take(48).map(|p| p[3]).collect();
         assert!(row.iter().filter(|a| (1..255).contains(*a)).count() >= 2 && row[0] == 255 && row[47] == 0, "{row:?}");
+    }
+
+    #[test]
+    fn exe_face_extracts_main_icon_and_version_in_one_pass() {
+        // Test against our own test binary / explorer.exe on Windows.
+        let explorer = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into())).join("explorer.exe");
+        let (desc, icon) = exe_face(&explorer, 32);
+        let direct = of_exe(&explorer, 32);
+        assert!(icon.is_some(), "explorer.exe has an embedded main icon");
+        assert_eq!(icon.as_ref().map(|i| (i.width, i.height)), Some((32, 32)));
+        assert_eq!(icon.as_ref().map(|i| &i.bgra), direct.as_ref().map(|i| &i.bgra));
+        if let Some(d) = desc {
+            assert!(!d.is_empty());
+        }
     }
 }

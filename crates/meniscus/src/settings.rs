@@ -1905,7 +1905,7 @@ pub fn page_of(name: &str) -> Option<usize> {
     TABS.iter().position(|t| t.2 == name)
 }
 
-pub fn run(forced: Option<bool>, page: Option<String>) -> Result<()> {
+pub fn run(forced: Option<bool>, page: Option<String>, dev: Option<Device>) -> Result<()> {
     // Asked for again before the first one had its window.
     let name = page.clone().unwrap_or_default();
     if config::show_settings(&name) || crate::files::standby::hand(&["--settings".into(), name]) {
@@ -1931,7 +1931,7 @@ pub fn run(forced: Option<bool>, page: Option<String>) -> Result<()> {
         let style = WS_OVERLAPPEDWINDOW;
         let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED, class.lpszClassName, w!("Settings"), style, x, y, w, h, None, None, Some(instance.into()), None)?;
         crate::frame::dress(hwnd, forced.unwrap_or_else(style::dark));
-        let dev = Device::new()?;
+        let dev = dev.map_or_else(Device::new, Ok)?;
         let size = (w.max(1) as u32, h.max(1) as u32);
         let surface = Surface::on(&dev, hwnd, size.0, size.1, 2)?;
         let mut settings = Settings::new(&dev, size, scale, forced.unwrap_or_else(style::dark), false)?;

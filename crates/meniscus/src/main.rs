@@ -246,7 +246,7 @@ fn main() -> windows_core::Result<()> {
     }
     let dark = value("--theme").map(|t| t != "light");
     if args.iter().any(|a| OTHERS.contains(&a.as_str())) {
-        return other(dark, &args);
+        return other(dark, &args, None);
     }
     if args.iter().any(|a| a == "--files" || a == "--select" || a == "--rename") {
         return files::run(dark, &args);
@@ -303,20 +303,21 @@ fn main() {}
 #[cfg(windows)]
 const OTHERS: [&str; 5] = ["--settings", "--note", "--tasks", "--view", "--play"];
 
-/// Opens it, and lives as long as it does.
+/// Opens it, and lives as long as it does. `dev`: the driver of the one that waited, if it had one.
 #[cfg(windows)]
-fn other(dark: Option<bool>, args: &[String]) -> windows_core::Result<()> {
+fn other(dark: Option<bool>, args: &[String], dev: Option<render::Device>) -> windows_core::Result<()> {
     let value = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
     let has = |name: &str| args.iter().any(|a| a == name);
     if has("--settings") {
-        return settings::run(dark, value("--settings").cloned());
+        return settings::run(dark, value("--settings").cloned(), dev);
     }
     if let Some(at) = args.iter().position(|a| a == "--note") {
-        return notepad::run(dark, &args[at + 1..]);
+        return notepad::run(dark, &args[at + 1..], dev);
     }
     if has("--tasks") {
-        return tasks::run(dark);
+        return tasks::run(dark, dev);
     }
+    drop(dev);
     if let Some(path) = value("--play") {
         return player::run(dark, path);
     }

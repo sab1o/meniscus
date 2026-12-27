@@ -651,11 +651,12 @@ pub fn role_from_cmdline(cmd: &str) -> &'static str {
 }
 
 fn describe_with(path: &str, exe: &str, parent_icon: Option<Arc<Image>>, folders: &mut HashMap<String, Option<Arc<Image>>>) -> Face {
-    let name = if is_ours(path) { Some("Meniscus".into()) } else { description(path) };
     let is_exe = std::path::Path::new(path).extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"));
+    // Its words and its icon out of one opening of the file.
+    let (says, own) = if is_exe { crate::tray::sharp::exe_face(std::path::Path::new(path), 48) } else { (None, None) };
+    let name = if is_ours(path) { Some("Meniscus".into()) } else { says.or_else(|| description(path)) };
     let icon = if is_exe {
-        crate::tray::sharp::of_exe(std::path::Path::new(path), 48)
-            .map(Arc::new)
+        own.map(Arc::new)
             .or_else(|| {
                 let win = !path.is_empty() && path.to_ascii_lowercase().starts_with(&windows_folder());
                 if win { None } else { parent_icon.or_else(|| folder_icon(path, folders)) }

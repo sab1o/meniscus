@@ -1,6 +1,7 @@
 //! The windows of an app, shown above its place in the dock while the pointer rests there. They are
 //! photographed again every little while, for as long as they are looked at.
 
+use crate::media::{self, Do, Keys};
 use crate::photos::{self, Mail, Ready};
 use crate::scene::Entry;
 use crate::switcher::{Win, layout, photo};
@@ -10,9 +11,10 @@ use render::glass::Canvas;
 use shelldata::apps;
 use std::cell::Cell;
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::time::{Duration, Instant};
 use switcher::activate;
 use ui::ink::faded;
-use ui::{Rect, Side, Ui, Weight, id, point};
+use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{GetWindowTextW, PostMessageW, WM_CLOSE};
 use windows_core::Result;
@@ -21,6 +23,11 @@ const HIGH: f32 = 128.0;
 const FOOT: f32 = 34.0;
 const RIM: f32 = 10.0;
 const ROUND: f32 = 34.0;
+/// The line with what can be done to what the app plays, and how far its buttons are from each other.
+const LINE: f32 = 32.0;
+const STEP: f32 = 46.0;
+/// So long after a button was pressed a player may still tell what was before.
+const LATE: Duration = Duration::from_millis(500);
 /// How long the pointer rests on an app before its windows show, and how long they wait for it to
 /// come back.
 const WAIT: f32 = 0.22;
@@ -39,6 +46,11 @@ pub struct Peek {
     /// Seconds the pointer has been on another app than the one shown, or on none.
     waited: f32,
     size: (f32, f32),
+    /// How high the windows are, without the line under them.
+    high: f32,
+    path: String,
+    keys: Option<Keys>,
+    pressed: Option<Instant>,
     place: Rect,
     carried: Option<(Canvas, Layer)>,
     seen: f32,
@@ -54,6 +66,7 @@ pub struct Peek {
 enum Act {
     Show(isize),
     Close(isize),
+    Play(Do),
 }
 
 impl Peek {
@@ -69,6 +82,10 @@ impl Peek {
             turn: 0,
             waited: 0.0,
             size: (0.0, 0.0),
+            high: 0.0,
+            path: String::new(),
+            keys: None,
+            pressed: None,
             place: Rect::new(0.0, 0.0, 0.0, 0.0),
             carried: None,
             seen: 0.0,
@@ -107,13 +124,32 @@ impl Peek {
                 w.shot = ui.paint.picture(i.width, i.height, &i.bgra).ok();
             }
         }
+        if let Some(keys) = media::keys_of(self.turn)
+            && self.pressed.is_none_or(|at| at.elapsed() > LATE)
+        {
+            self.plays(keys);
+        }
     }
 
-    /// Takes the photos again. False while nothing is shown.
-    pub fn again(&self) -> bool {
+    /// What the app plays can be told this.
+    pub fn plays(&mut self, keys: Option<Keys>) {
+        self.keys = keys;
+        self.size.1 = self.high + if keys.is_some() { LINE } else { 0.0 };
+    }
+
+    /// Takes the photos again, and asks what plays. False while nothing is shown.
+    pub fn again(&mut self) -> bool {
         if self.app.is_some() {
-            for w in &self.wins {
+            for w in &mut self.wins {
+                // A player has the name of the song there.
+                if let Some(title) = title(w.hwnd) {
+                    w.title = title;
+                }
                 photos::shoot(w.hwnd, self.turn, self.send.clone(), self.to, self.msg);
+            }
+            // Only a real window can be told.
+            if self.to != 0 {
+                media::of(media::Whose { wins: self.wins.iter().map(|w| w.hwnd).collect(), path: self.path.clone(), to: self.to, msg: self.msg, turn: self.turn });
             }
         }
         self.app.is_some()
@@ -122,16 +158,12 @@ impl Peek {
     fn read(&mut self, app: &Entry, room: f32) {
         self.turn += 1;
         self.wins = apps::windows_of(&apps::open_windows(), &app.path)
-            .map(|h| {
-                let mut words = [0u16; 200];
-                // SAFETY: a query into a sized buffer.
-                let n = unsafe { GetWindowTextW(HWND(h as _), &mut words) }.max(0) as usize;
-                let title = String::from_utf16_lossy(&words[..n]);
-                Win { hwnd: h, title: if title.is_empty() { app.name.clone() } else { title }, key: String::new(), aspect: photos::aspect(HWND(h as _)), shot: None }
-            })
+            .map(|h| Win { hwnd: h, title: title(h).unwrap_or_else(|| app.name.clone()), key: String::new(), aspect: photos::aspect(HWND(h as _)), shot: None })
             .collect();
         let aspects: Vec<f32> = self.wins.iter().map(|w| w.aspect).collect();
         self.size = layout(&aspects, (room, 700.0), HIGH, FOOT).1;
+        (self.high, self.keys, self.pressed) = (self.size.1, None, None);
+        self.path.clone_from(&app.path);
         self.again();
     }
 
@@ -247,6 +279,15 @@ impl Peek {
                 let _ = unsafe { PostMessageW(Some(HWND(h as _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
                 self.hide();
             }
+            Some(Act::Play(what)) => {
+                media::act_on(self.turn, what);
+                self.pressed = Some(Instant::now());
+                // At once, whenever the player says so itself.
+                if let (Do::Toggle, Some(k)) = (what, &mut self.keys) {
+                    k.on = !k.on;
+                }
+                ui.go_on(true);
+            }
             None => {}
         }
         Ok(())
@@ -276,6 +317,31 @@ impl Peek {
                     self.act.set(Some(if over { Act::Close(win.hwnd) } else { Act::Show(win.hwnd) }));
                 }
             }
+            let there = ui.spring(id(("peek-keys", self.turn)), 0, if self.keys.is_some() { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
+            let Some(keys) = self.keys else { return };
+            let all = [
+                (Icon::Prev, "Previous", Do::Prev, keys.prev),
+                if keys.on { (Icon::Pause, "Pause", Do::Toggle, true) } else { (Icon::Play, "Play", Do::Toggle, true) },
+                (Icon::Next, "Next", Do::Next, keys.next),
+            ];
+            for (n, (icon, says, what, can)) in all.into_iter().enumerate() {
+                let at = Rect::around(point(r.center().x + STEP * (n as f32 - 1.0), r.y + self.high + 1.0), 36.0, 36.0);
+                let asleep = ui.asleep.replace(ui.asleep.get() || !can);
+                let touch = ui::controls::round(ui, id(("peek-key", n)), at, (icon, 18.0), faded(ui.ink.fill, 0.0), there * if can { 1.0 } else { 0.35 });
+                ui.asleep.set(asleep);
+                ui.hint(&touch, says, at);
+                if touch.clicked && can {
+                    self.act.set(Some(Act::Play(what)));
+                }
+            }
         });
     }
+}
+
+/// What stands in a window's title bar.
+fn title(hwnd: isize) -> Option<String> {
+    let mut words = [0u16; 200];
+    // SAFETY: a query into a sized buffer.
+    let n = unsafe { GetWindowTextW(HWND(hwnd as _), &mut words) }.max(0) as usize;
+    (n > 0).then(|| String::from_utf16_lossy(&words[..n]))
 }

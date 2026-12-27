@@ -154,7 +154,7 @@ fn whole(path: &str) -> String {
     std::path::absolute(path).map_or_else(|_| path.to_string(), |p| p.to_string_lossy().into_owned())
 }
 
-pub fn run(forced: Option<bool>, args: &[String]) -> Result<()> {
+pub fn run(forced: Option<bool>, args: &[String], dev: Option<Device>) -> Result<()> {
     let files: Vec<String> = args.iter().filter(|a| !a.starts_with("--") && !a.is_empty()).map(|a| whole(a)).collect();
     // SAFETY: one window of this thread, its class, and its message loop.
     unsafe {
@@ -186,7 +186,7 @@ pub fn run(forced: Option<bool>, args: &[String]) -> Result<()> {
         let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED, class.lpszClassName, w!("Notepad"), WS_OVERLAPPEDWINDOW, x, y, w, h, None, None, Some(instance.into()), None)?;
         crate::frame::dress(hwnd, forced.unwrap_or_else(style::dark));
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
-        let dev = Device::new()?;
+        let dev = dev.map_or_else(Device::new, Ok)?;
         let size = (w.max(1) as u32, h.max(1) as u32);
         let surface = Surface::on(&dev, hwnd, size.0, size.1, 2)?;
         let mut page = Page::new(&dev, size, scale, forced.unwrap_or_else(style::dark))?;

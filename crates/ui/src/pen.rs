@@ -42,6 +42,7 @@ pub enum Icon {
     Rail,
     Left,
     Right,
+    Up,
     Down,
     Sun,
     Moon,
@@ -119,11 +120,11 @@ impl Icon {
 }
 
 /// Every icon, for a sheet of them.
-pub const ALL: [Icon; 78] = {
+pub const ALL: [Icon; 79] = {
     use Icon::*;
     [
         Play, Pause, Next, Prev, Full, Exit, Sound, Mute, Close, Min, Max, Restore, Gear, Open, Folder, Recent, Music,
-        Video, Heart, Search, Grid, List, Refresh, Add, Check, Pin, Crop, Pen, Keyboard, Dots, Rail, Left, Right, Down, Sun,
+        Video, Heart, Search, Grid, List, Refresh, Add, Check, Pin, Crop, Pen, Keyboard, Dots, Rail, Left, Right, Up, Down, Sun,
         Moon, Reveal, Drop, Windows, Clipboard, Trash, Globe, Cable, Windowed, Dock, Power, Wifi, Bluetooth, Bell, Plane, Person,
         Cloud, Beside, Turn, Marquee, Lasso, Letters, Marker, Eraser, Undo, Redo, Headphones, Lock, Eject, Scissors, Share, Zip, Link, Shield,
         Chip, Screen, Leaf, Back10, On10, Soft, Table, Activity, People,
@@ -998,9 +999,10 @@ pub fn draw(nibs: &Nibs, ctx: &ID2D1DeviceContext, ink: &ID2D1SolidColorBrush, c
             pen.line((x, 4.6), (x, 19.4));
         }
         // The tip goes first and the arms catch up.
-        Left | Right | Down => {
+        Left | Right | Up | Down => {
             let pen = match icon {
                 Left => pen.pose(C, 0., vec2(-1., 1.), (0., 0.)),
+                Up => pen.pose(C, -FRAC_PI_2, Vec2::splat(1.), (0., 0.)),
                 Down => pen.pose(C, FRAC_PI_2, Vec2::splat(1.), (0., 0.)),
                 _ => pen,
             };

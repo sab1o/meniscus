@@ -779,6 +779,13 @@ fn desk(film: &mut Film) -> Result<()> {
         film.scene.peek.ready(&film.scene.ui);
         film.run(1.0)?;
         film.save("g-peek")?;
+        film.scene.peek.plays(Some(crate::media::Keys { on: true, prev: true, next: true }));
+        film.run(0.12)?;
+        film.save("g-peek-plays-early")?;
+        film.run(1.0)?;
+        film.save("g-peek-plays")?;
+        film.scene.peek.plays(None);
+        film.run(0.6)?;
         film.scene.ui.pointer.at = None;
         film.run(1.5)?;
         film.save("g-peek-gone")?;

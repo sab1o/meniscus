@@ -75,7 +75,27 @@ pub enum Do {
     Session(isize),
 }
 
+/// What can be done to what an app plays.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Keys {
+    pub on: bool,
+    pub prev: bool,
+    pub next: bool,
+}
+
+/// Whether one app plays something: its windows and its program, who wants to know, and the message that tells it.
+pub struct Whose {
+    pub wins: Vec<isize>,
+    pub path: String,
+    pub to: isize,
+    pub msg: u32,
+    pub turn: u64,
+}
+
 enum Job {
+    Of(Whose),
+    /// To the player that was found for this turn.
+    Tell(u64, Do),
     Look(isize),
     /// This window shows it no more.
     Leave(isize),
@@ -87,6 +107,8 @@ enum Job {
 type Now = (Option<Plays>, Option<Option<Image>>);
 static NOW: Mutex<Option<Now>> = Mutex::new(None);
 static JOBS: OnceLock<Sender<Job>> = OnceLock::new();
+/// The answer to [`of`], and the turn it belongs to.
+static OF: Mutex<Option<(u64, Option<Keys>)>> = Mutex::new(None);
 
 fn jobs() -> &'static Sender<Job> {
     JOBS.get_or_init(|| {
@@ -107,12 +129,30 @@ fn jobs() -> &'static Sender<Job> {
             let (mut told, mut moves) = ([None::<i64>; 2], None::<i64>);
             // How often a track without a cover was asked for one.
             let mut asked = 0;
+            let mut found = None::<(u64, Session)>;
             while let Ok(job) = rx.recv() {
                 let sessions: Vec<Session> = all.GetSessions().ok().map(|s| s.into_iter().collect()).unwrap_or_default();
                 let count = sessions.len();
                 let index = if count > 0 { chosen_idx.min(count - 1) } else { 0 };
                 let session = sessions.get(index).cloned().or_else(|| all.GetCurrentSession().ok());
                 match job {
+                    Job::Of(w) => {
+                        let one = player_of(&all, &w);
+                        let keys = one.as_ref().and_then(|s| keys(s).ok().flatten());
+                        found = one.map(|s| (w.turn, s));
+                        if let Ok(mut of) = OF.lock() {
+                            *of = Some((w.turn, keys));
+                        }
+                        // SAFETY: a post without pointers to a window that may be gone.
+                        let _ = unsafe { PostMessageW(Some(HWND(w.to as _)), w.msg, WPARAM(0), LPARAM(0)) };
+                        continue;
+                    }
+                    Job::Tell(turn, what) => {
+                        if let Some((_, s)) = found.as_ref().filter(|f| f.0 == turn) {
+                            tell(s, what);
+                        }
+                        continue;
+                    }
                     Job::Look(hwnd) => {
                         to.retain(|t| *t != hwnd);
                         to.push(hwnd);
@@ -136,15 +176,7 @@ fn jobs() -> &'static Sender<Job> {
                     }
                     Job::Do(what) => {
                         if let Some(s) = &session {
-                            let _ = match what {
-                                // Not every player knows a toggle: it is told which of the two.
-                                Do::Toggle if s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()) == Ok(Status::Playing) => s.TryPauseAsync(),
-                                Do::Toggle => s.TryPlayAsync(),
-                                Do::Prev => s.TrySkipPreviousAsync(),
-                                Do::Next => s.TrySkipNextAsync(),
-                                Do::Seek(secs) => s.TryChangePlaybackPositionAsync((secs.max(0.0) * 10_000_000.0) as i64),
-                                Do::Session(_) => unreachable!(),
-                            };
+                            tell(s, what);
                         }
                         continue;
                     }
@@ -222,6 +254,61 @@ pub fn leave(hwnd: HWND) {
     }
 }
 
+/// Asks whether an app plays something: the answer is there for [`keys_of`] once the message comes.
+pub fn of(whose: Whose) {
+    let _ = jobs().send(Job::Of(whose));
+}
+
+/// The answer, if it is there and belongs to this turn.
+pub fn keys_of(turn: u64) -> Option<Option<Keys>> {
+    OF.lock().ok()?.take_if(|of| of.0 == turn).map(|of| of.1)
+}
+
+pub fn act_on(turn: u64, what: Do) {
+    let _ = jobs().send(Job::Tell(turn, what));
+}
+
+fn tell(s: &Session, what: Do) {
+    let _ = match what {
+        // Not every player knows a toggle: it is told which of the two.
+        Do::Toggle if s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()) == Ok(Status::Playing) => s.TryPauseAsync(),
+        Do::Toggle => s.TryPlayAsync(),
+        Do::Prev => s.TrySkipPreviousAsync(),
+        Do::Next => s.TrySkipNextAsync(),
+        Do::Seek(secs) => s.TryChangePlaybackPositionAsync((secs.max(0.0) * 10_000_000.0) as i64),
+        Do::Session(_) => return,
+    };
+}
+
+/// Whether what plays under this name is the app of this program, whose windows have these names.
+fn is_of(source: &str, path: &str, ids: &[String]) -> bool {
+    let same = |a: &str| a.eq_ignore_ascii_case(source);
+    let file = std::path::Path::new(path);
+    let named = |part: Option<&std::ffi::OsStr>| part.and_then(|p| p.to_str()).is_some_and(same);
+    // An app of the store lies in "Name_version_machine__publisher", and is called "Name_publisher!App".
+    let store = || {
+        let (family, _) = source.split_once('!')?;
+        let (name, publisher) = family.rsplit_once('_')?;
+        Some(path.split('\\').any(|part| part.split_once('_').is_some_and(|(n, rest)| n.eq_ignore_ascii_case(name) && rest.rsplit_once('_').is_some_and(|(_, p)| p.eq_ignore_ascii_case(publisher)))))
+    };
+    !source.is_empty() && (ids.iter().any(|i| same(i)) || named(file.file_name()) || named(file.file_stem()) || store().unwrap_or(false))
+}
+
+/// The one of an app's players that plays, or its first.
+fn player_of(all: &Manager, w: &Whose) -> Option<Session> {
+    let ids: Vec<String> = w.wins.iter().filter_map(|h| shelldata::items::window_app_id(HWND(*h as _))).collect();
+    let mut own: Vec<Session> = all.GetSessions().ok()?.into_iter().filter(|s| s.SourceAppUserModelId().is_ok_and(|id| is_of(&id.to_string(), &w.path, &ids))).collect();
+    let on = own.iter().position(|s| s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()) == Ok(Status::Playing)).unwrap_or(0);
+    (on < own.len()).then(|| own.swap_remove(on))
+}
+
+fn keys(s: &Session) -> windows_core::Result<Option<Keys>> {
+    let info = s.GetPlaybackInfo()?;
+    let (state, c) = (info.PlaybackStatus()?, info.Controls()?);
+    let can = c.IsPlayEnabled()? || c.IsPauseEnabled()? || c.IsPlayPauseToggleEnabled()?;
+    Ok((can && state != Status::Closed).then_some(Keys { on: state == Status::Playing, prev: c.IsPreviousEnabled()?, next: c.IsNextEnabled()? }))
+}
+
 pub fn act(what: Do) {
     let _ = jobs().send(Job::Do(what));
 }
@@ -295,7 +382,26 @@ mod tests {
             println!("{:?}: {:?}", s.SourceAppUserModelId(), read(&s, 1, 0).map(|p| (p.title, p.artist, p.on)));
             println!("cover {:?}", picture(&s).map(|i| (i.width, i.height)));
         }
+        let open = shelldata::apps::open_windows();
+        let mut paths: Vec<&String> = open.iter().map(|w| &w.1).collect();
+        paths.sort();
+        paths.dedup();
+        for path in paths {
+            let w = Whose { wins: open.iter().filter(|w| w.1 == *path).map(|w| w.0).collect(), path: path.clone(), to: 0, msg: 0, turn: 0 };
+            println!("{:?}: {:?}", std::path::Path::new(path).file_name(), player_of(&all, &w).and_then(|s| keys(&s).ok()));
+        }
         println!("current {:?}", all.GetCurrentSession().and_then(|s| s.SourceAppUserModelId()));
+    }
+
+    #[test]
+    fn a_player_is_told_from_another() {
+        let store = r"C:\Program Files\WindowsApps\SpotifyAB.SpotifyMusic_1.2.3.0_x64__zpdnekdrzrea0\Spotify.exe";
+        assert!(is_of("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", store, &[]));
+        assert!(!is_of("SpotifyAB.SpotifyOther_zpdnekdrzrea0!Spotify", store, &[]));
+        assert!(is_of("Spotify.exe", r"C:\Users\a\AppData\Roaming\Spotify\spotify.exe", &[]));
+        assert!(is_of("Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe", &[]));
+        assert!(is_of("308046B0AF4A39CB", r"C:\Program Files\Mozilla Firefox\firefox.exe", &["308046B0AF4A39CB".into()]));
+        assert!(!is_of("Chrome", store, &["Spotify".into()]) && !is_of("", "", &[]));
     }
 
     #[test]

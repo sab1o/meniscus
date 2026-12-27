@@ -233,9 +233,15 @@ const LIP_ROUND: f32 = 12.0;
 const LIP_SEEN: [f32; LIPS] = [0.8, 0.5];
 /// The corner of a notification, and how high the line over an open stack is.
 const CARD_ROUND: f32 = 20.0;
-const BAR: f32 = 26.0;
+const BAR: f32 = 30.0;
 /// How the cards come out from under the top one, and go back.
 const UNFOLD: (f32, f32) = (0.36, 0.8);
+
+/// The room an open stack takes: its line, its cards, and a gap, so that the next app is not taken for one of them.
+const AFTER: f32 = 10.0;
+fn opened(count: usize) -> f32 {
+    BAR + count as f32 * NOTE + AFTER
+}
 
 /// Extra peeking room under a collapsed stack of `count` notifications.
 fn stack_extra(count: usize) -> f32 {
@@ -357,7 +363,7 @@ impl Now {
         let mut h = 0.0;
         for (i, (key, ids)) in groups.into_iter().take(MOST).enumerate() {
             let need = if ids.len() >= 2 && self.expanded.as_deref() == Some(key) {
-                BAR + ids.len() as f32 * NOTE
+                opened(ids.len())
             } else {
                 NOTE + stack_extra(ids.len())
             };
@@ -389,7 +395,7 @@ impl Now {
         let (mut h, mut n) = (0.0, 0);
         for (key, ids) in groups.into_iter().take(MOST) {
             let need = if ids.len() >= 2 && self.expanded.as_deref() == Some(key) {
-                BAR + ids.len() as f32 * NOTE
+                opened(ids.len())
             } else {
                 NOTE + stack_extra(ids.len())
             };
@@ -623,7 +629,7 @@ impl Now {
                 }
                 ui.asleep.set(asleep);
             }
-            cur_y += if is_open { BAR + count as f32 * NOTE } else { NOTE + stack_extra(count) };
+            cur_y += if is_open { opened(count) } else { NOTE + stack_extra(count) };
         }
         if let Some(next) = expand_to {
             self.expanded = next;
@@ -701,6 +707,9 @@ impl Now {
                     y += NOTE;
                 }
             }
+            if open {
+                y += AFTER;
+            }
             if stack && !open {
                 y += NOTE + stack_extra(ids.len());
             }
@@ -711,10 +720,19 @@ impl Now {
     /// The line over an open stack. Whether it was closed, and whether it was cleared.
     fn open_bar(&self, ui: &Ui, bar: Rect, of: &Note, seen: f32) -> (bool, bool) {
         let key = whose(of);
-        ui.paint.text(Rect::new(bar.x + 4.0, bar.y, bar.w - 150.0, bar.h), &of.app, 12.5, Weight::Bold, Side::Left, faded(ui.ink.second, seen));
-        let button = |what: &str, r: Rect, words: &str| small(ui, id((what, key)), r, words, seen);
-        let less = button("stack less", Rect::new(bar.right() - 146.0, bar.y - 1.0, 78.0, 24.0), "Show less");
-        (less, button("stack clear", Rect::new(bar.right() - 56.0, bar.y - 1.0, 56.0, 24.0), "Clear"))
+        // The name folds it, and says so by its arrow. The cross stands over those of the cards.
+        let wide = ui.paint.width(&of.app, 12.5, Weight::Bold).min(bar.w - 90.0);
+        let name = Rect::new(bar.x - 6.0, bar.y, wide + 38.0, bar.h);
+        let less = ui.touch(id(("stack less", key)), name);
+        let near = ui.spring(id(("stack less", key)), 5, if less.hover { 1.0 } else { 0.0 }, 0.16, 1.0).clamp(0.0, 1.0);
+        ui.paint.plate(name, bar.h / 2.0, faded(ui.ink.hover, near * seen));
+        ui.paint.text(Rect::new(bar.x + 4.0, bar.y, wide + 2.0, bar.h), &of.app, 12.5, Weight::Bold, Side::Left, faded(ui.ink.second, seen));
+        ui.paint.icon(point(name.right() - 14.0, bar.center().y), Icon::Up, 10.0, faded(ui.ink.second, seen), 0.0);
+        ui.hint(&less, "Show less", name);
+        let at = Rect::around(point(bar.right() - 22.0, bar.center().y), 24.0, 24.0);
+        let clear = round(ui, id(("stack clear", key)), at, (Icon::Close, 10.0), faded(ui.ink.fill, 0.0), seen);
+        ui.hint(&clear, "Clear", at);
+        (less.clicked, clear.clicked)
     }
 
     /// One of them. `stack`: how many it stands for, and how far it is the top of a stack: that has their
