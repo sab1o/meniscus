@@ -1,6 +1,8 @@
 # Changes
 
-## Next
+## [1.0.2](https://github.com/sab1o/meniscus/releases/tag/v1.0.2), 27 December 2026
+
+An installed 1.0.0 or 1.0.1 updates to it by itself.
 
 - A folder shows its names after 0.16 seconds instead of 0.27, and one of 100,000 files as soon as one of 1,000
 - Searching the names of all files takes a third of the time
@@ -10,6 +12,8 @@
 - The setup is a quarter smaller
 - In the path of Files the folder above can always be clicked, whatever it is called, and a long name is shown whole where there is room
 - The first window of Files in a language that runs from the right does not come up the wrong way round, nor in the old language after a change
+
+`Meniscus-Setup.exe`: 4,702,208 bytes, SHA-256 `cc0a7eb886593fecf2fc6f1e8f5bef656b681ab9134a2957a02717b008faf3ae`
 
 ## [1.0.1](https://github.com/sab1o/meniscus/releases/tag/v1.0.1), 27 December 2026
 

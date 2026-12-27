@@ -18,6 +18,7 @@ Get-FileHash "$HOME\Downloads\Meniscus-Setup.exe"
 
 | Version | Size | SHA-256 of `Meniscus-Setup.exe` |
 |---|--:|---|
+| [1.0.2](https://github.com/sab1o/meniscus/releases/tag/v1.0.2) | 4,702,208 bytes | `cc0a7eb886593fecf2fc6f1e8f5bef656b681ab9134a2957a02717b008faf3ae` |
 | [1.0.1](https://github.com/sab1o/meniscus/releases/tag/v1.0.1) | 6,221,312 bytes | `6d27f0348382234f019ea9d8364babfba69c9d718b33db832776e86fe49e7663` |
 | [1.0.0](https://github.com/sab1o/meniscus/releases/tag/v1.0.0) | 6,118,912 bytes | `37c5ed1eb92d42962c3738a1b42a82374913a164d7e7a902f72c573b2faef354` |
 

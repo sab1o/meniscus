@@ -5,7 +5,7 @@ with Defender on.
 
 | | What was run |
 |---|---|
-| Meniscus | what comes after 1.0.1, built as a release is |
+| Meniscus | 1.0.2, built as a release is a few hours before it |
 | [RustyFiles](https://github.com/gelenmedya/rustyfiles) | folders: the 1.3.4 that can be downloaded. Copying and ZIP: its own code of revision `f93bce69`, called without a window |
 | [WinRust](https://github.com/HuhDept/WinRust) | copying and ZIP: its own code of revision `9f0f3f6e`, called without a window. Its app was not run |
 | robocopy, tar | those of Windows. robocopy with `/MT:16` |
