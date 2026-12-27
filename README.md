@@ -144,4 +144,4 @@ build
 bash dev/tests.sh
 ```
 
-[Contributing](CONTRIBUTING.md) &nbsp;·&nbsp; [How it fits together](docs/ARCHITECTURE.md) &nbsp;·&nbsp; [Changes](CHANGELOG.md) &nbsp;·&nbsp; [Security](SECURITY.md)
+[Contributing](CONTRIBUTING.md) &nbsp;·&nbsp; [How it fits together](docs/ARCHITECTURE.md) &nbsp;·&nbsp; [Changes](CHANGELOG.md) &nbsp;·&nbsp; [Security](SECURITY.md) · [MIT license](LICENSE)
