@@ -1,5 +1,15 @@
 # Changes
 
+## [1.1.3](https://github.com/sab1o/meniscus/releases/tag/v1.1.3), 30 December 2026
+
+An installed Meniscus updates to it by itself.
+
+- The wallpaper of Wallpaper Engine and similar apps is found on versions of Windows 11 before 24H2 too, and when such an app starts after Meniscus: it was Windows' own picture instead
+- Each display shows its own wallpaper where they differ
+- A wallpaper that cannot be read is taken from the copy Windows keeps of it
+
+`Meniscus-Setup.exe`: 4,832,256 bytes, SHA-256 `a3afc1a5b6e5f1f423b107270f3e0d619b4ba76322317dbbf4681f6c4f0e5da9`
+
 ## [1.1.2](https://github.com/sab1o/meniscus/releases/tag/v1.1.2), 30 December 2026
 
 An installed Meniscus updates to it by itself.

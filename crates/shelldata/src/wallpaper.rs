@@ -2,26 +2,43 @@
 
 use crate::{Image, icons};
 use std::path::Path;
+use std::sync::atomic::{AtomicIsize, AtomicU8, Ordering::Relaxed};
 use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Graphics::Imaging::*;
 use windows::Win32::Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow};
-use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+use windows::Win32::System::Com::{CLSCTX_ALL, CLSCTX_INPROC_SERVER, CoCreateInstance, CoTaskMemFree};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+use windows::Win32::UI::Shell::{DesktopWallpaper, IDesktopWallpaper};
 use windows::Win32::UI::WindowsAndMessaging::*;
-use windows_core::{BOOL, HSTRING, Owned, w};
+use windows_core::{BOOL, HSTRING, Owned, PWSTR, w};
 
 /// What the main display shows behind all windows. None where that is one plain colour. Slow, and as large as the
 /// picture is.
 pub fn now() -> Option<Image> {
-    drawn_by_an_app().or_else(|| decoded(&file()?, u32::MAX))
+    everywhere(&[]).main
+}
+
+/// The picture of the main display, and those of others that show something else, by where they begin.
+#[derive(Default)]
+pub struct Walls {
+    pub main: Option<Image>,
+    pub others: Vec<((i32, i32), Image)>,
+}
+
+/// What every display shows. `displays`: where they are.
+pub fn everywhere(displays: &[RECT]) -> Walls {
+    drawn_by_an_app(displays).unwrap_or_else(|| {
+        let others = if displays.len() > 1 { others(of_each_display()) } else { Vec::new() };
+        Walls { main: from_a_file(u32::MAX), others: others.into_iter().filter_map(|(at, file)| Some((at, decoded(&file, u32::MAX)?))).collect() }
+    })
 }
 
 /// The same with no side longer than `longest`, never enlarged. A file is made small while it is read: at no time is
 /// there all of it.
 pub fn small(longest: u32) -> Option<Image> {
-    let app = drawn_by_an_app().map(|all| icons::shrunk(all, longest));
-    app.or_else(|| decoded(&file()?, longest))
+    let app = drawn_by_an_app(&[]).and_then(|w| w.main).map(|all| icons::shrunk(all, longest));
+    app.or_else(|| from_a_file(longest))
 }
 
 /// How Windows lays the picture on a screen.
@@ -62,29 +79,82 @@ fn fit(style: Option<&str>, tile: Option<&str>) -> Fit {
 
 /// Another one than before: another file, the same one written anew, or laid otherwise. Quick.
 #[derive(Clone, PartialEq, Eq, Debug)]
-pub struct Mark(Option<String>, [Option<std::time::SystemTime>; 2], (Fit, [u8; 3]));
+pub struct Mark(Option<String>, [Option<std::time::SystemTime>; 2], (Fit, [u8; 3]), Vec<((i32, i32), String, Option<std::time::SystemTime>)>);
 
 pub fn mark() -> Mark {
     let written = |p: &str| std::fs::metadata(p).and_then(|m| m.modified()).ok();
     let file = file();
     let dates = [file.as_deref().and_then(written), kept().as_deref().and_then(written)];
-    Mark(file, dates, laid())
+    let others = others(of_each_display()).into_iter().map(|(at, file)| (at, written(&file), file)).map(|(at, when, file)| (at, file, when)).collect();
+    Mark(file, dates, laid(), others)
+}
+
+/// The window of an app whose picture was taken last, and how often in a row that came to nothing.
+static SHOWN: AtomicIsize = AtomicIsize::new(0);
+static MISSED: AtomicU8 = AtomicU8::new(0);
+
+/// Whether an app that draws the wallpaper came, went, or had nothing to show yet: Windows tells nobody. Quick.
+pub fn app_changed() -> bool {
+    let guest = hosts().into_iter().find_map(|h| guest(h, process(h))).map_or(0, |g| g.0 as isize);
+    guest != SHOWN.load(Relaxed) && (guest == 0 || MISSED.load(Relaxed) < 5)
+}
+
+/// Where such an app can be: in the desktop's own window, or, before Windows 11 24H2, in one that Explorer
+/// makes behind the icons.
+fn hosts() -> Vec<HWND> {
+    let mut all = Vec::new();
+    // SAFETY: plain questions about windows, which may be gone at any time.
+    unsafe {
+        let Ok(desktop) = FindWindowW(w!("Progman"), None) else { return all };
+        all.push(desktop);
+        let (host, mut last) = (process(desktop), None);
+        while let Ok(h) = FindWindowExW(None, last, w!("WorkerW"), None) {
+            if process(h) == host && IsWindowVisible(h).as_bool() {
+                all.push(h);
+            }
+            last = Some(h);
+            if all.len() > 32 {
+                break;
+            }
+        }
+    }
+    all
 }
 
 /// An app for moving wallpapers draws in a window of its own inside the desktop's: no file has that.
-fn drawn_by_an_app() -> Option<Image> {
-    // SAFETY: plain questions; the desktop may be gone at any time, which they tell.
-    unsafe {
-        let desktop = FindWindowW(w!("Progman"), None).ok()?;
-        if !has_guest(desktop) {
-            return None;
-        }
-        let mut whole = RECT::default();
-        GetWindowRect(desktop, &mut whole).ok()?;
-        // The main display begins at 0, 0, wherever in the window that is.
-        let main = RECT { left: -whole.left, top: -whole.top, right: GetSystemMetrics(SM_CXSCREEN) - whole.left, bottom: GetSystemMetrics(SM_CYSCREEN) - whole.top };
-        copied(desktop, (whole.right - whole.left, whole.bottom - whole.top), main)
-    }
+fn drawn_by_an_app(displays: &[RECT]) -> Option<Walls> {
+    let found = hosts().into_iter().find_map(|h| guest(h, process(h)).map(|g| (h, g)));
+    let Some((host, guest)) = found else {
+        SHOWN.store(0, Relaxed);
+        MISSED.store(0, Relaxed);
+        return None;
+    };
+    // Where the desktop does not give it, the app's own window may.
+    let of = |part: RECT| on(host, part).or_else(|| on(guest, part));
+    let Some(picture) = of(main_display()) else {
+        SHOWN.store(0, Relaxed);
+        MISSED.fetch_add(1, Relaxed);
+        return None;
+    };
+    SHOWN.store(guest.0 as isize, Relaxed);
+    MISSED.store(0, Relaxed);
+    let rest = displays.iter().filter(|r| (r.left, r.top) != (0, 0));
+    Some(Walls { main: Some(picture), others: rest.filter_map(|r| Some(((r.left, r.top), of(*r)?))).collect() })
+}
+
+fn main_display() -> RECT {
+    // SAFETY: plain questions.
+    let (right, bottom) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
+    RECT { left: 0, top: 0, right, bottom }
+}
+
+/// What a window shows on a part of the screens.
+fn on(window: HWND, r: RECT) -> Option<Image> {
+    let mut whole = RECT::default();
+    // SAFETY: a plain question.
+    unsafe { GetWindowRect(window, &mut whole) }.ok()?;
+    let part = RECT { left: r.left - whole.left, top: r.top - whole.top, right: r.right - whole.left, bottom: r.bottom - whole.top };
+    copied(window, (whole.right - whole.left, whole.bottom - whole.top), part)
 }
 
 fn process(h: HWND) -> u32 {
@@ -94,20 +164,21 @@ fn process(h: HWND) -> u32 {
     pid
 }
 
-fn has_guest(desktop: HWND) -> bool {
+/// A window in `desktop` that is not of the process `host`, whose desktop it is.
+fn guest(desktop: HWND, host: u32) -> Option<HWND> {
     struct Look {
         host: u32,
-        found: bool,
+        found: Option<HWND>,
     }
     unsafe extern "system" fn each(h: HWND, to: LPARAM) -> BOOL {
         // SAFETY: `to` is the local below, which nobody else uses meanwhile.
         unsafe {
             let look = &mut *(to.0 as *mut Look);
-            look.found = IsWindowVisible(h).as_bool() && ![0, look.host].contains(&process(h));
-            (!look.found).into()
+            look.found = (IsWindowVisible(h).as_bool() && ![0, look.host].contains(&process(h))).then_some(h);
+            look.found.is_none().into()
         }
     }
-    let mut look = Look { host: process(desktop), found: false };
+    let mut look = Look { host, found: None };
     // SAFETY: the local outlives the call.
     let _ = unsafe { EnumChildWindows(Some(desktop), Some(each), LPARAM(&raw mut look as isize)) };
     look.found
@@ -158,17 +229,55 @@ fn opaque(width: u32, height: u32, mut bgra: Vec<u8>) -> Image {
     Image { width, height, bgra }
 }
 
-/// The file Windows takes the wallpaper from, or its own copy where that is gone.
+/// The picture in the file, or in Windows' own copy where that cannot be read.
+fn from_a_file(longest: u32) -> Option<Image> {
+    let file = file()?;
+    decoded(&file, longest).or_else(|| decoded(&kept()?, longest))
+}
+
+/// The file Windows takes the wallpaper from, or its own copy where that is gone. Where each display has
+/// a picture of its own it is that of the main one.
 fn file() -> Option<String> {
+    let path = of_the_main_display().or_else(last_set)?;
+    if Path::new(&path).exists() { Some(path) } else { kept() }
+}
+
+fn of_the_main_display() -> Option<String> {
+    of_each_display().into_iter().find(|d| d.0 == (0, 0)).map(|d| d.1)
+}
+
+/// Where each display begins, and the file of its picture.
+fn of_each_display() -> Vec<((i32, i32), String)> {
+    // SAFETY: questions to an object of our own; the texts it gives are freed here.
+    unsafe {
+        let Ok(all) = CoCreateInstance::<_, IDesktopWallpaper>(&DesktopWallpaper, None, CLSCTX_ALL) else { return Vec::new() };
+        let text = |p: PWSTR| {
+            let text = p.to_string().ok();
+            CoTaskMemFree(Some(p.0.cast()));
+            text
+        };
+        let one = |i| {
+            let id = HSTRING::from(text(all.GetMonitorDevicePathAt(i).ok()?)?);
+            // One that is not connected has no place.
+            let r = all.GetMonitorRECT(&id).ok().filter(|r| r.right > r.left)?;
+            all.GetWallpaper(&id).ok().and_then(text).filter(|p| !p.is_empty()).map(|p| ((r.left, r.top), p))
+        };
+        (0..all.GetMonitorDevicePathCount().unwrap_or(0)).filter_map(one).collect()
+    }
+}
+
+/// Those that show something else than the main one.
+fn others(all: Vec<((i32, i32), String)>) -> Vec<((i32, i32), String)> {
+    let main = all.iter().find(|d| d.0 == (0, 0)).map(|d| d.1.clone());
+    all.into_iter().filter(|d| main.as_ref().is_some_and(|m| *m != d.1)).collect()
+}
+
+fn last_set() -> Option<String> {
     let mut path = [0u16; 1024];
     // SAFETY: Windows is told how much room there is.
     unsafe { SystemParametersInfoW(SPI_GETDESKWALLPAPER, path.len() as u32, Some(path.as_mut_ptr().cast()), Default::default()) }.ok()?;
     let n = path.iter().position(|&c| c == 0).unwrap_or(path.len());
-    let path = String::from_utf16_lossy(&path[..n]);
-    if path.is_empty() {
-        return None;
-    }
-    if Path::new(&path).exists() { Some(path) } else { kept() }
+    Some(String::from_utf16_lossy(&path[..n])).filter(|p| !p.is_empty())
 }
 
 /// Windows' own copy of the last picture.
@@ -248,10 +357,37 @@ mod tests {
     }
 
     #[test]
+    fn only_displays_with_another_picture_are_read() {
+        let d = |x: i32, p: &str| ((x, 0), p.to_string());
+        assert!(others(vec![d(-1920, "a"), d(0, "a")]).is_empty());
+        assert_eq!(others(vec![d(-1920, "b"), d(0, "a"), d(1920, "a")]), [d(-1920, "b")]);
+        // Without the main one nothing is known to be another.
+        assert!(others(vec![d(1920, "b")]).is_empty());
+    }
+
+    #[test]
+    fn an_app_that_draws_in_the_desktop_is_found() {
+        // SAFETY: two windows of this test, off the screen, which go with it.
+        unsafe {
+            let make = |parent, style| CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Static"), None, style | WS_VISIBLE, -9000, -9000, 20, 20, parent, None, None, None).unwrap();
+            let desktop = make(None, WS_POPUP);
+            assert_eq!(guest(desktop, 1), None);
+            let app = make(Some(desktop), WS_CHILD);
+            assert_eq!(guest(desktop, 1), Some(app));
+            // What the desktop's own process has there is no app.
+            assert_eq!(guest(desktop, std::process::id()), None);
+            DestroyWindow(desktop).unwrap();
+        }
+    }
+
+    #[test]
     #[ignore = "reads the wallpaper of this PC"]
     fn the_wallpaper_of_this_pc() {
         // SAFETY: as above.
         let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        println!("{} places for an app, one there: {}", hosts().len(), app_changed());
+        println!("{} displays with a picture, {} with another", of_each_display().len(), others(of_each_display()).len());
+        println!("the main display has its own: {}, the same as was last set: {}", of_the_main_display().is_some(), of_the_main_display() == last_set());
         for longest in [Some(480), None] {
             let t = std::time::Instant::now();
             let image = longest.map_or_else(now, small).map(|i| (i.width, i.height, i.bgra.len()));

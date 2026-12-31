@@ -100,7 +100,7 @@ const REBIN: usize = 76;
 const REHANG: usize = 77;
 /// Another wallpaper was read.
 const WM_WALL: u32 = WM_APP + 59;
-static WALL: Mutex<Option<Option<shelldata::Image>>> = Mutex::new(None);
+static WALL: Mutex<Option<shelldata::wallpaper::Walls>> = Mutex::new(None);
 static WALL_MARK: Mutex<Option<shelldata::wallpaper::Mark>> = Mutex::new(None);
 /// Counts the wallpapers there were, for who keeps a picture of it.
 pub static WALLS: AtomicU64 = AtomicU64::new(0);
@@ -609,6 +609,33 @@ extern "system" fn DefWindowProcW_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRE
     unsafe { DefWindowProcW(h, m, w, l) }
 }
 
+fn walls_now() -> shelldata::wallpaper::Walls {
+    shelldata::wallpaper::everywhere(&monitors().iter().map(|m| m.0).collect::<Vec<_>>())
+}
+
+/// The windows on displays with a picture of their own get it. The key says which of them this one shows.
+fn hang_own(w: &mut Window, others: &[((i32, i32), shelldata::Image)], hung: &mut Hung) -> bool {
+    let at = (w.monitor.left, w.monitor.top);
+    let Some((_, image)) = others.iter().find(|o| o.0 == at) else { return false };
+    hang_one(w, Some(image), Some(at), hung)
+}
+
+type Hung = Vec<((u32, u32), Option<(i32, i32)>, std::rc::Rc<crate::scene::Wall>)>;
+
+/// One picture for all windows of the same size that show the same.
+fn hang_one(w: &mut Window, image: Option<&shelldata::Image>, of: Option<(i32, i32)>, hung: &mut Hung) -> bool {
+    let b = w.scene.ui.board.bounds();
+    let size = (b.w as u32, b.h as u32);
+    if !hung.iter().any(|k| (k.0, k.1) == (size, of))
+        && let Ok(new) = w.scene.hang(image)
+    {
+        hung.push((size, of, std::rc::Rc::new(new)));
+    }
+    let Some((.., wall)) = hung.iter().find(|k| (k.0, k.1) == (size, of)) else { return false };
+    w.scene.rehang(wall.clone());
+    true
+}
+
 pub fn monitors() -> Vec<(RECT, RECT, f32)> {
     unsafe extern "system" fn collect(m: HMONITOR, _: HDC, _: *mut RECT, lp: LPARAM) -> windows_core::BOOL {
         // SAFETY: `lp` points to the caller's Vec for the duration of EnumDisplayMonitors.
@@ -1103,6 +1130,12 @@ fn reconcile_screens() {
         });
     }
 
+    // A display that came may have a picture of its own.
+    *WALL_MARK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let first = if new_primary == HWND::default() { HWND(old_primary as _) } else { new_primary };
+    // SAFETY: a timer of our own window.
+    unsafe { SetTimer(Some(first), REHANG, 400, None) };
+
     // 3. Migrate primary / desk attachments BEFORE retiring old handles so nothing posts to a dead window.
     if new_primary != HWND::default() && new_primary.0 as isize != old_primary {
         migrate_primary(HWND(old_primary as _), new_primary);
@@ -1450,7 +1483,12 @@ fn stand(forced: Option<bool>, dock_only: bool) -> Result<()> {
             let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
             // First what the dock was last time, then what it is: that takes shortcuts and programs to be read.
             *WALL_MARK.lock().unwrap_or_else(|e| e.into_inner()) = Some(shelldata::wallpaper::mark());
-            let wallpaper = shelldata::wallpaper::now();
+            let mut walls = walls_now();
+            let wallpaper = walls.main.take();
+            // Those of the other displays come right after the first picture.
+            if !walls.others.is_empty() {
+                *WALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(walls);
+            }
             crate::boot::mark("wallpaper");
             let mut docked = crate::boot::dock();
             let was_kept = !docked.is_empty();
@@ -3499,6 +3537,8 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     let mut desk_hwnd = None;
                     let mut stocks: Vec<((u32, u32), Stock)> = Vec::new();
                     let mut art = Some(art);
+                    let own = WALL.lock().unwrap_or_else(|e| e.into_inner()).take().unwrap_or_default();
+                    let mut hung = Vec::new();
                     each(|w| {
                         let b = w.scene.ui.board.bounds();
                         let size = (b.w as u32, b.h as u32);
@@ -3512,6 +3552,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                             let s = s.clone();
                             w.scene.furnish(s);
                         }
+                        hang_own(w, &own.others, &mut hung);
                         if w.desktop_only {
                             w.draw();
                             let _ = SetWindowPos(w.hwnd, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
@@ -4150,7 +4191,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     let new = shelldata::wallpaper::mark();
                     let was = WALL_MARK.lock().unwrap_or_else(|e| e.into_inner()).replace(new.clone());
                     if was != Some(new) {
-                        *WALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(shelldata::wallpaper::now());
+                        *WALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(walls_now());
                         WALLS.fetch_add(1, Ordering::Relaxed);
                         let _ = PostMessageW(Some(HWND(to as _)), WM_WALL, WPARAM(0), LPARAM(0));
                     }
@@ -4160,18 +4201,11 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 });
             }
             WM_WALL => {
-                if let Some(image) = WALL.lock().unwrap_or_else(|e| e.into_inner()).take() {
-                    let mut walls: Vec<((u32, u32), std::rc::Rc<crate::scene::Wall>)> = Vec::new();
+                if let Some(all) = WALL.lock().unwrap_or_else(|e| e.into_inner()).take() {
+                    let mut hung = Vec::new();
                     each(|w| {
-                        let b = w.scene.ui.board.bounds();
-                        let size = (b.w as u32, b.h as u32);
-                        if !walls.iter().any(|k| k.0 == size)
-                            && let Ok(new) = w.scene.hang(image.as_ref())
-                        {
-                            walls.push((size, std::rc::Rc::new(new)));
-                        }
-                        if let Some((_, wall)) = walls.iter().find(|k| k.0 == size) {
-                            w.scene.rehang(wall.clone());
+                        if !hang_own(w, &all.others, &mut hung) {
+                            hang_one(w, all.main.as_ref(), None, &mut hung);
                         }
                         w.again();
                     });
@@ -4289,6 +4323,10 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 }
                 if with(hwnd, |w| w.dock_only) == Some(true) && hwnd.0 as isize == PRIMARY.load(Ordering::Relaxed) {
                     crate::update::tick();
+                    if shelldata::wallpaper::app_changed() {
+                        *WALL_MARK.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                        SetTimer(Some(hwnd), REHANG, 400, None);
+                    }
                 }
             }
             WM_MOUSEMOVE => {
