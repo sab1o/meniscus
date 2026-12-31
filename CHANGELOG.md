@@ -1,5 +1,14 @@
 # Changes
 
+## [1.1.4](https://github.com/sab1o/meniscus/releases/tag/v1.1.4), 30 December 2026
+
+An installed Meniscus updates to it by itself.
+
+- H.265 (HEVC) videos now render frames reliably without Windows' paid codec, keep working across multiple videos in one window, and fall back to our hardware decoder when Windows' own route fails
+- In Settings and Task Manager, clicking the close, minimize or maximize buttons no longer clicks switches scrolled behind them
+
+`Meniscus-Setup.exe`: 4,832,768 bytes, SHA-256 `53e52e54a2352e78c4911192b4bbd5bae9c50fa6aaef27eb322da2b04ab36aae`
+
 ## [1.1.3](https://github.com/sab1o/meniscus/releases/tag/v1.1.3), 30 December 2026
 
 An installed Meniscus updates to it by itself.

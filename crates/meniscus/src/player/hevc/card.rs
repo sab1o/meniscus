@@ -118,8 +118,8 @@ fn table(s: &Stream, p: &Sheet, h: &Head, order: i32, slot: usize, refs: &[(usiz
     let tiles = p.tiles.as_ref();
     t.f(&[
         (on(p.within), 1), (on(p.skips), 1), (on(p.qp_deep.is_some()), 1), (on(p.slice_qp), 1), (on(p.weighted[0]), 1), (on(p.weighted[1]), 1), (on(p.lossless), 1),
-        (on(tiles.is_some()), 1), (on(p.rows_apart), 1), (on(tiles.is_none_or(|t| t.2)), 1), (on(tiles.is_none_or(|t| t.3)), 1), (on(p.over_slices), 1),
-        (on(p.edge_changes), 1), (on(p.edge_off), 1), (on(p.order_changes), 1), (on(p.more), 1), (on(read::begins(h.kind)), 1), (on(read::alone(h.kind)), 1), (on(read::begins(h.kind)), 1),
+        (on(tiles.is_some()), 1), (on(p.rows_apart), 1), (on(tiles.is_some_and(|t| t.2)), 1), (on(tiles.is_none_or(|t| t.3)), 1), (on(p.over_slices), 1),
+        (on(p.edge_changes), 1), (on(p.edge_off), 1), (on(p.order_changes), 1), (on(p.more), 1), (on(read::begins(h.kind)), 1), (on(read::alone(h.kind)), 1), (on(read::begins(h.kind) || h.intra), 1),
     ]);
     t.b(&[p.colour_qp[0] as u32, p.colour_qp[1] as u32]);
     t.b(&tiles.map_or([0, 0], |t| [t.0.len() as u32 - 1, t.1.len() as u32 - 1]));
@@ -359,6 +359,9 @@ impl Room {
                 if c.ConfigBitstreamRaw == 1 {
                     how = Some(c);
                     break;
+                }
+                if c.ConfigBitstreamRaw == 2 && how.is_none() {
+                    how = Some(c);
                 }
             }
             let decoder = video.CreateVideoDecoder(&what, &how.ok_or_else(Error::empty)?)?;

@@ -9,6 +9,7 @@ use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{RECT, S_OK};
+use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::Dwm::DwmFlush;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM;
 use windows::Win32::Media::Audio::AudioCategory_Movie;
@@ -44,8 +45,8 @@ pub enum Ask {
     /// The window is not seen.
     Rest(bool),
     Close,
-    /// What the media engine says of itself.
-    Heard(u32, usize),
+    /// What the media engine says of itself, with which engine said it.
+    Heard(u32, u32, usize),
 }
 
 /// What the film is, once its beginning was read.
@@ -138,8 +139,8 @@ impl Engine {
                 let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
                 let news = News { tell, wake: Box::new(wake), shared: to };
                 if MFStartup(MF_VERSION, MFSTARTUP_LITE).is_ok() {
-                    super::hevc::ready(dev.card());
-                    match Player::new(dev, start, back, &news) {
+                    let tried = super::hevc::ready(dev.card());
+                    match Player::new(dev, start, back, &news, tried) {
                         Ok(mut p) => {
                             p.run(&asked);
                             p.awake(false);
@@ -198,13 +199,13 @@ impl News {
 }
 
 #[implement(IMFMediaEngineNotify)]
-struct Ear(Sender<Ask>);
+struct Ear(Sender<Ask>, u32);
 
 impl IMFMediaEngineNotify_Impl for Ear_Impl {
     fn EventNotify(&self, event: u32, param1: usize, _: u32) -> Result<()> {
         // The time is asked for, not told.
         if event != MF_MEDIA_ENGINE_EVENT_TIMEUPDATE.0 as u32 && event != MF_MEDIA_ENGINE_EVENT_PROGRESS.0 as u32 {
-            let _ = self.0.send(Ask::Heard(event, param1));
+            let _ = self.0.send(Ask::Heard(self.1, event, param1));
         }
         Ok(())
     }
@@ -213,6 +214,10 @@ impl IMFMediaEngineNotify_Impl for Ear_Impl {
 struct Player<'a> {
     dev: Device,
     engine: IMFMediaEngineEx,
+    back: Sender<Ask>,
+    turn: u32,
+    /// Our H.265 decoder was already registered before this engine tried.
+    tried: bool,
     news: &'a News,
     start: Start,
     reel: Option<Reel>,
@@ -236,15 +241,15 @@ struct Player<'a> {
 }
 
 /// The engine on the card the window is drawn with.
-fn made(dev: &Device, back: Sender<Ask>, silent: bool) -> Result<IMFMediaEngineEx> {
+fn made(dev: &Device, back: Sender<Ask>, turn: u32, silent: bool) -> Result<IMFMediaEngineEx> {
     // SAFETY: objects of our own, used on this thread; the engine speaks to `Ear` from threads of its own.
     unsafe {
         let mut how = None;
         MFCreateAttributes(&mut how, 4)?;
         let how = how.ok_or_else(Error::empty)?;
-        let ear: IMFMediaEngineNotify = Ear(back).into();
+        let ear: IMFMediaEngineNotify = Ear(back, turn).into();
         how.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &ear)?;
-        how.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &manager(dev)?)?;
+        how.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &manager(dev.card())?)?;
         how.SetUINT32(&MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM.0 as u32)?;
         how.SetUINT32(&MF_MEDIA_ENGINE_AUDIO_CATEGORY, AudioCategory_Movie.0 as u32)?;
         let maker: IMFMediaEngineClassFactory = CoCreateInstance(&CLSID_MFMediaEngineClassFactory, None, CLSCTX_ALL)?;
@@ -252,35 +257,44 @@ fn made(dev: &Device, back: Sender<Ask>, silent: bool) -> Result<IMFMediaEngineE
     }
 }
 
+/// Starts a fresh engine on the film described by `start`.
+fn open_engine(dev: &Device, start: &Start, back: Sender<Ask>, turn: u32) -> Result<IMFMediaEngineEx> {
+    let engine = made(dev, back, turn, start.silent)?;
+    // SAFETY: calls on an engine of our own. As a stream, a name may have any letters in it.
+    unsafe {
+        let _ = engine.SetVolume(start.volume);
+        let _ = engine.SetMuted(start.muted);
+        let _ = engine.SetLoop(start.again);
+        let _ = engine.SetDefaultPlaybackRate(start.rate);
+        let file = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, &HSTRING::from(&start.path))?;
+        engine.SetSourceFromByteStream(&file, &BSTR::from(&start.path))?;
+    }
+    Ok(engine)
+}
+
 /// What lends the card to Media Foundation.
-pub fn manager(dev: &Device) -> Result<IMFDXGIDeviceManager> {
+pub fn manager(dev: &ID3D11Device) -> Result<IMFDXGIDeviceManager> {
     let (mut token, mut keeps) = (0, None);
     // SAFETY: written into locals; the device is protected against several threads already.
     unsafe {
         MFCreateDXGIDeviceManager(&mut token, &mut keeps)?;
         let keeps = keeps.ok_or_else(Error::empty)?;
-        keeps.ResetDevice(dev.card(), token)?;
+        keeps.ResetDevice(dev, token)?;
         Ok(keeps)
     }
 }
 
 impl<'a> Player<'a> {
-    fn new(dev: Device, start: Start, back: Sender<Ask>, news: &'a News) -> Result<Self> {
-        let engine = made(&dev, back, start.silent)?;
-        // SAFETY: calls on an engine of our own. As a stream, a name may have any letters in it.
-        unsafe {
-            let _ = engine.SetVolume(start.volume);
-            let _ = engine.SetMuted(start.muted);
-            let _ = engine.SetLoop(start.again);
-            let _ = engine.SetDefaultPlaybackRate(start.rate);
-            let file = MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, &HSTRING::from(&start.path))?;
-            engine.SetSourceFromByteStream(&file, &BSTR::from(&start.path))?;
-        }
+    fn new(dev: Device, start: Start, back: Sender<Ask>, news: &'a News, tried: bool) -> Result<Self> {
+        let engine = open_engine(&dev, &start, back.clone(), 0)?;
         news.shared.now.store(start.from.to_bits(), Relaxed);
         let plays = start.plays;
         Ok(Self {
             dev,
             engine,
+            back,
+            turn: 0,
+            tried,
             news,
             start,
             reel: None,
@@ -370,26 +384,56 @@ impl<'a> Player<'a> {
                     let _ = e.SetPlaybackRate(r);
                 }
                 Ask::Volume(v, muted) => {
+                    (self.start.volume, self.start.muted) = (v, muted);
                     let _ = e.SetVolume(v);
                     let _ = e.SetMuted(muted);
                 }
-                Ask::Loop(on) => drop(e.SetLoop(on)),
+                Ask::Loop(on) => {
+                    self.start.again = on;
+                    let _ = e.SetLoop(on);
+                }
                 Ask::Step(on) => self.step(on),
                 Ask::Sound(at) => self.sound(at),
                 Ask::Rest(on) => {
                     self.rests = on;
                     self.look();
                 }
-                Ask::Heard(what, more) => self.heard(MF_MEDIA_ENGINE_EVENT(what as i32), more),
-                Ask::Close => {}
+                Ask::Heard(turn, what, more) if turn == self.turn => self.heard(MF_MEDIA_ENGINE_EVENT(what as i32), more),
+                Ask::Heard(..) | Ask::Close => {}
             }
         }
+    }
+
+    /// If Windows' own decoder failed before a picture was shown, registers ours and tries once more.
+    fn retry(&mut self) -> bool {
+        if self.given || self.tried || !super::hevc::fallback(self.dev.card()) {
+            return false;
+        }
+        self.tried = true;
+        self.turn = self.turn.wrapping_add(1);
+        self.open = false;
+        self.shown = -1.0;
+        self.seeking = false;
+        self.next = None;
+        self.awake(false);
+        // SAFETY: shutting down the failed engine before opening a new one.
+        unsafe { let _ = self.engine.Shutdown(); }
+        let Ok(engine) = open_engine(&self.dev, &self.start, self.back.clone(), self.turn) else {
+            return false;
+        };
+        self.engine = engine;
+        true
     }
 
     fn heard(&mut self, what: MF_MEDIA_ENGINE_EVENT, _more: usize) {
         match what {
             MF_MEDIA_ENGINE_EVENT_LOADEDMETADATA => {
-                let Some(facts) = self.facts() else { return self.news.say(Tell::Failed) };
+                let Some(facts) = self.facts() else {
+                    if !self.retry() {
+                        self.news.say(Tell::Failed);
+                    }
+                    return;
+                };
                 self.open = true;
                 self.news.say(Tell::Open(facts));
                 // SAFETY: calls on our own engine.
@@ -422,6 +466,9 @@ impl<'a> Player<'a> {
                 self.news.say(Tell::Ended);
             }
             MF_MEDIA_ENGINE_EVENT_ERROR | MF_MEDIA_ENGINE_EVENT_STREAMRENDERINGERROR => {
+                if self.retry() {
+                    return;
+                }
                 self.plays = false;
                 self.awake(false);
                 self.news.say(Tell::Failed);

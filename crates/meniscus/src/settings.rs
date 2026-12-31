@@ -814,8 +814,10 @@ impl Settings {
         if self.tab == Tab::Replay && self.pc.mics.is_none() {
             self.pc.listen();
         }
-        self.ui.covered.set(self.menu.is_open().then_some(whole));
+        let header = Rect::new(SIDE, 0.0, whole.w - SIDE, NAV + 28.0);
+        self.ui.covered.set(Some(if self.menu.is_open() { whole } else { header }));
         self.page(Rect::new(SIDE, 0.0, whole.w - SIDE, whole.h));
+        self.ui.covered.set(self.menu.is_open().then_some(whole));
         self.sidebar(Rect::new(0.0, 0.0, SIDE, whole.h));
         let r = Rect::new(whole.right() - 16.0 - 132.0, 18.0, 132.0, 44.0);
         let icons = [Icon::Min, if self.maximized { Icon::Restore } else { Icon::Max }, Icon::Close];
@@ -2408,5 +2410,26 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Clicking the close button closes the window instead of flipping a switch scrolled behind it.
+    #[test]
+    fn the_window_buttons_are_not_stolen_by_a_scrolled_row() {
+        let mut s = Settings::new(&Device::new().unwrap(), (980, 720), 1.0, true, true).unwrap();
+        s.ui.still = true;
+        s.tab = Tab::Dock;
+        s.frame(1.0 / 60.0).unwrap();
+        let corner = s.parts[Tab::Dock as usize].iter().find(|p| p.0 == "Corner").unwrap().1;
+        s.scroll = corner + 30.0 + ROW * 3.0;
+        s.frame(1.0 / 60.0).unwrap();
+        let before = s.config.corner;
+        let close = point(980.0 - 16.0 - 22.0, 40.0);
+        s.ui.pointer = ui::touch::Pointer { at: Some(close), down: true, pressed: true, ..Default::default() };
+        let (_, act1) = s.frame(1.0 / 60.0).unwrap();
+        s.ui.pointer = ui::touch::Pointer { at: Some(close), down: false, released: true, ..Default::default() };
+        let (_, act2) = s.frame(1.0 / 60.0).unwrap();
+        assert!(act1.is_none());
+        assert!(act2 == Some(Do::Close));
+        assert_eq!(s.config.corner, before, "nothing behind the button may flip");
     }
 }

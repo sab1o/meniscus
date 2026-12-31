@@ -115,7 +115,7 @@ fn open(dev: &Device, path: &str, size: [u32; 2]) -> Result<IMFSourceReader> {
         let mut how = None;
         MFCreateAttributes(&mut how, 2)?;
         let how = how.ok_or_else(Error::empty)?;
-        how.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &super::engine::manager(dev)?)?;
+        how.SetUnknown(&MF_SOURCE_READER_D3D_MANAGER, &super::engine::manager(dev.card())?)?;
         how.SetUINT32(&MF_SOURCE_READER_ENABLE_ADVANCED_VIDEO_PROCESSING, 1)?;
         let film = MFCreateSourceReaderFromURL(&HSTRING::from(path), &how)?;
         film.SetStreamSelection(MF_SOURCE_READER_ALL_STREAMS.0 as u32, false)?;

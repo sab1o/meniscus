@@ -221,8 +221,9 @@ impl Stream {
         s.apart = s.chroma == 3 && b.bit()?;
         (s.width, s.height) = (b.upto(16384)?, b.upto(16384)?);
         if b.bit()? {
-            for v in &mut s.hidden {
-                *v = b.upto(8192)? * if s.chroma == 1 { 2 } else { 1 };
+            let scale = [if matches!(s.chroma, 1 | 2) { 2 } else { 1 }, if s.chroma == 1 { 2 } else { 1 }];
+            for (i, v) in s.hidden.iter_mut().enumerate() {
+                *v = b.upto(8192)? * scale[i / 2];
             }
         }
         s.deep = [b.upto(8)?, b.upto(8)?];
@@ -378,6 +379,7 @@ pub struct Head {
     pub sheet: usize,
     pub kind: u8,
     pub layer: u8,
+    pub intra: bool,
     pub shown: bool,
     pub order: u32,
     pub near: Near,
@@ -447,7 +449,7 @@ impl Sets {
         h.sheet = b.upto(63)? as usize;
         let (s, p) = self.of(&h)?;
         b.skip(p.extra as usize);
-        b.upto(2)?;
+        h.intra = b.upto(2)? == 2;
         if p.shows {
             h.shown = b.bit()?;
         }
@@ -511,4 +513,35 @@ pub fn parts(all: &[u8]) -> Vec<&[u8]> {
         &part[..part.iter().rposition(|b| *b != 0).map_or(0, |n| n + 1)]
     };
     starts.iter().zip(ends).map(cut).filter(|p| p.len() > 2).collect()
+}
+
+/// The parameter sets in an ISO `hvcC` configuration box, where a container passes that instead of start codes.
+pub fn hvcc(all: &[u8]) -> Vec<&[u8]> {
+    let mut out = Vec::new();
+    if all.len() < 23 || all[0] != 1 {
+        return out;
+    }
+    let mut at = 23;
+    for _ in 0..all[22] {
+        if at + 3 > all.len() {
+            break;
+        }
+        let n = u16::from_be_bytes([all[at + 1], all[at + 2]]) as usize;
+        at += 3;
+        for _ in 0..n {
+            if at + 2 > all.len() {
+                return out;
+            }
+            let len = u16::from_be_bytes([all[at], all[at + 1]]) as usize;
+            at += 2;
+            if at + len > all.len() {
+                return out;
+            }
+            if len > 2 {
+                out.push(&all[at..at + len]);
+            }
+            at += len;
+        }
+    }
+    out
 }

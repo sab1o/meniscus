@@ -1368,6 +1368,10 @@ impl Page {
         let entries = self.entries.take();
         let mut y = page.y - off;
         let mut flip = None;
+        let prev_covered = self.ui.covered.get();
+        if prev_covered.is_none() {
+            self.ui.covered.set(Some(Rect::new(r.x, 0.0, r.w, NAV + 32.0)));
+        }
         if let Some(all) = &entries {
             let shown: Vec<&startup::Entry> = all.iter().filter(|e| e.name.to_lowercase().contains(words.trim())).collect();
             if !shown.is_empty() {
@@ -1406,6 +1410,7 @@ impl Page {
         } else {
             placeholders(&self.ui, page, ENTRY, 5, true);
         }
+        self.ui.covered.set(prev_covered);
         self.tall = y + off - page.y + 12.0;
         self.entries = entries;
         let ui = &self.ui;

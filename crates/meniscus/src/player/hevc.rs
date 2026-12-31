@@ -6,7 +6,8 @@ mod read;
 
 use card::{Card, MORE, Shown, made_of};
 use read::Sets;
-use std::sync::{Mutex, MutexGuard, Once, PoisonError};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 use windows::Win32::Foundation::{E_INVALIDARG, E_NOTIMPL, E_POINTER, HANDLE};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Media::MediaFoundation::*;
@@ -20,14 +21,43 @@ const LENT: u32 = 32;
 #[cfg(test)]
 static MADE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
+/// Whether our local decoder has been registered in this process (kept alive by its own `MFStartup` reference).
+static OWNED: AtomicBool = AtomicBool::new(false);
+static REGISTER: Mutex<()> = Mutex::new(());
+
 /// Has this process decode H.265 with `dev` where Windows cannot. After Media Foundation was started.
-pub fn ready(dev: &ID3D11Device) {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        if !windows_can() && card::can(dev) {
-            let _ = known();
-        }
-    });
+/// Returns whether our decoder is registered.
+pub fn ready(dev: &ID3D11Device) -> bool {
+    let _guard = REGISTER.lock().unwrap_or_else(PoisonError::into_inner);
+    if OWNED.load(Relaxed) {
+        return true;
+    }
+    if !windows_can() && card::can(dev) && register().is_ok() {
+        return true;
+    }
+    false
+}
+
+/// Registers our decoder even when Windows listed one of its own, after that one failed.
+/// Returns true if our decoder was newly registered and the caller should try again.
+pub fn fallback(dev: &ID3D11Device) -> bool {
+    let _guard = REGISTER.lock().unwrap_or_else(PoisonError::into_inner);
+    if OWNED.load(Relaxed) || !card::can(dev) {
+        return false;
+    }
+    register().is_ok()
+}
+
+fn register() -> Result<()> {
+    // SAFETY: one process-lifetime MFStartup keeps MFTRegisterLocal registered even if every engine shuts down.
+    unsafe { MFStartup(MF_VERSION, MFSTARTUP_LITE)? };
+    if let Err(e) = known() {
+        // SAFETY: balances the startup above on failure.
+        unsafe { let _ = MFShutdown(); }
+        return Err(e);
+    }
+    OWNED.store(true, Relaxed);
+    Ok(())
 }
 
 fn windows_can() -> bool {
@@ -88,6 +118,8 @@ struct Is {
     room: Option<(IMFVideoSampleAllocatorEx, (u32, u32), GUID)>,
     /// The stream before pictures of another size: what is handed on has it.
     says: Option<((u32, u32), GUID)>,
+    /// Which SPS the stream is currently decoding with.
+    active: Option<usize>,
     changed: bool,
     /// Pictures in a row that could not be made.
     broken: u32,
@@ -120,8 +152,13 @@ impl Is {
         unsafe {
             about.SetUINT32(&MF_SA_D3D11_AWARE, 1)?;
             about.SetUINT32(&MFT_SUPPORT_DYNAMIC_FORMAT_CHANGE, 1)?;
+            about.SetUINT32(&MFT_DECODER_EXPOSE_OUTPUT_TYPES_IN_NATIVE_ORDER, 1)?;
         }
-        Ok(Self { about, wants, from: None, to: None, sets: Sets::default(), manager: None, card: None, room: None, says: None, changed: false, broken: 0 })
+        Ok(Self { about, wants, from: None, to: None, sets: Sets::default(), manager: None, card: None, room: None, says: None, active: None, changed: false, broken: 0 })
+    }
+
+    fn current_stream(&self) -> Option<&read::Stream> {
+        self.active.and_then(|i| self.sets.streams.get(i)?.as_ref()).or_else(|| self.sets.streams.iter().flatten().next())
     }
 
     /// How large the pictures are and what they are made of, as far as is known.
@@ -129,7 +166,7 @@ impl Is {
         if let Some(s) = self.says {
             return Some(s);
         }
-        if let Some(s) = self.sets.streams.iter().flatten().next() {
+        if let Some(s) = self.current_stream() {
             return Some((s.size(), kind_of(s)?));
         }
         // SAFETY: a plain question.
@@ -140,12 +177,17 @@ impl Is {
     fn gives(&self) -> Result<IMFMediaType> {
         let from = self.from.as_ref().ok_or(MF_E_TRANSFORM_TYPE_NOT_SET)?;
         let ((w, h), kind) = self.shape().ok_or(MF_E_TRANSFORM_TYPE_NOT_SET)?;
+        let stride = w * if kind == MFVideoFormat_P010 { 2 } else { 1 };
+        let bytes = stride * h * 3 / 2;
         // SAFETY: a type of our own; what the stream says of its time, shape and colours is passed on.
         unsafe {
             let new = MFCreateMediaType()?;
             new.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
             new.SetGUID(&MF_MT_SUBTYPE, &kind)?;
             new.SetUINT64(&MF_MT_FRAME_SIZE, u64::from(w) << 32 | u64::from(h))?;
+            new.SetUINT32(&MF_MT_DEFAULT_STRIDE, stride)?;
+            new.SetUINT32(&MF_MT_FIXED_SIZE_SAMPLES, 1)?;
+            new.SetUINT32(&MF_MT_SAMPLE_SIZE, bytes)?;
             new.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
             new.SetUINT32(&MF_MT_ALL_SAMPLES_INDEPENDENT, 1)?;
             for key in [MF_MT_FRAME_RATE, MF_MT_PIXEL_ASPECT_RATIO] {
@@ -153,7 +195,7 @@ impl Is {
                     new.SetUINT64(&key, v)?;
                 }
             }
-            let s = self.sets.streams.iter().flatten().next();
+            let s = self.current_stream();
             if let Some(s) = s {
                 new.SetUINT32(&MF_MT_VIDEO_NOMINAL_RANGE, if s.full { MFNominalRange_0_255 } else { MFNominalRange_16_235 }.0 as u32)?;
                 if let Some(c) = s.colours {
@@ -224,7 +266,8 @@ impl Is {
             }
         }
         let Some(head) = head else { return Ok(()) };
-        let (stream, _) = self.sets.of(&head).ok_or(MF_E_INVALID_STREAM_DATA)?;
+        let (stream, sheet) = self.sets.of(&head).ok_or(MF_E_INVALID_STREAM_DATA)?;
+        self.active = Some(sheet.of);
         let now = (stream.size(), kind_of(stream).ok_or(MF_E_INVALIDMEDIATYPE)?);
         if self.card.is_none() {
             self.card = Some(Card::new(&self.device()?)?);
@@ -271,7 +314,8 @@ impl Is {
                 let room = IMFVideoSampleAllocatorEx::from_raw(made);
                 room.SetDirectXManager(self.manager.as_ref().ok_or(MF_E_DXGI_DEVICE_NOT_INITIALIZED)?)?;
                 let how = attributes()?;
-                how.SetUINT32(&MF_SA_D3D11_BINDFLAGS, self.wants.GetUINT32(&MF_SA_D3D11_BINDFLAGS).unwrap_or(D3D11_BIND_SHADER_RESOURCE.0 as u32))?;
+                let bind = self.wants.GetUINT32(&MF_SA_D3D11_BINDFLAGS).unwrap_or(D3D11_BIND_DECODER.0 as u32);
+                how.SetUINT32(&MF_SA_D3D11_BINDFLAGS, bind)?;
                 room.InitializeSampleAllocatorEx(1, LENT, &how, &to)?;
                 self.room = Some((room, shape.0, shape.1));
             }
@@ -351,7 +395,8 @@ impl IMFTransform_Impl for Decoder_Impl {
     fn GetOutputStreamInfo(&self, stream: u32) -> Result<MFT_OUTPUT_STREAM_INFO> {
         first(stream)?;
         let how = MFT_OUTPUT_STREAM_WHOLE_SAMPLES.0 | MFT_OUTPUT_STREAM_SINGLE_SAMPLE_PER_BUFFER.0 | MFT_OUTPUT_STREAM_FIXED_SAMPLE_SIZE.0 | MFT_OUTPUT_STREAM_PROVIDES_SAMPLES.0;
-        Ok(MFT_OUTPUT_STREAM_INFO { dwFlags: how as u32, ..Default::default() })
+        let size = self.is().shape().map_or(0, |((w, h), k)| w * h * 3 / 2 * if k == MFVideoFormat_P010 { 2 } else { 1 });
+        Ok(MFT_OUTPUT_STREAM_INFO { dwFlags: how as u32, cbSize: size, ..Default::default() })
     }
 
     fn GetAttributes(&self) -> Result<IMFAttributes> {
@@ -406,17 +451,25 @@ impl IMFTransform_Impl for Decoder_Impl {
             if what.GetGUID(&MF_MT_MAJOR_TYPE)? != MFMediaType_Video || ![MFVideoFormat_HEVC, MFVideoFormat_HEVC_ES].contains(&what.GetGUID(&MF_MT_SUBTYPE)?) {
                 return Err(MF_E_INVALIDMEDIATYPE.into());
             }
-            if let Ok(n) = what.GetBlobSize(&MF_MT_MPEG_SEQUENCE_HEADER) {
-                let mut head = vec![0; n as usize];
-                what.GetBlob(&MF_MT_MPEG_SEQUENCE_HEADER, &mut head, None)?;
-                read::parts(&head).iter().for_each(|p| _ = sets.keep(p));
+            for key in [MF_MT_MPEG_SEQUENCE_HEADER, MF_MT_USER_DATA] {
+                if let Ok(n) = what.GetBlobSize(&key) {
+                    let mut head = vec![0; n as usize];
+                    what.GetBlob(&key, &mut head, None)?;
+                    read::parts(&head).iter().for_each(|p| _ = sets.keep(p));
+                    if sets.streams.iter().all(Option::is_none) {
+                        read::hvcc(&head).iter().for_each(|p| _ = sets.keep(p));
+                    }
+                    if sets.streams.iter().any(Option::is_some) {
+                        break;
+                    }
+                }
             }
         }
         if sets.streams.iter().flatten().any(|s| kind_of(s).is_none()) {
             return Err(MF_E_INVALIDMEDIATYPE.into());
         }
         if how & MFT_SET_TYPE_TEST_ONLY.0 as u32 == 0 {
-            (is.from, is.sets, is.says, is.changed) = (Some(copy(what)?), sets, None, false);
+            (is.from, is.sets, is.says, is.active, is.changed) = (Some(copy(what)?), sets, None, None, false);
             (is.card, is.to, is.room) = (None, None, None);
         }
         Ok(())
@@ -525,6 +578,21 @@ mod tests {
     use super::*;
     use std::sync::atomic::Ordering::Relaxed;
 
+    #[test]
+    fn hvcc_extracts_parameter_sets() {
+        let mut box_bytes = vec![0u8; 23];
+        box_bytes[0] = 1;
+        box_bytes[22] = 2; // 2 arrays: SPS (33) and PPS (34)
+        // Array 0: 1 NAL of length 4
+        box_bytes.extend_from_slice(&[33, 0, 1, 0, 4, 0x42, 0x01, 0xaa, 0xbb]);
+        // Array 1: 1 NAL of length 3
+        box_bytes.extend_from_slice(&[34, 0, 1, 0, 3, 0x44, 0x01, 0xcc]);
+        let got = read::hvcc(&box_bytes);
+        assert_eq!(got, vec![&[0x42, 0x01, 0xaa, 0xbb][..], &[0x44, 0x01, 0xcc][..]]);
+        assert!(read::hvcc(&[0; 23]).is_empty());
+        assert!(read::hvcc(&[1; 10]).is_empty());
+    }
+
     fn begin() -> render::Device {
         // SAFETY: this thread's own.
         unsafe {
@@ -558,11 +626,71 @@ mod tests {
         }
     }
 
+    /// Lists what H.265 decoders Windows registers on this PC.
+    #[test]
+    #[ignore = "lists what this PC has"]
+    fn what_windows_has() {
+        begin();
+        let hard = MFT_ENUM_FLAG_HARDWARE | MFT_ENUM_FLAG_SORTANDFILTER;
+        let soft = MFT_ENUM_FLAG_SYNCMFT | MFT_ENUM_FLAG_ASYNCMFT | MFT_ENUM_FLAG_SORTANDFILTER;
+        for (what, how) in [("of the card", hard), ("of Windows", soft)] {
+            println!("{what}: {:?}", listed(how));
+        }
+    }
+
+    /// The names of those that say they decode H.265.
+    fn listed(how: MFT_ENUM_FLAG) -> Vec<String> {
+        let what = MFT_REGISTER_TYPE_INFO { guidMajorType: MFMediaType_Video, guidSubtype: MFVideoFormat_HEVC };
+        let (mut all, mut n) = (std::ptr::null_mut::<Option<IMFActivate>>(), 0);
+        // SAFETY: as in `windows_can`.
+        unsafe {
+            MFTEnumEx(MFT_CATEGORY_VIDEO_DECODER, how, Some(&what), None, &mut all, &mut n).unwrap();
+            let out = (0..n as usize)
+                .map(|i| {
+                    let one = (*all.add(i)).take().unwrap();
+                    let mut name = [0; 200];
+                    let _ = one.GetString(&MFT_FRIENDLY_NAME_Attribute, &mut name, None);
+                    String::from_utf16_lossy(&name).trim_end_matches('\0').to_string()
+                })
+                .collect();
+            windows::Win32::System::Com::CoTaskMemFree(Some(all.cast_const().cast()));
+            out
+        }
+    }
+
     /// Each picture of made-up films against the one that ffmpeg makes of it: `dev/hevc.sh` makes both.
     #[test]
     #[ignore = "needs the films of dev/hevc.sh"]
     fn pictures_are_as_they_should_be() {
-        let dev = begin();
+        begin();
+        for card in cards() {
+            assert!(card::can(&card));
+            pictures(card);
+        }
+    }
+
+    /// Every card of this PC that decodes H.265.
+    fn cards() -> Vec<ID3D11Device> {
+        use windows::Win32::Graphics::{Direct3D::D3D_DRIVER_TYPE_UNKNOWN, Dxgi::*};
+        // SAFETY: plain creation calls, into locals.
+        unsafe {
+            let all: IDXGIFactory1 = CreateDXGIFactory1().unwrap();
+            (0..)
+                .map_while(|i| all.EnumAdapters1(i).ok())
+                .filter_map(|a| {
+                    let mut dev = None;
+                    let flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT;
+                    let name = a.GetDesc1().map(|d| String::from_utf16_lossy(&d.Description).trim_end_matches('\0').to_string());
+                    let made = D3D11CreateDevice(&a, D3D_DRIVER_TYPE_UNKNOWN, Default::default(), flags, None, D3D11_SDK_VERSION, Some(&mut dev), None, None);
+                    let dev = dev.filter(card::can);
+                    println!("{name:?}: made {:?}, decodes {}", made.is_ok(), dev.is_some());
+                    dev.inspect(|d| _ = d.cast::<ID3D11Multithread>().unwrap().SetMultithreadProtected(true))
+                })
+                .collect()
+        }
+    }
+
+    fn pictures(card: ID3D11Device) {
         let mut films: Vec<_> = std::fs::read_dir("../../target/dev/hevc/films").unwrap().flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "mp4")).collect();
         films.sort();
         assert!(!films.is_empty());
@@ -575,7 +703,7 @@ mod tests {
                 let kind = r.GetNativeMediaType(track, 0).unwrap();
                 r.SetCurrentMediaType(track, None, &kind).unwrap();
                 let t: IMFTransform = Decoder { is: Mutex::new(Is::new().unwrap()) }.into();
-                let keeps = super::super::engine::manager(&dev).unwrap();
+                let keeps = super::super::engine::manager(&card).unwrap();
                 t.ProcessMessage(MFT_MESSAGE_SET_D3D_MANAGER, keeps.as_raw() as usize).unwrap();
                 t.SetInputType(0, &kind, 0).unwrap();
                 t.SetOutputType(0, &t.GetOutputAvailableType(0, 0).unwrap(), 0).unwrap();
@@ -603,7 +731,7 @@ mod tests {
                                 let at = s.GetSampleTime().unwrap();
                                 assert!(at > last, "{path:?}: {at} after {last}");
                                 last = at;
-                                let got = bytes(dev.card(), &s);
+                                let got = bytes(&card, &s);
                                 if want.get(off..off + got.len()) != Some(&got[..]) {
                                     wrong.push(n);
                                 }
@@ -626,32 +754,62 @@ mod tests {
         }
     }
 
-    /// Windows' own player takes this one where nothing else is asked for, also after jumps.
+    /// Windows' own player takes this one, renders real frames through TransferVideoFrame, keeps working after jumps,
+    /// survives MFShutdown into a second film, and feeds the preview scrubber.
     #[test]
     #[ignore = "needs the films of dev/hevc.sh"]
     fn the_player_plays_with_it() {
         use super::super::engine::{Ask, Engine, Start, Tell};
-        let dev = begin();
-        known().unwrap();
-        let path = std::fs::canonicalize(std::env::var_os("FILM").unwrap_or("../../target/dev/hevc/films/deep.mp4".into())).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
-        let start = Start { path, from: 0.0, plays: true, volume: 0.0, muted: true, rate: 1.0, again: false, silent: true };
-        let engine = Engine::new(dev, start, || ());
+        use super::super::preview::Preview;
+        let dev = render::Device::new().unwrap();
+        // Force our local decoder ahead of Windows' own codec without holding an extra MFStartup here.
+        assert!(fallback(dev.card()) || ready(dev.card()));
+        let canonical = |p: &str| std::fs::canonicalize(p).unwrap().to_string_lossy().trim_start_matches(r"\\?\").to_string();
+        let path = std::env::var("FILM").map(|p| canonical(&p)).unwrap_or_else(|_| canonical("../../target/dev/hevc/films/deep.mp4"));
+        let start = Start { path: path.clone(), from: 0.0, plays: true, volume: 0.0, muted: true, rate: 1.0, again: false, silent: true };
+        let before = MADE.load(Relaxed);
+        let engine = Engine::new(dev.clone(), start, || ());
         let told = engine.tells.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        assert!(matches!(told, Tell::Open(_)));
+        let Tell::Open(facts) = told else { panic!("expected Open") };
         engine.ask(Ask::Size(640, 360));
-        std::thread::sleep(std::time::Duration::from_millis(1500));
-        let played = MADE.load(Relaxed);
+        let Tell::Film(reel) = engine.tells.recv_timeout(std::time::Duration::from_secs(3)).unwrap() else { panic!("expected Film") };
+        let board = render::glass::board::Board::new(&dev, (64, 64), 1.0).unwrap();
+        let bmp = board.reel(&reel).unwrap();
+        let px = board.fetch_solid(&bmp, (320, 180, 1, 1)).unwrap();
+        assert!(px[0] > 0 || px[1] > 0 || px[2] > 0, "rendered frame is black: {px:?}");
+        std::thread::sleep(std::time::Duration::from_millis(1200));
+        let played = MADE.load(Relaxed) - before;
+        let shown = engine.shared.shown.load(Relaxed);
         if std::env::var_os("FILM").is_some() {
-            println!("opened; {played} pictures from here");
+            println!("opened; {played} pictures decoded, {shown} shown");
+            engine.end();
             return;
         }
-        assert!(played > 20, "{played}");
+        assert!(played > 20 && shown > 10, "played={played} shown={shown}");
         for to in [0.2, 1.5, 0.7] {
             engine.ask(Ask::Seek(to, true));
             std::thread::sleep(std::time::Duration::from_millis(400));
         }
-        let jumped = MADE.load(Relaxed);
-        println!("{played} pictures played, {jumped} after the jumps");
+        let jumped = MADE.load(Relaxed) - before;
+        println!("{played} pictures played ({shown} shown), {jumped} after the jumps");
         assert!(jumped > played);
+        engine.end();
+
+        // A second film after the first engine called MFShutdown still uses our decoder and renders frames.
+        let path2 = canonical("../../target/dev/hevc/films/drone.mp4");
+        let before2 = MADE.load(Relaxed);
+        let engine2 = Engine::new(dev.clone(), Start { path: path2, from: 0.0, plays: true, volume: 0.0, muted: true, rate: 1.0, again: false, silent: true }, || ());
+        assert!(matches!(engine2.tells.recv_timeout(std::time::Duration::from_secs(5)), Ok(Tell::Open(_))));
+        engine2.ask(Ask::Size(640, 360));
+        assert!(matches!(engine2.tells.recv_timeout(std::time::Duration::from_secs(3)), Ok(Tell::Film(_))));
+        assert!(MADE.load(Relaxed) > before2 && engine2.shared.shown.load(Relaxed) > 0);
+        engine2.end();
+
+        // Scrubbing preview also decodes with our local MFT.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let preview = Preview::new(dev, path, facts.size, move |p| { let _ = tx.send(p); });
+        preview.ask(0.5);
+        let pic = rx.recv_timeout(std::time::Duration::from_secs(5)).expect("preview frame");
+        assert!(pic.bgra.chunks(4).any(|c| c[..3].iter().any(|&v| v > 20)), "preview is black");
     }
 }
