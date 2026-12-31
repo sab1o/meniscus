@@ -163,6 +163,8 @@ impl<T: Copy + PartialEq> Sides<T> {
 
 /// One menu on its way back.
 struct Gone<T: 'static> {
+    /// Its button has said what was picked in it: that is what it turns into.
+    told: bool,
     n: u64,
     panel: Panel<()>,
     rows: List<'static, T>,
@@ -243,7 +245,7 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
     pub fn close(&mut self) {
         if let Some(mut panel) = self.panel.take() {
             panel.turn(false, panel.home());
-            self.gone.push(Gone { n: self.n, panel, rows: std::mem::take(&mut self.rows), sides: std::mem::take(&mut self.sides) });
+            self.gone.push(Gone { told: false, n: self.n, panel, rows: std::mem::take(&mut self.rows), sides: std::mem::take(&mut self.sides) });
         }
     }
 
@@ -416,7 +418,11 @@ impl<T: Copy + PartialEq + 'static> Popup<T> {
         for g in &mut self.gone {
             g.panel.step(dt, still);
             if g.panel.moving() {
-                if g.panel.bare() {
+                let had = !g.panel.bare();
+                if let Some(at) = ui.stands(g.panel.home()) {
+                    g.panel.follow(at);
+                }
+                if g.panel.bare() || had && !std::mem::replace(&mut g.told, true) {
                     let (key, place) = (id(("popup", g.n)), g.panel.place());
                     let faces = faces(ui, (g.panel.home(), g.panel.face(ui.board.scale)), place, None, false, |ui| {
                         g.rows.draw(ui, key.with("row"), Rect::new(PAD, PAD, place.w - 2.0 * PAD, g.rows.height()), &Look { live: false, ..Default::default() });

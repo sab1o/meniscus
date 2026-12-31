@@ -59,6 +59,8 @@ fn brought(data: &IDataObject) -> Vec<String> {
     }
 }
 
+pub const DOCK: &str = "meniscus:dock-pin";
+
 impl Target {
     /// What letting go at `at` would do there.
     fn over(&self, at: &POINTL, keys: MODIFIERKEYS_FLAGS) -> DROPEFFECT {
@@ -68,7 +70,7 @@ impl Target {
         let into = (self.feel)(self.hwnd, Some(p), &self.files.borrow());
         *self.into.borrow_mut() = into.clone();
         let Some(into) = into else { return DROPEFFECT_NONE };
-        if into.starts_with(crate::files::PIN) {
+        if into == DOCK || into.starts_with(crate::files::PIN) {
             let allowed = self.allowed.get();
             return if allowed.contains(DROPEFFECT_LINK) { DROPEFFECT_LINK } else { DROPEFFECT_COPY & allowed };
         }
@@ -134,6 +136,11 @@ impl IDropTarget_Impl for Target_Impl {
             {
                 match into.strip_prefix(crate::files::PIN) {
                     Some(at) => crate::files::pin(&files, at.parse().unwrap_or(usize::MAX)),
+                    None if into == DOCK => {
+                        crate::config::Config::change(|c| {
+                            for file in files { c.set_docked(file, true); }
+                        });
+                    }
                     None if into == crate::art::BIN => fileops::run(fileops::File::Delete, files),
                     None => fileops::run(fileops::File::Put(into, how == DROPEFFECT_MOVE), files),
                 }

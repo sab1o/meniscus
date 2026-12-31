@@ -5,6 +5,20 @@ use std::sync::atomic::{AtomicU32, Ordering};
 /// How clear the user wants the glass, in hundredths: 0 is frosted, 50 as it is made, 100 clear.
 static CLARITY: AtomicU32 = AtomicU32::new(50);
 
+/// All that the user can change about the glass, to tell whether a picture of it is still right.
+pub fn appearance() -> (u32, u32, u32) {
+    (percent(), BLUR.load(Ordering::Relaxed), BEND.load(Ordering::Relaxed))
+}
+
+/// How soft and how bent what is behind it shows, in hundredths: 50 as it is made.
+static BLUR: AtomicU32 = AtomicU32::new(50);
+static BEND: AtomicU32 = AtomicU32::new(50);
+
+pub fn optics(blur: u32, bend: u32) {
+    BLUR.store(blur.min(100), Ordering::Relaxed);
+    BEND.store(bend.min(100), Ordering::Relaxed);
+}
+
 pub fn set_clarity(percent: u32) {
     CLARITY.store(percent.min(100), Ordering::Relaxed);
 }
@@ -74,16 +88,13 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 
 impl Recipe {
     /// `veil`: 0 is clear, 1 regular glass. `solid`: 1 is no glass any more.
-    const fn made(tone: Tone, veil: f32, solid: f32, frost: f32) -> Self {
+    fn made(tone: Tone, veil: f32, solid: f32, frost: f32) -> Self {
         Self {
-            refraction: 1.0,
+            refraction: BEND.load(Ordering::Relaxed) as f32 / 50.0,
             depth: 20.0,
-            frost,
+            frost: (frost * BLUR.load(Ordering::Relaxed) as f32 / 50.0).min(32.0),
             veil,
-            shade: match tone {
-                Tone::Dark => 1.0,
-                Tone::Page => 0.0,
-            },
+            shade: f32::from(tone == Tone::Dark),
             solid,
             shine: 1.0,
             shadow: 0.5,
@@ -144,7 +155,7 @@ impl Recipe {
     }
 
     /// No glass at all: what a bare picture turns out of, and back into.
-    pub const NONE: Self = Self { refraction: 0.0, shine: 0.0, shadow: 0.0, ..Self::made(Tone::Dark, 0.0, 0.0, 0.0) };
+    pub const NONE: Self = Self { refraction: 0.0, shine: 0.0, shadow: 0.0, depth: 20.0, frost: 0.0, veil: 0.0, shade: 1.0, solid: 0.0, lens: 0.0, thumb: Thumb::Mark, tint: [0.0; 4] };
 
     /// The recipe part way to another one.
     pub fn toward(self, to: Self, t: f32) -> Self {

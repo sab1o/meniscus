@@ -277,7 +277,7 @@ pub fn run(folder: &Path, dark: bool) -> Result<()> {
         return plays(&mut film);
     }
     if folder.ends_with("arrow") {
-        film.scene.config.corner = [true; 7];
+        film.scene.config.corner = [true; crate::config::CORNER.len()];
         film.run(1.0)?;
         film.save("a-shut")?;
         film.scene.toggle(Some(Open::Tray));
@@ -481,7 +481,7 @@ fn fades(film: &mut Film) -> Result<()> {
     let dev = film.scene.ui.board.device().clone();
     let mut s = Settings::new(&dev, (980, 720), 1.0, dark, true)?;
     s.tab = Tab::Dock;
-    for (name, at) in [("switch", point(904.0, 358.0)), ("choice", point(798.0, 466.0)), ("window buttons", point(898.0, 40.0))] {
+    for (name, at) in [("switch", point(904.0, 594.0)), ("choice", point(798.0, 542.0)), ("window buttons", point(898.0, 40.0))] {
         s.ui.pointer = Default::default();
         for _ in 0..150 {
             s.frame(FRAME)?;
@@ -1895,7 +1895,7 @@ fn gone_corner(film: &mut Film) -> Result<()> {
     let mut sheet = vec![0u8; PART.0 * 8 * PART.1 * 4 * 4];
     for step in 0..4 {
         match step {
-            0 => film.scene.config.corner = [false; 7],
+            0 => film.scene.config.corner = [false; crate::config::CORNER.len()],
             3 => film.scene.config.corner = was,
             1 => film.scene.toggle(Some(Open::Now)),
             _ => film.scene.toggle(None),
@@ -1990,19 +1990,19 @@ fn corners(film: &mut Film) -> Result<()> {
     let mut strips = Vec::new();
     film.scene.ui.pointer = Default::default();
     let most = crate::now::State { dnd: true, battery: Some((82, true)), lang: Some(['E', 'N']), ..state };
-    let hidden = [true, true, true, true, false, true, true];
+    let hidden = [true, true, true, true, false, true, true, false];
     for (shown, state) in [
-        ([true; 7], state),
-        ([false, false, true, true, true, false, false], state),
-        ([false, false, false, false, true, false, false], state),
-        ([false, false, false, true, false, false, false], state),
-        ([true, true, false, false, false, false, false], state),
-        ([false; 7], state),
+        ([true; crate::config::CORNER.len()], state),
+        ([false, false, true, true, true, false, false, false], state),
+        ([false, false, false, false, true, false, false, false], state),
+        ([false, false, false, true, false, false, false, false], state),
+        ([true, true, false, false, false, false, false, false], state),
+        ([false; crate::config::CORNER.len()], state),
         // Without the clock, and with all that a laptop with two languages has.
         (hidden, state),
-        ([true; 7], most),
+        ([true; crate::config::CORNER.len()], most),
         (hidden, most),
-        ([false, false, false, false, false, true, true], most),
+        ([false, false, false, false, false, true, true, false], most),
     ] {
         film.scene.state = state;
         film.scene.config.corner = shown;
@@ -3113,7 +3113,7 @@ fn now_extra_shots(film: &mut Film) -> Result<()> {
     film.scene.state.dnd = true;
     film.scene.state.battery = Some((82, true));
     film.scene.state.lang = Some(['E', 'N']);
-    film.scene.config.corner = [true; 7];
+    film.scene.config.corner = [true; crate::config::CORNER.len()];
     film.scene.now.room = SIZE.1 as f32;
     film.scene.now.plays = Some(Plays {
         title: "Midnight City".into(),

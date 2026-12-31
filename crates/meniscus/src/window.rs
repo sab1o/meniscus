@@ -245,6 +245,8 @@ struct Window {
     /// The apps of the dock are being read again.
     /// Since when the apps of the dock are being read.
     reading: Option<Instant>,
+    /// Settings changed while a worker still had the old list of pins.
+    read_again: bool,
     dock_only: bool,
     desktop_only: bool,
     monitor: RECT,
@@ -353,6 +355,16 @@ fn migrate_primary(old_primary: HWND, new_primary: HWND) {
     });
 }
 
+pub(crate) fn accessible<R>(hwnd: HWND, update: bool, f: impl FnOnce(&mut crate::scene::Scene) -> R) -> Option<R> {
+    with(hwnd, |w| {
+        if !w.dock_only || w.covered { return None; }
+        let was = w.scene.opened();
+        let result = f(&mut w.scene);
+        if update { w.keys(was); w.again(); }
+        Some(result)
+    }).flatten()
+}
+
 fn with<R>(hwnd: HWND, f: impl FnOnce(&mut Window) -> R) -> Option<R> {
     WINDOWS.with(|all| all.try_borrow_mut().ok()?.iter_mut().find(|w| w.hwnd == hwnd).map(f))
 }
@@ -389,6 +401,7 @@ struct NativeBars {
     bars: Vec<HWND>,
     monitors: Vec<(RECT, RECT, f32)>,
     last_reserve: std::cell::Cell<Option<f32>>,
+    edge: std::cell::Cell<usize>,
     /// The dock stands on the main screen alone.
     alone: std::cell::Cell<bool>,
     held: std::cell::Cell<(Instant, u32)>,
@@ -436,12 +449,12 @@ fn refit(was: &[(RECT, RECT, f32)]) {
                 if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut info).as_bool() && GetWindowRect(h, &mut r).is_ok() {
                     let (work, whole) = (info.rcWork, info.rcMonitor);
                     // Its frame hangs over the edges by the same amount all around.
-                    let over = (work.left - r.left).clamp(0, 24);
-                    let full = r.top <= whole.top && r.bottom >= whole.bottom && over == 0;
-                    let bottom = work.bottom + over;
-                    if !full && r.bottom != bottom {
-                        let how = SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOMOVE | SWP_ASYNCWINDOWPOS;
-                        let _ = SetWindowPos(h, None, 0, 0, r.right - r.left, bottom - r.top, how);
+                    let over = (work.top - r.top).clamp(0, 24);
+                    let full = r == whole;
+                    let target = RECT { left: work.left - over, right: work.right + over, top: work.top - over, bottom: work.bottom + over };
+                    if !full && r != target {
+                        let how = SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS;
+                        let _ = SetWindowPos(h, None, target.left, target.top, target.right - target.left, target.bottom - target.top, how);
                     }
                 }
             } else if IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() && GetWindowLongPtrW(h, GWL_STYLE) as u32 & WS_THICKFRAME.0 != 0 {
@@ -471,7 +484,7 @@ fn refit(was: &[(RECT, RECT, f32)]) {
 
 impl NativeBars {
     fn hide(monitors: Vec<(RECT, RECT, f32)>) -> Self {
-        let mut all = Self { bars: Vec::new(), monitors, last_reserve: std::cell::Cell::new(None), alone: Default::default(), held: std::cell::Cell::new((Instant::now(), 0)), shows: Default::default() };
+        let mut all = Self { bars: Vec::new(), monitors, last_reserve: std::cell::Cell::new(None), edge: Default::default(), alone: Default::default(), held: std::cell::Cell::new((Instant::now(), 0)), shows: Default::default() };
         all.away();
         all
     }
@@ -516,7 +529,7 @@ impl NativeBars {
     fn hold(&self) {
         let Some(reserve) = self.last_reserve.get() else { return };
         let now = monitors();
-        let off = work_area_off(&self.monitors, &now, reserve, self.alone.get());
+        let off = work_area_off(&self.monitors, &now, reserve, self.alone.get(), self.edge.get());
         let (since, times) = self.held.get();
         let (since, times) = if since.elapsed().as_secs() > 20 { (Instant::now(), 0) } else { (since, times) };
         if off && times < 6 {
@@ -540,8 +553,10 @@ impl NativeBars {
     }
 
     fn apply_work_area(&self, reserve_dips: f32) {
-        let alone = !Config::load().everywhere;
-        if self.alone.replace(alone) == alone && self.last_reserve.get() == Some(reserve_dips) {
+        let config = Config::load();
+        let alone = !config.everywhere;
+        let same_edge = self.edge.replace(config.edge) == config.edge;
+        if self.alone.replace(alone) == alone && same_edge && self.last_reserve.get() == Some(reserve_dips) {
             return;
         }
         self.last_reserve.set(Some(reserve_dips));
@@ -550,8 +565,7 @@ impl NativeBars {
         // (broadcasting causes hidden Explorer to immediately revert rcWork to 1032).
         unsafe {
             for &(mon, _, scale) in &self.monitors {
-                let mut work = mon;
-                work.bottom = self.floor(&mon, reserve_dips * scale);
+                let mut work = reserved(mon, mon.bottom - self.floor(&mon, reserve_dips * scale), config.edge);
                 let _ = SystemParametersInfoW(SPI_SETWORKAREA, 0, Some((&raw mut work).cast()), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
             }
         }
@@ -759,11 +773,16 @@ fn screen_area(m: RECT, r: ui::Rect, scale: f32) -> RECT {
     }
 }
 
+fn reserved(mut r: RECT, gap: i32, edge: usize) -> RECT {
+    match edge { 1 => r.left += gap, 2 => r.right -= gap, _ => r.bottom -= gap }
+    r
+}
+
 /// True when any monitor where our dock reserves space no longer matches its reserved floor.
-fn work_area_off(tracked: &[(RECT, RECT, f32)], now: &[(RECT, RECT, f32)], reserve_dips: f32, alone: bool) -> bool {
+fn work_area_off(tracked: &[(RECT, RECT, f32)], now: &[(RECT, RECT, f32)], reserve_dips: f32, alone: bool, edge: usize) -> bool {
     tracked.iter().any(|(m, _, s)| {
         let floor = work_floor(*m, reserve_dips, *s, alone);
-        now.iter().any(|(n, work, _)| n == m && work.bottom != floor)
+        now.iter().any(|(n, work, _)| n == m && *work != reserved(*m, m.bottom - floor, edge))
     })
 }
 
@@ -849,6 +868,7 @@ fn add_desktop_window(
                 clips,
                 emoji,
                 reading: None,
+                read_again: false,
                 dock_only: false,
                 desktop_only: true,
                 monitor: r,
@@ -949,6 +969,7 @@ fn add_dock_window(
                 clips,
                 emoji,
                 reading: None,
+                read_again: false,
                 dock_only,
                 desktop_only: false,
                 monitor: r,
@@ -1285,7 +1306,7 @@ fn held_over(hwnd: HWND, at: Option<POINT>, files: &[String]) -> Option<String> 
     .flatten()
 }
 
-/// Files are held over a dock: only its bin takes them.
+/// Dropping on the rail pins files. The Recycle Bin retains its own drop action.
 fn held_over_bin(hwnd: HWND, at: Option<POINT>, files: &[String]) -> Option<String> {
     with(hwnd, |w| {
         let s = w.scale;
@@ -2833,6 +2854,7 @@ fn input_lang() -> Option<[char; 2]> {
             if self.dock_only {
                 watch_bin(self.hwnd, bin_shown(&self.scene.config));
             }
+            self.read_again = self.reading.is_some();
             self.read_dock();
             if shape != self.scene.config.shape {
                 read_all(self.hwnd);
@@ -2846,7 +2868,7 @@ fn input_lang() -> Option<[char; 2]> {
             self.reading = None;
             self.scene.unknown();
         }
-        if !self.desktop_only && self.scene.stale() {
+        if !self.desktop_only && (self.read_again || self.scene.stale()) {
             self.read_dock();
         }
     }
@@ -2855,6 +2877,7 @@ fn input_lang() -> Option<[char; 2]> {
         if self.reading.is_some() {
             return;
         }
+        self.read_again = false;
         self.reading = Some(Instant::now());
         self.scene.reading();
         let target = self.hwnd.0 as isize;
@@ -3127,6 +3150,7 @@ fn answer(hwnd: HWND) {
                 target.activate(hwnd, right);
             }
             Asked::Clips => clips::toggle(clips),
+            Asked::Keyboard => crate::keys::on_screen_keyboard(),
             Asked::Found(what) => crate::find::act(&what, hwnd),
             Asked::Tool(tool) => use_tool(hwnd, tool),
             Asked::Now(Ask::Settings) | Asked::Settings => config::open_settings(),
@@ -3352,6 +3376,7 @@ fn filled(hwnd: HWND, reply: Reply) {
 }
 
 extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_GETOBJECT && let Some(result) = crate::files::accessibility::object(hwnd, wparam, lparam) { return result; }
     // Asked by a setup, which waits for the answer.
     if msg == crate::update::BUSY {
         return LRESULT(crate::update::busy().into());
@@ -4331,6 +4356,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 });
             }
             WM_DESTROY => {
+                crate::files::accessibility::disconnect(hwnd);
                 if should_quit_on_destroy(take_retired(hwnd)) {
                     PostQuitMessage(0);
                 }
@@ -4432,8 +4458,8 @@ mod tests {
         let b_now = RECT { bottom: 1016, ..b };
         let merged = merge_bar_monitors(&[(a, a_orig, 1.0)], &[(a, RECT { bottom: 1016, ..a }, 1.25), (b, b_now, 1.0)]);
         assert_eq!(merged, vec![(a, a_orig, 1.25), (b, b_now, 1.0)]);
-        assert!(!work_area_off(&[(a, a_orig, 1.0), (b, b, 1.0)], &[(a, RECT { bottom: 1016, ..a }, 1.0), (b, b, 1.0)], 64.0, true));
-        assert!(work_area_off(&[(a, a_orig, 1.0)], &[(a, RECT { bottom: 1032, ..a }, 1.0)], 64.0, true));
+        assert!(!work_area_off(&[(a, a_orig, 1.0), (b, b, 1.0)], &[(a, RECT { bottom: 1016, ..a }, 1.0), (b, b, 1.0)], 64.0, true, 0));
+        assert!(work_area_off(&[(a, a_orig, 1.0)], &[(a, RECT { bottom: 1032, ..a }, 1.0)], 64.0, true, 0));
     }
 
     #[test]

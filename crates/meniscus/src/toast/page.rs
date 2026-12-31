@@ -193,14 +193,21 @@ impl Page {
             let none = Default::default();
             let shut = if live { ui.touch(key.with("close"), close) } else { none };
             let mut pressed = shut.hover;
-            let n = card.rich.buttons.len() as f32;
+            // One that throws something away is a bin, as small as that, at the end.
+            let bin = |way: &Way| card.note.id >= super::OWN_BASE && way.says.starts_with(super::DELETE);
+            let bins = card.rich.buttons.iter().filter(|b| bin(&b.1)).count() as f32;
+            let n = card.rich.buttons.len() as f32 - bins;
             for (i, (name, way)) in card.rich.buttons.iter().enumerate() {
-                let w = (r.w - 24.0 - 8.0 * (n - 1.0)) / n.max(1.0);
-                let b = Rect::new(r.x + 12.0 + (w + 8.0) * i as f32, r.bottom() - 46.0, w, 34.0);
+                let w = (r.w - 24.0 - 42.0 * bins - 8.0 * (n - 1.0)) / n.max(1.0);
+                let b = Rect::new(r.x + 12.0 + (w + 8.0) * i as f32, r.bottom() - 46.0, if bin(way) { 34.0 } else { w }, 34.0);
                 let t = if live { ui.touch(key.with(("does", i)), b) } else { none };
                 pressed |= t.hover;
                 let b = ui::controls::pressed(ui, key.with(("does", i)), &t, b, ui.ink.fill, seen);
-                ui.paint.text(b.grown(-6.0), name, 14.0, Weight::Medium, Side::Middle, faded(ui.ink.text, seen));
+                if bin(way) {
+                    ui.paint.icon(b.center(), Icon::Trash, 17.0, faded(ui.ink.warn, seen), t.t);
+                } else {
+                    ui.paint.text(b.grown(-6.0), name, 14.0, Weight::Medium, Side::Middle, faded(ui.ink.text, seen));
+                }
                 if t.clicked {
                     card.leaving = true;
                     act.push(Do::Go(card.note.id, card.note.from.clone(), way.clone()));

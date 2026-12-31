@@ -2,6 +2,7 @@
 //! on, and saved as a film when a key asks for them. Nothing is written until then. The dock films, with the graphics
 //! device it draws with: one of its own is 13 MB more on the card. After a crash a process of its own does.
 
+mod chime;
 mod film;
 mod inbox;
 mod strip;
@@ -179,8 +180,9 @@ fn promptly() {
     }
 }
 
-/// Fetches what one device plays or hears until `stop` says so.
-fn listens(mic: Option<&str>, to: &Sounds, stop: &Receiver<()>) {
+/// Fetches what one device plays or hears until nobody can tell it anything any more. Told something, it has the chime
+/// played, and listens past it for as long.
+fn listens(mic: Option<&str>, to: &Sounds, told: &Receiver<()>) {
     // SAFETY: this thread's own; undone with it.
     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
     let mut ear = None;
@@ -189,14 +191,37 @@ fn listens(mic: Option<&str>, to: &Sounds, stop: &Receiver<()>) {
     let tells = changed.clone();
     let watch = crate::mic::Watch::new(move || tells.store(true, Relaxed)).ok();
     let mut looked = Instant::now();
-    while let Err(RecvTimeoutError::Timeout) = stop.recv_timeout(FETCH) {
-        if changed.swap(false, Relaxed) || (watch.is_none() || ear.is_none()) && looked.elapsed() > Duration::from_secs(2) {
+    let mut chimes: Option<Instant> = None;
+    loop {
+        let rings = match told.recv_timeout(FETCH) {
+            Ok(()) => true,
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => break,
+        };
+        // The next one is there before this one goes: what the last heard until then is kept.
+        let mut rest = None;
+        if rings {
+            if chimes.is_none() && let Ok(past) = Ear::open(mic, true) {
+                rest = ear.replace(past).and_then(|e| e.take().ok()).flatten();
+            }
+            chimes = Some(Instant::now());
+            chime::play();
+        } else if chimes.is_some_and(|t| t.elapsed() > chime::LASTS) {
+            chimes = None;
+            if let Ok(all) = Ear::open(mic, false) {
+                rest = ear.replace(all).and_then(|e| e.take().ok()).flatten();
+            }
+        }
+        if let Some(s) = rest.filter(|s| !heard::silent(s)) {
+            lock(to).push_back(Arc::new(Laid::new(s)));
+        }
+        if chimes.is_none() && (changed.swap(false, Relaxed) || (watch.is_none() || ear.is_none()) && looked.elapsed() > Duration::from_secs(2)) {
             looked = Instant::now();
             if ear.as_ref().is_some_and(Ear::moved) {
                 ear = None;
             }
             if ear.is_none() {
-                ear = Ear::open(mic).ok();
+                ear = Ear::open(mic, false).ok();
             }
         }
         let Some(got) = ear.as_ref().map(Ear::take) else { continue };
@@ -226,8 +251,12 @@ fn film(wish: Wish, shared: Option<render::Device>, to: &inbox::Post, from: &inb
     let mut film = Film::begin(wish.how, to, shared)?;
     let mut reel = Reel::default();
     let mut ears: Vec<(Sounds, Sender<()>)> = Vec::new();
+    let mut rings: Option<Sender<()>> = None;
     for ear in [wish.sound.then_some(None), wish.mic.map(Some)].into_iter().flatten() {
         let (kept, (stop, stops)) = (Sounds::default(), channel());
+        if ear.is_none() {
+            rings = Some(stop.clone());
+        }
         let into = kept.clone();
         let _ = std::thread::Builder::new().name("ear".into()).spawn(move || listens(ear.as_deref(), &into, &stops));
         ears.push((kept, stop));
@@ -246,13 +275,19 @@ fn film(wish: Wish, shared: Option<render::Device>, to: &inbox::Post, from: &inb
                 let until = now();
                 reel.trim(until - KEEPS.load(Relaxed));
                 let clip = film.kind().map(|kind| Clip { kind, film: reel.snapshot(), sounds: ears.iter().map(|e| lock(&e.0).iter().cloned().collect::<Vec<Arc<Laid>>>()).collect(), until });
+                let rings = rings.clone();
                 // The next pictures do not wait for the disk.
                 let _ = std::thread::Builder::new().name("save".into()).spawn(move || {
                     calmly();
                     // SAFETY: this thread's own.
                     let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                     let long = |c: &Clip| Duration::from_micros(c.film.first().map_or(0, |p| (c.until - p.frames[0].0).max(0) / 10) as u64);
-                    let _ = tell.send(clip.and_then(|c| c.save(&path).map(|()| long(&c))));
+                    let saved = clip.and_then(|c| c.save(&path).map(|()| long(&c)));
+                    let rung = saved.is_ok() && Config::load().replay_chime;
+                    let _ = tell.send(saved);
+                    if rung && rings.is_none_or(|r| r.send(()).is_err()) {
+                        chime::play();
+                    }
                 });
             }
             Msg::Stop => return Ok(()),

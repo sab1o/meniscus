@@ -6,6 +6,7 @@ pub mod beyond;
 pub mod bin;
 pub mod eject;
 mod ages;
+pub(crate) mod accessibility;
 mod first;
 pub mod folder;
 mod host;
@@ -582,7 +583,10 @@ pub fn pick(forced: Option<bool>) -> Result<()> {
         let (w, h) = (((980.0 * scale) as i32).min(screen.right - screen.left), ((640.0 * scale) as i32).min(screen.bottom - screen.top));
         let x = (middle.x - w / 2).clamp(screen.left, screen.right - w);
         let y = (middle.y - h / 2).clamp(screen.top, screen.bottom - h);
-        let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED, class.lpszClassName, w!("Files"), WS_OVERLAPPEDWINDOW & !WS_MINIMIZEBOX, x, y, w, h, owner, None, Some(instance.into()), None)?;
+        // This modal lives in a different process. Let desktop clients target it independently
+        // while retaining the owner for stacking, minimization and focus restoration.
+        let how = WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_APPWINDOW;
+        let hwnd = CreateWindowExW(how, class.lpszClassName, w!("Files"), WS_OVERLAPPEDWINDOW & !WS_MINIMIZEBOX, x, y, w, h, owner, None, Some(instance.into()), None)?;
         OWNER.set(owner.unwrap_or_default());
         BACK.set(HWND(ask.back as _));
         crate::frame::dress(hwnd, dark);
@@ -811,6 +815,9 @@ fn give_back(hwnd: HWND) {
 }
 
 extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if msg == WM_GETOBJECT && let Some(result) = accessibility::object(hwnd, wparam, lparam) {
+        return result;
+    }
     if let Some(done) = standby::tells(hwnd, msg, lparam) {
         return done;
     }
@@ -1035,6 +1042,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 });
             }
             WM_DESTROY => {
+                accessibility::disconnect(hwnd);
                 crate::drop::refuse(hwnd);
                 host::at(hwnd, None);
                 if with(|w| w.files.wish.is_none()) == Some(true)

@@ -212,5 +212,5 @@ fn typed(find: &mut Find, query: &str, c: &Config) -> (usize, usize) {
 }
 
 fn files(q: &str) -> Vec<String> {
-    indexed(q, None).unwrap_or_default().into_iter().map(|h| h.path).collect()
+    indexed(q, None, super::MOST).unwrap_or_default().into_iter().map(|h| h.path).collect()
 }

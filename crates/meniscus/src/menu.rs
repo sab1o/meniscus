@@ -22,6 +22,13 @@ pub enum Pick {
     Admin,
     More,
     Keep,
+    Snap,
+    Zone(usize, usize),
+    ChangeIcon,
+    Member(usize),
+    Page(usize),
+    Ungroup,
+    RestoreIcon,
     Drop,
     Folder,
     End,
@@ -36,6 +43,7 @@ pub enum Pick {
 /// What stands on the menu of an app, in groups.
 #[derive(Default)]
 pub struct Sheet {
+    pub split: Option<u32>,
     groups: Vec<Vec<(Icon, String, Pick)>>,
 }
 
@@ -52,12 +60,13 @@ impl Sheet {
         let ways = |icon, of: &[Way], pick: fn(usize) -> Pick| of.iter().enumerate().map(|(i, w)| (icon, w.name.clone(), pick(i))).collect::<Vec<_>>();
         if app.path == crate::art::BIN {
             let groups = vec![vec![row(Icon::Open, "Open", Pick::Open)], vec![row(Icon::Trash, "Empty Recycle Bin", Pick::Empty)]];
-            return Self { groups };
+            return Self { split: None, groups };
         }
         let ours = app.path.starts_with("meniscus:");
         let exe = app.path.to_lowercase().ends_with(".exe");
         let mut now = Vec::new();
         if app.running {
+            now.push(row(Icon::Windowed, "Snap window", Pick::Snap));
             now.push(if stands { row(Icon::Min, "Minimize", Pick::Minimize) } else { row(Icon::Reveal, "Show", Pick::Show) });
         }
         // Many apps offer this themselves.
@@ -73,6 +82,7 @@ impl Sheet {
             about.push(row(Icon::Folder, "Show in folder", Pick::Folder));
         }
         about.push(if app.kept { row(Icon::Pin, "Remove from dock", Pick::Drop) } else { row(Icon::Pin, "Keep in dock", Pick::Keep) });
+        about.push(row(Icon::Grid, "Change icon", Pick::ChangeIcon));
         if !ours {
             about.push(row(Icon::Dots, "More actions", Pick::More));
         }
@@ -86,7 +96,26 @@ impl Sheet {
             end.push((Icon::Close, all, Pick::Close));
         }
         let groups = vec![ways(Icon::Recent, &jump.last, Pick::Last), ways(Icon::Play, &jump.tasks, Pick::Task), now, about, end];
-        Self { groups: groups.into_iter().filter(|g| !g.is_empty()).collect() }
+        Self { split: None, groups: groups.into_iter().filter(|g| !g.is_empty()).collect() }
+    }
+
+    pub fn collection(items: &[Entry], page: usize, folder: bool, height: f32) -> Self {
+        let limit = (((height - 224.0) / LOW) as usize).clamp(2, 10);
+        let start = page * limit;
+        let mut rows = Vec::new();
+        if page > 0 { rows.push((Icon::Dots, "Previous".into(), Pick::Page(page - 1))); }
+        for (i, a) in items.iter().enumerate().skip(start).take(limit) {
+            rows.push((Icon::Open, a.name.clone(), Pick::Member(i)));
+        }
+        if start + limit < items.len() { rows.push((Icon::Dots, "Next".into(), Pick::Page(page + 1))); }
+        if folder { rows.push((Icon::Grid, "Ungroup".into(), Pick::Ungroup)); }
+        Self { split: None, groups: vec![rows] }
+    }
+
+    pub fn restore_icon(&mut self) {
+        if let Some(group) = self.groups.iter_mut().find(|g| g.iter().any(|r| r.2 == Pick::ChangeIcon)) {
+            group.push((Icon::Grid, "Reset icon".into(), Pick::RestoreIcon));
+        }
     }
 
     /// What its rows say, in small letters.
@@ -106,11 +135,13 @@ impl Sheet {
     }
 
     pub fn height(&self) -> f32 {
+        if self.split.is_some() { return 258.0; }
         2.0 * PAD + HEAD + LOW * self.groups.iter().map(Vec::len).sum::<usize>() as f32 + GAP * self.groups.len().saturating_sub(1) as f32
     }
 
     /// As wide as its longest name needs, within reason: the names of windows and files have no end.
     pub fn wide(&self, ui: &Ui) -> f32 {
+        if self.split.is_some() { return 300.0; }
         self.groups.iter().flatten().map(|r| 2.0 * PAD + 62.0 + ui::list::room(ui, &r.1)).fold(W, f32::max).min(340.0)
     }
 
@@ -118,6 +149,7 @@ impl Sheet {
         let head = Rect::new(r.x + PAD, r.y + PAD, r.w - 2.0 * PAD, HEAD);
         app_face(ui, Rect::around(point(head.x + 25.0, head.y + 25.0), 36.0, 36.0), app);
         title(ui, head, Rect::new(head.x + 53.0, head.y, head.w - 62.0, 50.0), app);
+        if let Some(split) = self.split { return crate::snap::preview(ui, r, split); }
         let mut picked = None;
         let mut y = r.y + PAD + HEAD;
         for (g, group) in self.groups.iter().enumerate() {
@@ -125,10 +157,10 @@ impl Sheet {
                 ui.paint.plate(Rect::new(r.x + PAD + 14.0, y + GAP / 2.0 - 0.5, r.w - 2.0 * PAD - 28.0, 1.0), 0.5, ui.ink.hover);
                 y += GAP;
             }
-            for (icon, name, pick) in group {
+            for (n, (icon, name, pick)) in group.iter().enumerate() {
                 let row = Rect::new(r.x + PAD, y, r.w - 2.0 * PAD, LOW);
                 y += LOW;
-                let key = id(("dock-menu", crate::icons::key(&app.start), name));
+                let key = id(("dock-menu", crate::icons::key(&app.start), name, g, n));
                 let touch = ui.touch(key, row);
                 let ink = if matches!(pick, Pick::End | Pick::Close | Pick::Empty) { ui.ink.warn } else { ui.ink.text };
                 ui.paint.plate(apart(row), LOW / 2.0 - 2.0, ui::ink::faded(ui.ink.hover, touch.wash * 1.6));

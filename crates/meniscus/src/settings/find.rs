@@ -76,7 +76,7 @@ const SAME: &[&[&str]] = &[
     &["names", "labels", "titles"],
     &["replay", "clip", "clips", "record", "recording", "video", "game", "capture"],
     &["videos", "films", "movies", "player"],
-    &["keyboard", "input", "layout"],
+    &["keyboard", "input"],
     &["language", "translation", "translate", "locale"],
     &["sharing", "shares", "share", "discord", "stream", "zoom", "teams", "obs", "record", "recording"],
 ];
@@ -85,6 +85,8 @@ const SAME: &[&[&str]] = &[
 const BEFORE: &[(&str, &str)] = &[
     ("Clock panel", "Panel behind the clock"),
     ("System tray", "Hidden icons"),
+    ("On-Screen Keyboard", "OSK, onscreen keyboard, touch keyboard, virtual keyboard"),
+    ("Keyboard language", "Keyboard layout, input language"),
     ("Only on the main screen", "On every screen, primary monitor"),
     ("Middle mouse button", "Middle button"),
     ("Animations in Meniscus", "Glass moves"),
@@ -259,6 +261,8 @@ mod tests {
             ("translation", "Look: Language"),
             ("input language", "Dock: Keyboard language"),
             ("keyboard layout", "Dock: Keyboard language"),
+            ("touch keyboard", "Dock: On-Screen Keyboard"),
+            ("osk", "Dock: On-Screen Keyboard"),
             ("trash in the dock", "Dock: Recycle Bin in the dock"),
             ("calculator", "Launcher: Answers to sums, units and currencies"),
             ("habits", "Launcher: Learn from what I pick"),

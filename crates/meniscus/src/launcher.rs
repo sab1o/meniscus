@@ -62,15 +62,16 @@ pub struct Geo {
 
 impl Geo {
     pub fn of(c: &Config, (wide, high): (f32, f32)) -> Self {
-        let tile_w = [100.0, 113.34, 128.0][c.extent.min(2)];
-        let icon = [44.0, 58.0, 70.0][c.app_icons.min(2)];
+        let extent = if c.compact { 0 } else { c.extent.min(2) };
+        let tile_w = [100.0, 113.34, 128.0][extent];
+        let icon = [44.0, 58.0, 70.0][if c.compact { 0 } else { c.app_icons.min(2) }];
         // With names there is room for a second line of one, which the widest tiles have already.
         let under = if !c.app_names { 18.0 } else if c.extent < 2 { 48.0 } else { 40.0 };
-        let home_h = icon + under + [2.0, 0.0, 10.0][c.extent.min(2)];
+        let home_h = icon + under + [2.0, 0.0, 10.0][extent];
         let tile_h = home_h + 13.0;
         let whole = |pins: usize| 2.0 * HEAD + home_h * (pins + 1) as f32;
         let room = high - AROUND;
-        let mut pins = c.pin_rows.clamp(2, 4);
+        let mut pins = if c.compact { 2 } else { c.pin_rows.clamp(2, 4) };
         while pins > 1 && whole(pins) > room + 0.5 {
             pins -= 1;
         }
@@ -297,6 +298,7 @@ pub struct Launcher {
     /// The one that asked last: its drop is still on the way back.
     asked: usize,
     hand: Option<Hand>,
+    pub drag_file: Option<(String, Point)>,
     menu: Popup<Pick>,
     /// Where the launcher itself is.
     place: Option<Rect>,
@@ -304,6 +306,8 @@ pub struct Launcher {
     wants: Option<(About, Point)>,
     /// What the menu is about.
     about: Option<About>,
+    /// Captured at right-click time so new search results cannot change the target.
+    dock_key: String,
     /// The press that closed the menu does nothing else.
     hush: bool,
     /// Which of the things found Enter takes.
@@ -348,6 +352,7 @@ enum About {
 enum Pick {
     Open,
     Pin,
+    Dock(bool),
     Place,
     More,
     Uninstall,
@@ -365,6 +370,8 @@ enum Pick {
 /// What was picked.
 pub enum Go {
     App(usize),
+    Dock(String, bool),
+    Scope(usize),
     /// One of the rows found beside the apps.
     Row(usize),
     /// An answer, for the clipboard.
@@ -397,7 +404,7 @@ pub enum Go {
 impl Go {
     /// Whether the launcher is done with it.
     pub fn closes(&self) -> bool {
-        !matches!(self, Self::Pins(_) | Self::PinsAndFolders(_, _) | Self::Unplace(_) | Self::More(_) | Self::MoreOf(_) | Self::With(_) | Self::Copy(_))
+        !matches!(self, Self::Scope(_) | Self::Dock(..) | Self::Pins(_) | Self::PinsAndFolders(_, _) | Self::Unplace(_) | Self::More(_) | Self::MoreOf(_) | Self::With(_) | Self::Copy(_))
     }
 }
 
@@ -515,6 +522,15 @@ impl Launcher {
         self.asked();
     }
 
+    pub fn menu_open(&self) -> bool {
+        self.menu.is_open() || self.emptying || self.removing.is_some() || self.folder_naming.is_some()
+    }
+
+    pub fn set_search(&mut self, query: &str) {
+        self.field.say(query);
+        self.asked();
+    }
+
     fn asked(&mut self) {
         let words = self.field.words();
         if words != self.query {
@@ -585,10 +601,13 @@ impl Launcher {
         self.hand.filter(|h| h.moved).map(|h| h.app)
     }
 
-    pub fn draw(&mut self, ui: &Ui, r: Rect, apps: &[Entry], find: &Find, user: &str, c: &Config) -> Option<Go> {
+    pub fn draw(&mut self, ui: &Ui, r: Rect, apps: &[Entry], find: &Find, user: &str, c: &Config, dock: &[Entry]) -> Option<Go> {
         let room = ui.board.bounds();
         // The panel was made to these measures: its height says how many rows there are.
-        let g = Geo::of(c, (room.w - 24.0, r.h));
+        let mut g = Geo::of(c, (room.w - 24.0, r.h));
+        let filters = if self.searching() { 36.0 } else { 0.0 };
+        g.area -= filters;
+        g.rows = ((g.area / g.tile_h) as usize).max(1);
         (self.geo, self.place) = (Some(g), Some(r));
         if !self.searching() && !std::mem::replace(&mut self.placed, true) {
             self.page = usize::from(c.start_all);
@@ -612,6 +631,26 @@ impl Launcher {
 
         self.search(ui, Rect::new(r.x + PAD, r.y + PAD, r.w - 2.0 * PAD, FIELD));
         let searching = self.searching();
+        if !ui.pointer.down && !ui.pointer.released { self.drag_file = None; }
+        let mut scope = None;
+        if searching {
+            let tabs = ["All", "Apps", "Files", "Folders", "Settings", "Web"];
+            let shown = |i: usize| match i { 2 | 3 => c.find_files, 4 => c.find_pages, 5 => c.web != 0, _ => true };
+            let w = (r.w - 2.0 * PAD) / (0..tabs.len()).filter(|i| shown(*i)).count() as f32;
+            for (slot, (i, name)) in tabs.iter().enumerate().filter(|(i, _)| shown(*i)).enumerate() {
+                let cell = Rect::new(r.x + PAD + slot as f32 * w, r.y + PAD + FIELD + 6.0, w, 30.0);
+                let touch = ui.touch(id(("search-scope", i)), cell);
+                if find.scope == i || touch.hover {
+                    ui.paint.plate(cell, 15.0, if find.scope == i { ui.ink.hover } else { faded(ui.ink.hover, 0.55) });
+                }
+                ui.paint.text(cell, name, 13.0, if find.scope == i { Weight::Bold } else { Weight::Medium }, Side::Middle, ui.ink.text);
+                if touch.clicked && calm && find.scope != i {
+                    (self.page, self.pick, self.ending) = (0, 0, None);
+                    self.hand = None;
+                    scope = Some(Go::Scope(i));
+                }
+            }
+        }
         // Alphabetical order is already the order of the catalog.
         let ordered = searching || c.most_used;
         let mut found = if ordered { self.found(apps, find, c) } else { Vec::new() };
@@ -624,7 +663,7 @@ impl Launcher {
         let pages = self.pages(count, g);
         self.pick = self.pick.min(plan.len().max(count).saturating_sub(1));
         self.page = self.page.min(pages - 1);
-        let area = Rect::new(r.x + PAD, r.y + PAD + FIELD + 16.0, r.w - 2.0 * PAD, g.area);
+        let area = Rect::new(r.x + PAD, r.y + PAD + FIELD + 16.0 + filters, r.w - 2.0 * PAD, g.area);
         let turned = ui.spring(id("launcher-page"), 0, self.page as f32, 0.42, 0.86);
         let home = usize::from(!searching);
         let picked = if searching { plan.item(self.pick) } else { None };
@@ -664,6 +703,7 @@ impl Launcher {
             let asks = |n: usize, row: &Row| if ending == Some(n) { asking(row) } else { row.clone() };
             for (n, row) in rows.iter().enumerate().take(plan.above) {
                 match found_row(ui, Rect::new(area.x, top, area.w, ROW), n, &asks(n, row), picked == Some(Item::Row(n))) {
+                    Hit::File(path, p) => self.drag_file = Some((path, p)),
                     Hit::Click => go = self.take(n, rows, c),
                     Hit::Menu(p) => self.wants = Some((About::Row(row.act.clone()), p)),
                     Hit::None => {}
@@ -700,6 +740,7 @@ impl Launcher {
             for (n, row) in rows.iter().enumerate().skip(plan.above).take(plan.below) {
                 let b = Rect::new(area.x, top + ROW * (n - plan.above) as f32, area.w, ROW);
                 match found_row(ui, b, n, &asks(n, row), picked == Some(Item::Row(n))) {
+                    Hit::File(path, p) => self.drag_file = Some((path, p)),
                     Hit::Click => go = self.take(n, rows, c),
                     Hit::Menu(p) => self.wants = Some((About::Row(row.act.clone()), p)),
                     Hit::None => {}
@@ -722,13 +763,13 @@ impl Launcher {
             go = self.folder_panel(ui, r, apps, c).or(go);
             ui.covered.set(cover);
             go = self.carry(ui, r, area, apps, c, pages).or(go);
-            go = self.ask(ui, apps, rows, c).or(go);
+            go = self.ask(ui, apps, rows, c, dock).or(go);
             go = self.question(ui, r).or(go);
         }
         if ui.pointer.released {
             self.hush = false;
         }
-        match go {
+        match scope.or(go) {
             Some(Go::App(i)) => Some(self.opens(apps, i, c)),
             go => go,
         }
@@ -1060,16 +1101,23 @@ impl Launcher {
     }
 
     /// What can be done with one app, or with something found.
-    fn ask(&mut self, ui: &Ui, apps: &[Entry], rows: &[Row], c: &Config) -> Option<Go> {
+    fn ask(&mut self, ui: &Ui, apps: &[Entry], rows: &[Row], c: &Config, dock: &[Entry]) -> Option<Go> {
         if let Some((about, at)) = self.wants.take() {
+            let key = match &about {
+                About::App(i) => crate::art::dock_key(&apps.get(*i)?.start),
+                About::Row(Act::File(path)) => path.clone(),
+                _ => String::new(),
+            };
+            let (key, kept) = dock_state(key, dock, c);
+            self.dock_key = key;
             let list = match &about {
                 About::App(i) => {
                     let app = apps.get(*i)?;
                     let (_, pinned, placed) = standing(app, c);
                     self.offered = crate::uninstall::of(&app.name, &app.start);
-                    offers(pinned, placed, self.offered.is_some())
+                    offers(pinned, placed, self.offered.is_some(), kept)
                 }
-                About::Row(act) => offers_of(act),
+                About::Row(act) => offers_of(act, kept),
             };
             (self.about, self.menu.room) = (Some(about), self.place);
             self.menu.ask(ui, at, list, MENU - 18.0);
@@ -1078,6 +1126,9 @@ impl Launcher {
         // All that can be done lies over this menu, and so do the programs.
         if !matches!(pick, Pick::More | Pick::With) {
             self.menu.close();
+        }
+        if let Pick::Dock(keep) = pick {
+            return (!self.dock_key.is_empty()).then(|| Go::Dock(self.dock_key.clone(), keep));
         }
         let i = match self.about.clone()? {
             About::App(i) => i,
@@ -1294,6 +1345,7 @@ fn asking(row: &Row) -> Row {
 enum Hit {
     None,
     Click,
+    File(String, Point),
     /// Its menu is asked for, there.
     Menu(Point),
 }
@@ -1318,6 +1370,10 @@ fn found_row(ui: &Ui, r: Rect, n: usize, row: &Row, on: bool) -> Hit {
         ui.paint.text(words, &row.name, 15.0, Weight::Medium, Side::Left, ui.ink.text);
     }
     ui.paint.text(Rect::new(r.right() - note - 20.0, r.y, note, r.h), &row.note, 13.0, Weight::Regular, Side::Right, ui.ink.second);
+    if ui.pointer.pressed && ui.holds(me) && !ui.flat.get()
+        && let (Some(p), Act::File(path)) = (ui.pointer.at, &row.act) {
+        return Hit::File(path.clone(), p);
+    }
     match ui.pointer.at {
         _ if touch.clicked => Hit::Click,
         Some(p) if touch.hover && ui.pointer.menu => Hit::Menu(p),
@@ -1331,12 +1387,35 @@ fn standing<'a>(app: &'a Entry, c: &Config) -> (&'a str, bool, bool) {
     (k, c.pins.iter().flatten().any(|p| p == k), c.placed.iter().any(|p| p.app && p.key == k))
 }
 
+// A Windows taskbar shortcut and a Start result can point at the same app. Remove the actual pin.
+fn dock_state(key: String, dock: &[Entry], c: &Config) -> (String, bool) {
+    if key.is_empty() {
+        return (key, false);
+    }
+    if c.kept.iter().any(|k| k.eq_ignore_ascii_case(&key)) {
+        return (key, true);
+    }
+    if dock.is_empty() || c.dropped.iter().any(|k| k.eq_ignore_ascii_case(&key)) {
+        return (key, false);
+    }
+    let program = crate::art::dock_program(&key);
+    if let Some(entry) = dock.iter().find(|a| a.kept && (crate::scene::start_path(&a.start).eq_ignore_ascii_case(&key) || a.path.eq_ignore_ascii_case(&program))) {
+        return (crate::scene::start_path(&entry.start), true);
+    }
+    (key, false)
+}
+
+fn dock_action(kept: bool) -> ui::list::Act<'static, Pick> {
+    act(Icon::Pin, if kept { "Remove from dock" } else { "Keep in dock" }, Pick::Dock(!kept))
+}
+
 /// What can be done with an app.
-fn offers(pinned: bool, placed: bool, removable: bool) -> List<'static, Pick> {
+fn offers(pinned: bool, placed: bool, removable: bool, kept: bool) -> List<'static, Pick> {
     List::default()
         .and([act(Icon::Open, "Open", Pick::Open)])
         .and([
             act(Icon::Pin, if pinned { "Unpin from home" } else { "Pin to home" }, Pick::Pin),
+            dock_action(kept),
             act(Icon::Windowed, if placed { "Remove from desktop" } else { "Put on desktop" }, Pick::Place),
         ])
         .and([act(Icon::Dots, "More actions", Pick::More).more()])
@@ -1344,7 +1423,7 @@ fn offers(pinned: bool, placed: bool, removable: bool) -> List<'static, Pick> {
 }
 
 /// The same for something found beside the apps.
-fn offers_of(what: &Act) -> List<'static, Pick> {
+fn offers_of(what: &Act, kept: bool) -> List<'static, Pick> {
     let path = match what {
         Act::File(path) => path,
         Act::Copy(_) => return List::default().and([act(Icon::Clipboard, "Copy", Pick::Open)]),
@@ -1366,6 +1445,7 @@ fn offers_of(what: &Act) -> List<'static, Pick> {
                 (!folder && !runs && !matches!(ending.as_str(), "lnk" | "url")).then(|| act(Icon::Grid, "Open with", Pick::With).more()),
                 (!folder && runs).then(|| act(Icon::Person, "Run as administrator", Pick::Admin)),
                 Some(act(Icon::Folder, "Show in folder", Pick::Reveal)),
+                Some(dock_action(kept)),
             ]
             .into_iter()
             .flatten(),
@@ -1401,13 +1481,58 @@ fn with(pick: Pick, what: &Act) -> Option<Go> {
         Pick::Words => words(&path),
         Pick::Zip(how) => Go::Zip(how, path),
         Pick::More => Go::MoreOf(path),
-        Pick::Open | Pick::Pin | Pick::Place | Pick::Uninstall | Pick::Zips(_) => return None,
+        Pick::Open | Pick::Pin | Pick::Dock(_) | Pick::Place | Pick::Uninstall | Pick::Zips(_) => return None,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn right_click_a_search_result_then_keep_and_remove() {
+        let dev = render::Device::new().unwrap();
+        let mut scene = crate::scene::Scene::new(&dev, (1280, 800), 1.0, true).unwrap();
+        scene.ui.still = true;
+        let icon = shelldata::Image { width: 4, height: 4, bgra: vec![255; 64] };
+        let start = crate::open::Start::Id("Example.Application".into());
+        let apps = scene.entries(vec![crate::art::app("Example".into(), start, icon)]);
+        scene.find.matched = vec![0];
+        let mut c = Config::default();
+        for keep in [true, false] {
+            let mut launcher = Launcher { query: "example".into(), ..Default::default() };
+            let ui = &mut scene.ui;
+            ui.pointer.at = Some(point(72.0, 166.0));
+            ui.pointer.menu = true;
+            ui.advance(0.02);
+            ui.begin();
+            let area = Rect::new(0.0, 0.0, 728.0, 654.0);
+            assert!(launcher.draw(ui, area, &apps, &scene.find, "", &c, &[]).is_none());
+            assert!(launcher.menu.is_open());
+            ui.pointer.menu = false;
+            for k in [VK_DOWN, VK_DOWN, VK_DOWN, VK_RETURN] {
+                assert!(launcher.menu.key(ui, k, &behind));
+            }
+            let Some(Go::Dock(path, on)) = launcher.ask(ui, &apps, &[], &c, &[]) else { panic!("missing dock command") };
+            assert_eq!(path, r"shell:AppsFolder\Example.Application");
+            assert_eq!(on, keep);
+            c.set_docked(path, on);
+            ui.end().unwrap();
+        }
+        assert!(c.kept.is_empty());
+    }
+
+    #[test]
+    fn dock_choices_are_independent_of_home_and_only_for_launchable_results() {
+        for kept in [false, true] {
+            let file = Act::File(r"C:\Missing\document.txt".into());
+            for list in [offers(!kept, false, false, kept), offers_of(&file, kept)] {
+                let row = list.acts().find(|a| a.what == Pick::Dock(!kept)).unwrap();
+                assert_eq!(row.name, if kept { "Remove from dock" } else { "Keep in dock" });
+            }
+            assert!(!offers_of(&Act::Copy("42".into()), kept).acts().any(|a| matches!(a.what, Pick::Dock(_))));
+        }
+    }
 
     /// Every setting of its measures, on a large screen and a small one: it stays on the screen, the
     /// home's rows fit in it, and the foot keeps room for its buttons.

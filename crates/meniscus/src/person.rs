@@ -81,6 +81,10 @@ pub fn face(had: &str) -> Option<(String, Arc<Image>)> {
 }
 
 fn picture(path: &str) -> windows_core::Result<Image> {
+    small_picture(path, 8192)
+}
+
+pub fn small_picture(path: &str, max: u32) -> windows_core::Result<Image> {
     // SAFETY: WIC of this thread; the pixels go to a buffer of their size.
     unsafe {
         let wic: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
@@ -89,6 +93,7 @@ fn picture(path: &str) -> windows_core::Result<Image> {
         pixels.Initialize(&frame, &GUID_WICPixelFormat32bppBGRA, WICBitmapDitherTypeNone, None, 0.0, WICBitmapPaletteTypeCustom)?;
         let (mut w, mut h) = (0, 0);
         pixels.GetSize(&mut w, &mut h)?;
+        if w == 0 || h == 0 || w > max || h > max { return Err(windows_core::Error::empty()); }
         let mut bgra = vec![0u8; (w * h * 4) as usize];
         pixels.CopyPixels(std::ptr::null(), w * 4, &mut bgra)?;
         Ok(Image { width: w, height: h, bgra })

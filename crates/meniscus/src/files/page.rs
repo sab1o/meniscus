@@ -504,7 +504,7 @@ pub type Words = (Rect, String, f32, Weight, Side, bool);
 impl Layout {
     pub fn new(wide: f32, grid: bool, parts: Rc<[Part]>, conf: &Config) -> Self {
         let cols = (((wide - 2.0 * PAD) / TILE.0) as usize).max(1);
-        Self { grid, cols, parts, wide, tile: TILE.1 + if conf.facts { FACT } else { 0.0 }, line: LINES[conf.rows.min(2)] }
+        Self { grid, cols, parts, wide, tile: TILE.1 + if conf.facts { FACT } else { 0.0 }, line: LINES[if conf.compact { 0 } else { conf.rows.min(2) }] }
     }
 
     /// How many stand side by side, and how high a line of them is.

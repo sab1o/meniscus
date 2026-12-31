@@ -22,15 +22,17 @@ const END: f32 = 9.0;
 /// What the corner holds, from left to right. The moon is there while Do Not Disturb is on.
 const TRAY: usize = 0;
 const CLIPS: usize = 1;
-const NET: usize = 2;
-const SOUND: usize = 3;
-const LANG: usize = 4;
-const BATTERY: usize = 5;
-const MOON: usize = 6;
-const TIME: usize = 7;
+const OSK: usize = 2;
+const NET: usize = 3;
+const SOUND: usize = 4;
+const LANG: usize = 5;
+const BATTERY: usize = 6;
+const MOON: usize = 7;
+const TIME: usize = 8;
+const RAIL_KEYBOARD: f32 = 44.0;
 /// Of each: the room before its picture, how wide that is, and the room after it.
-const PARTS: [(f32, f32, f32); 8] = [
-    (11.0, 14.0, 11.0), (9.0, 20.0, 9.0), (6.5, 21.0, 5.5), (5.5, 21.0, 5.5), (5.0, 24.0, 3.0), (5.0, 18.5, 2.5), (2.5, 13.0, 2.5), (1.0, WORDS, AFTER),
+const PARTS: [(f32, f32, f32); 9] = [
+    (11.0, 14.0, 11.0), (9.0, 20.0, 9.0), (7.0, 24.0, 7.0), (6.5, 21.0, 5.5), (5.5, 21.0, 5.5), (5.0, 24.0, 3.0), (5.0, 18.5, 2.5), (2.5, 13.0, 2.5), (1.0, WORDS, AFTER),
 ];
 /// The room for the words of the clock, and from them to the end of the drop.
 const WORDS: f32 = 90.0;
@@ -43,10 +45,32 @@ const RISE: f32 = 13.0;
 const GROW: f32 = 0.14;
 
 /// Where each thing of the corner starts, and how wide it is.
-pub type Parts = [(f32, f32); 8];
+pub type Parts = [(f32, f32); PARTS.len()];
 
 /// Where everything is, in DIPs.
+pub const MORE: &str = "meniscus:overflow";
+
+fn scale(c: &Config) -> f32 { if c.compact { 0.74 } else { SIZES[c.size.min(2)] } }
+
+fn rail_extra(c: &Config) -> f32 {
+    if c.corner[crate::config::OSK] { RAIL_KEYBOARD } else { 0.0 }
+}
+
+pub fn capacity(screen: Rect, c: &Config, state: &State) -> usize {
+    let k = scale(c);
+    let free = if c.edge != 0 {
+        (screen.h - 2.0 * LIFT) / k - 2.0 * (HEIGHT + GAP) - rail_extra(c)
+    } else {
+        let mut parts = shown(c, state);
+        // Leave space for status indicators that come and go.
+        for i in [MOON, LANG, BATTERY] { parts[i] = true; }
+        (screen.w - 2.0 * LIFT) / k - corner_parts(parts).1 - 2.0 * GAP - HEIGHT
+    };
+    (((free - END * 2.0 - 3.0) / CELL).floor() as usize).max(3)
+}
+
 pub struct Dock {
+    pub edge: usize,
     pub launcher: Rect,
     pub apps: Rect,
     pub now: Rect,
@@ -63,8 +87,19 @@ pub struct Dock {
 
 impl Dock {
     pub fn place(screen: Rect, apps: usize, c: &Config, s: &State) -> Self {
-        let k = SIZES[c.size.min(2)];
+        let k = scale(c);
         let (h, gap) = ((HEIGHT * k).round(), (GAP * k).round());
+        if c.edge != 0 {
+            let x = if c.edge == 1 { screen.x + LIFT } else { screen.right() - LIFT - h };
+            let length = (CELL * apps as f32 + 2.0 * END) * k;
+            let extra = (rail_extra(c) * k).round();
+            let y = (screen.center().y - (length + extra) / 2.0).round();
+            return Self {
+                edge: c.edge, launcher: Rect::new(x, y - gap - h, h, h),
+                apps: Rect::new(x, y, h, length), now: Rect::new(x, y + length + gap, h, h + extra),
+                parts: Default::default(), k, joined: 0.0, head: 0.0,
+            };
+        }
         let y = screen.bottom() - LIFT - h;
         let shown = shown(c, s);
         // With all of it off there is no corner.
@@ -89,7 +124,7 @@ impl Dock {
             (false, true) => Rect::around(point(corner - h / 2.0, apps.center().y), 0.0, 0.0),
             (false, false) => Rect::around(point(apps.right() - h / 2.0, apps.center().y), 0.0, 0.0),
         };
-        Self { launcher, apps, now, parts, k, joined: f32::from(c.joined), head: f32::from(c.joined) }
+        Self { edge: 0, launcher, apps, now, parts, k, joined: f32::from(c.joined), head: f32::from(c.joined) }
     }
 
     /// This dock on its way to `goal`: the drops glide when their place is changed.
@@ -106,7 +141,7 @@ impl Dock {
         });
         let last = 13 + 2 * PARTS.len() as u8;
         let (joined, head) = (s(last, goal.joined).clamp(0.0, 1.0), s(last + 1, goal.head));
-        Self { launcher: drop(1, goal.launcher), apps: drop(5, goal.apps), now: drop(9, goal.now), parts, k, joined, head }
+        Self { edge: goal.edge, launcher: drop(1, goal.launcher), apps: drop(5, goal.apps), now: drop(9, goal.now), parts, k, joined, head }
     }
 
     /// Whether anything stands in the corner.
@@ -122,6 +157,7 @@ impl Dock {
     /// While the launcher's button is a panel, what stays closes up: to the middle of the screen
     /// again, or against the left edge. The button keeps its place, to come back to.
     pub fn close_up(&mut self, c: &Config) {
+        if self.edge != 0 { return; }
         // Its place on the glass of the apps goes from their glass.
         let head = CELL * self.k * self.head;
         self.apps.w -= head;
@@ -150,7 +186,12 @@ impl Dock {
         self.apps.x + (END + CELL * self.head) * self.k
     }
 
+    pub fn axis(&self, p: Point) -> f32 { if self.edge == 0 { p.x } else { p.y } }
+
     pub fn cell(&self, i: usize) -> Rect {
+        if self.edge != 0 {
+            return Rect::new(self.apps.x, self.apps.y + (END + CELL * i as f32) * self.k, self.apps.w, CELL * self.k);
+        }
         Rect::new(self.row_x() + CELL * i as f32 * self.k, self.apps.y, CELL * self.k, self.apps.h)
     }
 
@@ -166,6 +207,16 @@ impl Dock {
     /// The button of the clipboard, in the drop of the time.
     pub fn clips(&self) -> Rect {
         self.part(CLIPS)
+    }
+
+    pub fn keyboard(&self) -> Rect {
+        if self.edge != 0 {
+            let r = self.now;
+            let height = (r.h - r.w).max(0.0);
+            return Rect::new(r.x, r.y, r.w, if height > 1.0 { (height + r.w * 0.13).min(r.h) } else { 0.0 });
+        }
+        let key = self.part(OSK);
+        if key.w > 1.0 && self.parts.iter().enumerate().all(|(i, p)| i == OSK || p.1 <= 1.0) { self.now } else { key }
     }
 
     /// The network and the loudspeaker, beside it.
@@ -186,6 +237,10 @@ impl Dock {
     pub fn icon(&self, i: usize, up: f32) -> Rect {
         let at = self.cell(i).center();
         let size = ICON * self.k * (1.0 + GROW * up);
+        if self.edge != 0 {
+            let dx = if self.edge == 1 { 1.0 } else { -1.0 };
+            return Rect::around(point(at.x + dx * 7.0 * up, at.y), size, size);
+        }
         Rect::around(point(at.x, at.y - (2.0 + (RISE - 2.0) * up) * self.k), size, size)
     }
 }
@@ -195,13 +250,14 @@ fn within(r: Rect, p: Point) -> bool {
 }
 
 /// What is in the corner now, in the order of [`PARTS`].
-fn shown(c: &Config, s: &State) -> [bool; 8] {
+fn shown(c: &Config, s: &State) -> [bool; PARTS.len()] {
     let [tray, clips, net, sound, time, ..] = c.corner;
     let s = s.shown(c);
     let (lang, battery) = (s.lang.is_some(), s.battery.is_some());
     // The moon comes and goes with Do Not Disturb: alone it is no corner.
-    let held = tray || clips || net || sound || lang || battery || time;
-    [tray, clips, net, sound, lang, battery, s.dnd && held, time]
+    let keyboard = c.corner[crate::config::OSK];
+    let held = tray || clips || keyboard || net || sound || lang || battery || time;
+    [tray, clips, keyboard, net, sound, lang, battery, s.dnd && held, time]
 }
 
 /// How wide thing `i` of the corner is with its room.
@@ -211,7 +267,7 @@ fn whole(i: usize) -> f32 {
 }
 
 /// Where each thing of the corner goes when these are shown, and how wide its drop is then.
-fn corner_parts(shown: [bool; 8]) -> (Parts, f32) {
+fn corner_parts(shown: [bool; PARTS.len()]) -> (Parts, f32) {
     let wide = |i: usize| if shown[i] { whole(i) } else { 0.0 };
     let first = shown.iter().position(|s| *s).unwrap_or(TIME);
     let last = shown.iter().rposition(|s| *s).unwrap_or(TIME);
@@ -253,7 +309,7 @@ fn slot(app: &Entry) -> ui::Id {
 
 /// Puts app `i` with its middle at `x`, from where it glides home once it is let go.
 pub fn hold(ui: &Ui, dock: &Dock, app: &Entry, x: f32) {
-    ui.put(slot(app), 0, (x - dock.cell(0).center().x) / (CELL * dock.k));
+    ui.put(slot(app), 0, (x - dock.axis(dock.cell(0).center())) / (CELL * dock.k));
     let hill = id("hill");
     ui.put(hill, 0, x - dock.row_x());
 }
@@ -282,12 +338,12 @@ fn chevron(up: f32) -> [(f32, f32); 6] {
 }
 
 /// The time and the state of things, without their glass. `acts`: how far the icons of the tray, the
-/// clipboard, the network and the sound are in their animations.
-pub fn now_face(ui: &Ui, r: Rect, parts: &Parts, clock: &Clock, acts: [f32; 4]) {
+/// clipboard, the keyboard, the network and the sound are in their animations.
+pub fn now_face(ui: &Ui, r: Rect, parts: &Parts, clock: &Clock, acts: [f32; 5]) {
     let (y, k) = (r.center().y, r.h / HEIGHT);
     let s = clock.state;
     // What is on its way out or in fades as its room does.
-    let seen: [f32; 8] = std::array::from_fn(|i| (parts[i].1 / whole(i)).min(1.0));
+    let seen: [f32; PARTS.len()] = std::array::from_fn(|i| (parts[i].1 / whole(i)).min(1.0));
     let there = |i: usize| seen[i] > 0.02;
     let middle = |i: usize| point(r.x + (parts[i].0 + (PARTS[i].0 + PARTS[i].1 / 2.0) * seen[i]) * k, y);
     if there(TRAY) {
@@ -298,15 +354,18 @@ pub fn now_face(ui: &Ui, r: Rect, parts: &Parts, clock: &Clock, acts: [f32; 4]) 
         ui.paint.shape(&chevron(up).map(|(dx, dy)| point(at.x + dx * k, y + (dy + hop) * k)), faded(ui.ink.text, seen[TRAY]));
     }
     if there(CLIPS) {
-        ui.paint.icon(middle(CLIPS), Icon::Clipboard, 20.0 * k, faded(ui.ink.text, seen[CLIPS]), acts[1]);
+        ui.paint.icon(middle(CLIPS), Icon::Clipboard, 20.0 * k, faded(ui.ink.text, seen[CLIPS]), acts[CLIPS]);
+    }
+    if there(OSK) {
+        ui.paint.icon(middle(OSK), Icon::Keyboard, 24.0 * k, faded(ui.ink.text, seen[OSK]), acts[OSK]);
     }
     if there(NET) {
         let net = if !s.online { ui.ink.third } else { ui.ink.text };
-        ui.paint.icon(middle(NET), if s.wired { Icon::Cable } else { Icon::Wifi }, 21.0 * k, faded(net, seen[NET]), acts[2]);
+        ui.paint.icon(middle(NET), if s.wired { Icon::Cable } else { Icon::Wifi }, 21.0 * k, faded(net, seen[NET]), acts[NET]);
     }
     if there(SOUND) {
         let level = s.sound.map_or(0.0, |v| if v.1 { 0.0 } else { v.0 });
-        ui.paint.icon(middle(SOUND), Icon::loud(level), 21.0 * k, faded(ui.ink.text, seen[SOUND]), acts[3]);
+        ui.paint.icon(middle(SOUND), Icon::loud(level), 21.0 * k, faded(ui.ink.text, seen[SOUND]), acts[SOUND]);
     }
     if there(LANG) && let Some(code) = s.lang {
         let txt: String = code.into_iter().collect();
@@ -347,6 +406,7 @@ pub enum Did {
     Menu(usize),
     App(usize),
     Clips,
+    Keyboard,
     Tray,
     /// The other button beside the apps.
     Settings,
@@ -385,6 +445,7 @@ pub fn under(ui: &Ui, dock: &Dock, apps: usize) -> Option<usize> {
 /// Where the dock leaves anything on the screen at rest, shadows and all.
 pub fn reach(ui: &Ui, dock: &Dock) -> Rect {
     let b = ui.board.bounds();
+    if dock.edge != 0 { return dock.apps.union(&dock.launcher).union(&dock.now).grown(38.0); }
     let y = dock.apps.y - 90.0;
     Rect::new(0.0, y, b.w, b.h - y)
 }
@@ -397,7 +458,7 @@ pub fn looks(ui: &Ui, dock: &Dock, apps: &[Entry], away: &[Open], clock: &Clock,
         return None;
     }
     let mut h = std::hash::DefaultHasher::new();
-    render::glass::recipe::percent().hash(&mut h);
+    render::glass::recipe::appearance().hash(&mut h);
     for r in [dock.launcher, dock.apps, dock.now] {
         [r.x, r.y, r.w, r.h].map(f32::to_bits).hash(&mut h);
     }
@@ -418,7 +479,7 @@ pub fn sides(ui: &Ui, dock: &Dock, away: &[Open], clock: &Clock, shot: u64) -> O
         return None;
     }
     let mut h = std::hash::DefaultHasher::new();
-    render::glass::recipe::percent().hash(&mut h);
+    render::glass::recipe::appearance().hash(&mut h);
     for r in [dock.launcher, dock.apps, dock.now] {
         [r.x, r.y, r.w, r.h].map(f32::to_bits).hash(&mut h);
     }
@@ -436,6 +497,9 @@ pub fn draw(
     ui: &Ui, wall: &Canvas, dock: &Dock, apps: &[Entry], away: &[Open], open: bool, clock: &Clock, c: &Config, peeking: bool,
     sides: Option<u64>, kept: &mut Option<(u64, Print, ui::Moves)>, tug: Option<usize>,
 ) -> Option<Did> {
+    if dock.edge != 0 {
+        return vertical(ui, wall, dock, apps, away, open, clock, c, tug);
+    }
     let mut did = if let (Some(now), Some((was, print, moves))) = (sides, &*kept) && now == *was {
         ui.board.again(print);
         ui.keep_up(moves);
@@ -495,9 +559,9 @@ pub fn draw(
         let (app, (cell, touch)) = (&apps[i], &cells[i]);
         let came = came(ui, &app.path, &app.name);
         // An open app has a point of light at its foot.
-        let run_t = ui.spring(id(("run-dot", &app.name)), 0, if app.running && !app.active { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
+        let run_t = ui.spring(id(("run-dot", &app.path, &app.name)), 0, if app.running && !app.active { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
         if run_t > 0.01 {
-            ui.paint.disc(point(cell.center().x, dock.apps.bottom() - 5.0 * k), if app.calls { 2.6 } else { 1.7 } * k, if app.calls { ui.ink.lit } else { faded(ui.ink.text, 0.55 * run_t) });
+            ui.paint.disc(point(cell.center().x, dock.apps.bottom() - 5.0 * k), if app.calls { 2.6 } else { 2.0 * run_t.sqrt() } * k, if app.calls { ui.ink.lit } else { faded(ui.ink.text, 0.55 * run_t) });
         }
         if app.path == crate::art::BIN {
             // It stands apart from the apps, and lights up under files that are held over it.
@@ -548,8 +612,60 @@ pub fn draw(
     did
 }
 
+fn group_face(ui: &Ui, r: Rect, app: &Entry) -> bool {
+    let symbol = if app.path == MORE { Icon::Dots } else if crate::config::folder_id(&app.path).is_some() { Icon::Folder } else { return false };
+    ui.paint.plate(r, r.w * 0.28, ui.ink.hover);
+    ui.paint.icon(r.center(), symbol, r.w * 0.65, ui.ink.text, 0.0);
+    true
+}
+
+fn vertical(ui: &Ui, wall: &Canvas, dock: &Dock, apps: &[Entry], away: &[Open], open: bool, clock: &Clock, c: &Config, tug: Option<usize>) -> Option<Did> {
+    let mut did = start(ui, wall, dock, away, open);
+    let _ = ui.board.pane(&Pane::new(dock.apps, dock.apps.shorter() * 0.5, ui.tone()).over(wall));
+    let dir = if dock.edge == 1 { 1.0 } else { -1.0 };
+    for (i, app) in apps.iter().enumerate() {
+        if away.contains(&Open::Menu(i)) { continue; }
+        let cell = dock.cell(i);
+        let touch = ui.touch(id(("app", &app.path, &app.name)), cell);
+        let rise = ui.spring(slot(app), 3, f32::from(c.lift && (touch.hover || tug == Some(i))), 0.26, 0.78);
+        let face = dock.icon(i, rise).shifted(0.0, astray(ui, dock, app, i));
+        app_face(ui, face, app);
+        let run = ui.spring(slot(app), 4, if app.active { 15.0 } else if app.running { 4.0 } else { 0.0 }, 0.24, 0.84);
+        if run > 0.1 {
+            let pos = point(cell.center().x - dir * (cell.w / 2.0 - 5.0), cell.center().y);
+            ui.paint.plate(Rect::around(pos, 3.5, run), 1.75, ui.ink.text);
+        }
+        if !open && c.names { ui.hint(&touch, &app.name, cell); }
+        if touch.clicked { did = Some(Did::App(i)); }
+        if touch.hover && ui.pointer.menu { did = Some(Did::Menu(i)); }
+    }
+    if !away.contains(&Open::Now) {
+        let r = dock.now;
+        let _ = ui.board.pane(&Pane::new(r, r.w * 0.5, ui.tone()).over(wall));
+        let key = dock.keyboard();
+        let r = if key.h > 1.0 {
+            let touch = ui.touch(id("osk"), key);
+            let at = key.center() + point(0.0, 3.0 * dock.k);
+            ui::controls::pressed(ui, id("osk"), &touch, Rect::around(at, 36.0 * dock.k, 36.0 * dock.k), white(0.0), 1.0);
+            ui.paint.icon(at, Icon::Keyboard, 26.0 * dock.k, ui.ink.text, touch.t);
+            if !open { ui.hint(&touch, "On-Screen Keyboard", key); }
+            if touch.clicked { did = Some(Did::Keyboard); }
+            Rect::new(r.x, key.bottom(), r.w, r.h - key.h)
+        } else { r };
+        let touch = ui.touch(id("clock-rail"), r);
+        ui.paint.text(r, clock.time.split_whitespace().next().unwrap_or_default(), 15.0 * dock.k, Weight::Bold, Side::Middle, ui.ink.text);
+        ui.hint(&touch, clock.long, r);
+        if touch.clicked { did = Some(Did::Open(Open::Now)); }
+        if touch.hover && ui.pointer.menu { did = Some(Did::Tray); }
+    }
+    if ui.pointer.menu && ui.over(dock.launcher) { did = Some(Did::Open(Open::Tools)); }
+    if ui.pointer.menu && ui.over(dock.apps) && did.is_none() { did = Some(Did::Settings); }
+    did
+}
+
 /// Apps that just left draw in where they stood while the row closes up.
 pub fn leaving(ui: &Ui, dock: &Dock, gone: &mut Vec<(Entry, f32)>) {
+    if dock.edge != 0 { gone.clear(); return; }
     gone.retain(|(app, x)| {
         let k = ui.spring_from(id(("app-out", &app.path, &app.name)), 0, 1.0, 0.0, 0.26, 1.0).clamp(0.0, 1.0);
         if k < 0.02 {
@@ -600,7 +716,9 @@ fn beside(ui: &Ui, wall: &Canvas, dock: &Dock, away: &[Open], open: bool, clock:
     if !away.contains(&Open::Now) && dock.cornered() {
         let tray = ui.touch(id("tray"), dock.tray());
         let clips = ui.touch(id("clips"), dock.clips());
-        let rest = Rect::new(dock.clips().right(), dock.now.y, dock.now.right() - dock.clips().right(), dock.now.h);
+        let key = dock.keyboard();
+        let keyboard = ui.touch(id("osk"), key);
+        let rest = Rect::new(key.right(), dock.now.y, (dock.now.right() - key.right()).max(0.0), dock.now.h);
         let touch = ui.touch(id("now"), rest);
         let r = ui.give(id("now"), &touch, dock.now);
         let light = ui.light(id("corner-light"), dock.now);
@@ -614,7 +732,12 @@ fn beside(ui: &Ui, wall: &Canvas, dock: &Dock, away: &[Open], open: bool, clock:
         if dock.clips().w > 1.0 {
             ui::controls::pressed(ui, id("clips"), &clips, Rect::around(dock.clips().center(), 36.0 * k, 36.0 * k), white(0.0), 1.0);
         }
-        let acts = [tray.t, clips.t, ui.act_in(id("net"), &touch, dock.net()), ui.act_in(id("sound"), &touch, dock.sound())];
+        if key.w > 1.0 {
+            ui::controls::pressed(ui, id("osk"), &keyboard, Rect::around(key.center(), 36.0 * k, 36.0 * k), white(0.0), 1.0);
+            if !open { ui.hint(&keyboard, "On-Screen Keyboard", key); }
+            if keyboard.clicked { did = Some(Did::Keyboard); }
+        }
+        let acts = [tray.t, clips.t, keyboard.t, ui.act_in(id("net"), &touch, dock.net()), ui.act_in(id("sound"), &touch, dock.sound())];
         // Drawing together to nothing, or coming out of it, it holds its words in.
         if r.h < HEIGHT * k - 4.0 {
             ui.paint.rounded(r, round(r), (r.h / (HEIGHT * k)).clamp(0.0, 1.0), || now_face(ui, r, &dock.parts, clock, acts));
@@ -645,12 +768,13 @@ fn beside(ui: &Ui, wall: &Canvas, dock: &Dock, away: &[Open], open: bool, clock:
             did = Some(Did::Open(Open::Now));
         }
     } else {
-        ["now", "tray", "clips", "net", "sound"].iter().for_each(|n| ui.away(id(n)));
+        ["now", "tray", "clips", "osk", "net", "sound"].iter().for_each(|n| ui.away(id(n)));
     }
     did
 }
 
 fn growing(ui: &Ui, r: Rect, app: &Entry, most: f32) {
+    if group_face(ui, r, app) { return; }
     if let Some(icon) = app.icon.on(ui) {
         ui.paint.growing_image(r, &icon, most);
     }
@@ -658,6 +782,7 @@ fn growing(ui: &Ui, r: Rect, app: &Entry, most: f32) {
 
 /// An app's icon in `r`.
 pub fn app_face(ui: &Ui, r: Rect, app: &Entry) {
+    if group_face(ui, r, app) { return; }
     let size = tidy(app, r.w);
     if let Some(icon) = app.icon.on(ui) {
         ui.paint.small_image(Rect::around(r.center(), size, size), &icon);
@@ -804,9 +929,9 @@ mod tests {
 
     /// Every mix of the switches of the corner, with and without the moon, a battery and a second language.
     fn corners() -> impl Iterator<Item = (Config, State)> {
-        (0..1u32 << 10).map(|n| {
+        (0..1u32 << 11).map(|n| {
             let on = |i: u32| n >> i & 1 == 1;
-            let s = State { dnd: on(7), battery: on(8).then_some((82, false)), lang: on(9).then_some(['E', 'N']), ..State::default() };
+            let s = State { dnd: on(8), battery: on(9).then_some((82, false)), lang: on(10).then_some(['E', 'N']), ..State::default() };
             (Config { corner: std::array::from_fn(|i| on(i as u32)), ..Config::default() }, s)
         })
     }
@@ -822,7 +947,7 @@ mod tests {
             }
             let (what, mut last) = (format!("{:?} {s:?}", c.corner), None);
             let mut first = 0.0;
-            for i in (0..8).filter(|i| shown[*i]) {
+            for i in (0..shown.len()).filter(|i| shown[*i]) {
                 let (l, r) = (parts[i].0 + PARTS[i].0, parts[i].0 + PARTS[i].0 + PARTS[i].1);
                 match last {
                     None => first = l,
@@ -837,11 +962,12 @@ mod tests {
                 last = Some(r);
             }
             assert!(((end - last.unwrap()) - first).abs() <= AFTER - FIRST, "not in the middle: {what}");
-            assert!((0..8).all(|i| shown[i] == (parts[i].1 > 0.0)), "{what}");
+            assert!((0..shown.len()).all(|i| shown[i] == (parts[i].1 > 0.0)), "{what}");
             // Hidden is hidden, and with nothing left there is no moon either.
-            let some = (0..8).any(|i| i != MOON && shown[i]);
+            let some = (0..shown.len()).any(|i| i != MOON && shown[i]);
             assert_eq!((shown[TRAY], shown[CLIPS], shown[NET], shown[SOUND], shown[MOON]), (c.corner[0], c.corner[1], c.corner[2], c.corner[3], s.dnd && some));
             assert_eq!((shown[BATTERY], shown[LANG]), (c.corner[5] && s.battery.is_some(), c.corner[6] && s.lang.is_some()), "{what}");
+            assert_eq!(shown[OSK], c.corner[crate::config::OSK], "{what}");
             assert_eq!(shown[TIME], c.corner[4], "{what}");
         }
     }
@@ -886,13 +1012,13 @@ mod tests {
             (drawn, s.ui.board.read().unwrap())
         };
         for apart in [false, true] {
-            let all = Config { apart, corner: [true; 7], ..Config::default() };
+            let all = Config { apart, corner: [true; crate::config::CORNER.len()], ..Config::default() };
             let mut s = scene(&all);
             rest(&mut s);
-            for i in 0..8 {
+            for i in 0..=all.corner.len() {
                 for on in [false, true] {
                     // The last time all of them at once.
-                    if i < 7 { s.config.corner[i] = on } else { s.config.corner = [on; 7] }
+                    if i < all.corner.len() { s.config.corner[i] = on } else { s.config.corner.fill(on) }
                     let minute = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() / 60;
                     let began = minute();
                     // The window does it with every minute: else the clock is that of when the scene was made.

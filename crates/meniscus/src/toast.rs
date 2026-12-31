@@ -180,7 +180,7 @@ pub fn clip_card(title: &str, body: &str, path: Option<&str>) {
     let (way, buttons) = match path {
         Some(p) => {
             let way = |does: &str| store::Way { to: store::To::App, says: format!("{does}:{p}") };
-            (way("play"), vec![("Play".into(), way("play")), ("Show in Files".into(), way("show"))])
+            (way("play"), vec![("Play".into(), way("play")), ("Show in Files".into(), way("show")), ("Delete".into(), way(DELETE))])
         }
         None => (store::Way { to: store::To::App, says: String::new() }, Vec::new()),
     };
@@ -194,6 +194,8 @@ pub fn update_card(title: &str, body: &str, does: Option<&str>) {
     own_card("Update", title, body, way(ABOUT), does.map(|d| (d.to_string(), way(UPDATE))).into_iter().collect(), &own.to_string_lossy());
 }
 
+/// What the button with the bin says, before the path.
+pub const DELETE: &str = "delete";
 const ABOUT: &str = "about";
 const UPDATE: &str = "update";
 
@@ -228,6 +230,8 @@ fn own_action(says: &str) {
         crate::open::start(&crate::open::Start::Path(path.to_string()));
     } else if let Some(path) = says.strip_prefix("show:") {
         crate::open::reveal(path);
+    } else if let Some(path) = says.strip_prefix(DELETE).and_then(|p| p.strip_prefix(':')) {
+        crate::fileops::run(crate::fileops::File::Delete, vec![path.to_string()]);
     } else if let Some(root) = says.strip_prefix("open:") {
         crate::files::open(&[root]);
     } else if let Some(root) = says.strip_prefix("eject:") {
@@ -767,6 +771,10 @@ pub fn film(dev: &Device, dark: bool, px: &[u8], (w, h): (u32, u32), save: &dyn 
     p.add(note(6, "Update", "Meniscus 0.4.0 is ready", "Files opens folders faster."), rich, Faces { face: icon(&own.to_string_lossy()), mark: None }, stays);
     run(&mut p, 90)?;
     save("t-6-update", &p.ui)?;
+    let rich = Rich { buttons: vec![("Play".into(), way("play:")), ("Show in Files".into(), way("show:")), ("Delete".into(), way("delete:"))], ..Default::default() };
+    p.add(note(OWN_BASE, "Instant Replay", "Replay saved", "37 s · 26 MB"), rich, Faces { face: icon(&own.to_string_lossy()), mark: None }, stays);
+    run(&mut p, 90)?;
+    save("t-7-clip", &p.ui)?;
     Ok(())
 }
 

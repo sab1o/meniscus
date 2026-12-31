@@ -5,8 +5,10 @@ use super::rice;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 use windows::Win32::Media::Audio::*;
-use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
-use windows_core::Result;
+use windows::Win32::System::Com::StructuredStorage::PROPVARIANT;
+use windows::Win32::System::Com::{BLOB, CLSCTX_ALL, CoCreateInstance};
+use windows::Win32::System::Variant::VT_BLOB;
+use windows_core::{Interface, Result};
 
 pub const RATE: u32 = 48_000;
 /// A sound that comes this close after the last one goes on where that ended: Windows' clock trembles a little.
@@ -74,14 +76,44 @@ fn device(mic: Option<&str>) -> Result<(IMMDevice, String)> {
     Ok((one, id))
 }
 
+/// What the PC plays but for what this process does.
+fn without_us() -> Result<IAudioClient> {
+    #[windows_core::implement(IActivateAudioInterfaceCompletionHandler)]
+    struct Done(std::sync::mpsc::Sender<()>);
+    impl IActivateAudioInterfaceCompletionHandler_Impl for Done_Impl {
+        fn ActivateCompleted(&self, _: windows_core::Ref<IActivateAudioInterfaceAsyncOperation>) -> Result<()> {
+            let _ = self.0.send(());
+            Ok(())
+        }
+    }
+    let mut how = AUDIOCLIENT_ACTIVATION_PARAMS { ActivationType: AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK, ..Default::default() };
+    how.Anonymous.ProcessLoopbackParams = AUDIOCLIENT_PROCESS_LOOPBACK_PARAMS { TargetProcessId: std::process::id(), ProcessLoopbackMode: PROCESS_LOOPBACK_MODE_EXCLUDE_TARGET_PROCESS_TREE };
+    let mut told = std::mem::ManuallyDrop::new(PROPVARIANT::default());
+    let (tell, tells) = std::sync::mpsc::channel();
+    // SAFETY: the value points at `how`, which is there until Windows is done with it; it is not freed as if it were Windows' own.
+    unsafe {
+        let v = &mut *told.Anonymous.Anonymous;
+        v.vt = VT_BLOB;
+        v.Anonymous.blob = BLOB { cbSize: size_of_val(&how) as u32, pBlobData: (&raw mut how).cast() };
+        let done: IActivateAudioInterfaceCompletionHandler = Done(tell).into();
+        let work = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, &IAudioClient::IID, Some(&*told), &done)?;
+        tells.recv_timeout(std::time::Duration::from_secs(2)).map_err(|_| windows_core::Error::empty())?;
+        let (mut went, mut got) = (windows_core::HRESULT(0), None);
+        work.GetActivateResult(&mut went, &mut got)?;
+        went.ok()?;
+        got.ok_or_else(windows_core::Error::empty)?.cast()
+    }
+}
+
 impl Ear {
-    pub fn open(mic: Option<&str>) -> Result<Self> {
+    /// `alone`: what this process plays is left out.
+    pub fn open(mic: Option<&str>, alone: bool) -> Result<Self> {
         let (one, id) = device(mic)?;
         let how = WAVEFORMATEX { wFormatTag: WAVE_FORMAT_PCM as u16, nChannels: 2, nSamplesPerSec: RATE, nAvgBytesPerSec: RATE * 4, nBlockAlign: 4, wBitsPerSample: 16, cbSize: 0 };
         let back = if mic.is_some() { 0 } else { AUDCLNT_STREAMFLAGS_LOOPBACK };
         // SAFETY: a client of our own; the format outlives the call.
         unsafe {
-            let client: IAudioClient = one.Activate(CLSCTX_ALL, None)?;
+            let client: IAudioClient = if alone { without_us()? } else { one.Activate(CLSCTX_ALL, None)? };
             // Two seconds of room: it is emptied four times a second.
             client.Initialize(AUDCLNT_SHAREMODE_SHARED, back | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY, 20_000_000, 0, &how, None)?;
             let takes = client.GetService()?;

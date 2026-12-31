@@ -57,6 +57,22 @@ pub struct Ask {
 }
 
 impl Ask {
+    pub fn labels(&self) -> [&str; 3] {
+        let ok = match self.kind {
+            _ if !self.ok.is_empty() => self.ok.as_str(),
+            Kind::Save => "Save",
+            Kind::Folders => "Choose",
+            Kind::Open => "Open",
+        };
+        let cancel = if self.cancel.is_empty() { "Cancel" } else { &self.cancel };
+        let none = match self.kind {
+            _ if !self.label.is_empty() => self.label.as_str(),
+            Kind::Folders => "This folder",
+            _ => "Name",
+        };
+        [none, cancel, ok]
+    }
+
     pub fn read(lines: impl Iterator<Item = String>) -> Self {
         let mut a = Self::default();
         for line in lines.take_while(|l| !l.is_empty()) {
@@ -189,6 +205,8 @@ pub struct Wish {
     pub answer: Vec<String>,
     /// What the keys are on, apart from the text boxes.
     pub focus: Option<Stop>,
+    /// Hit boxes for UI Automation, in the order Name, Cancel, Accept.
+    pub controls_at: [Rect; 3],
     /// Where the kinds and the arrow of the button stand, for their menus.
     kind_at: Rect,
     more_at: Rect,
@@ -198,7 +216,7 @@ pub struct Wish {
 
 impl Wish {
     pub fn new(ask: Ask) -> Self {
-        Self { name: ask.name.clone(), ask, had: Vec::new(), said: String::new(), waits: false, answer: Vec::new(), focus: None, kind_at: Rect::default(), more_at: Rect::default(), dropped: None }
+        Self { name: ask.name.clone(), ask, had: Vec::new(), said: String::new(), waits: false, answer: Vec::new(), focus: None, controls_at: [Rect::default(); 3], kind_at: Rect::default(), more_at: Rect::default(), dropped: None }
     }
 
     pub fn title(&self) -> &str {
@@ -220,6 +238,146 @@ impl Wish {
 }
 
 impl Files {
+    /// The same stops as Tab. A pending reply or a modal question owns the input.
+    pub fn picker_ready(&self) -> bool {
+        self.wish.as_ref().is_none_or(|w| !w.waits) && !self.asking() && !self.menu.is_open() && !self.extra.is_open() && self.peek.is_none()
+    }
+
+    // The footer has stable indices. A Files window begins at Back instead.
+    pub fn first_node(&self) -> usize { if self.wish.is_some() { 0 } else { 3 } }
+    pub fn first_row(&self) -> usize { 6 + usize::from(self.wish.as_ref().is_some_and(|w| !w.ask.types.is_empty())) }
+    pub fn end_node(&self) -> usize { self.first_row() + self.shown.len() }
+
+    pub fn node_id(&self, i: usize) -> Option<String> {
+        if i < self.first_node() { return None; }
+        if i < self.first_row() {
+            return Some(["FileName", "Cancel", "Accept", "Back", "Forward", "Address", "FileType"][i].into());
+        }
+        self.row(i - self.first_row()).map(|r| format!("{}:{}", if r.dir { "Folder" } else { "File" }, r.path()))
+    }
+
+    pub fn node_name(&self, i: usize) -> String {
+        if i < self.first_row() {
+            let name = if i < 3 { self.wish.as_ref().unwrap().ask.labels()[i] } else { ["Back", "Forward", "Address", "File type"][i - 3] };
+            return ui::say::say(name).into_owned();
+        }
+        self.row(i - self.first_row()).map_or_else(String::new, |r| r.name().to_string())
+    }
+
+    pub fn node_box(&self, i: usize) -> Rect {
+        if i < self.first_row() {
+            return match i {
+                0..=2 => self.wish.as_ref().unwrap().controls_at[i],
+                3 | 4 => Rect::new(self.full_area().x + PAD + (i - 3) as f32 * 44.0, ROW, 44.0, 44.0),
+                5 => crumbs_at(self.ui.board.bounds().w),
+                _ => self.wish.as_ref().unwrap().kind_at,
+            };
+        }
+        let mut r = self.place(i - self.first_row());
+        let end = r.bottom().min(self.ui.board.bounds().h - self.foot());
+        r.y = r.y.max(self.top());
+        r.h = (end - r.y).max(0.0);
+        r
+    }
+
+    pub fn node_value(&self, i: usize) -> String {
+        match i {
+            0 => self.picker_name(),
+            5 => self.path(),
+            6 if i < self.first_row() => self.wish.as_ref().map_or_else(String::new, |w| w.ask.types[w.ask.typ].0.into()),
+            _ => String::new(),
+        }
+    }
+
+    pub fn node_enabled(&self, i: usize) -> bool {
+        self.picker_ready() && match i {
+            3 => !self.tabs[self.now].back.is_empty(),
+            4 => !self.tabs[self.now].next.is_empty(),
+            _ => true,
+        }
+    }
+
+    pub fn set_node(&mut self, i: usize, text: &str) -> bool {
+        match i {
+            0 => self.picker_set(text),
+            5 if Path::new(text).is_absolute() && Path::new(text).is_dir() => self.go(text),
+            6 if i < self.first_row() => {
+                let Some(w) = &self.wish else { return false };
+                let index = w.ask.types.iter().position(|t| t.0.eq_ignore_ascii_case(text)).or_else(|| text.parse::<usize>().ok()?.checked_sub(1));
+                let Some(n) = index.filter(|n| *n < w.ask.types.len()) else { return false };
+                self.picker_focus_on(Stop::Kind);
+                self.kind_is(n);
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    pub fn node_selected(&self, i: usize) -> bool {
+        i.checked_sub(self.first_row()).and_then(|n| self.row(n)).is_some_and(|r| self.chosen.contains(r.path()))
+    }
+
+    pub fn select_node(&mut self, i: usize, add: Option<bool>) -> bool {
+        let Some(n) = i.checked_sub(self.first_row()) else { return false };
+        if self.stale { return false; }
+        let Some(path) = self.row(n).map(|r| r.path().to_string()) else { return false };
+        if add == Some(true) && self.wish.as_ref().is_some_and(Wish::single) && !self.chosen.is_empty() && !self.chosen.contains(&path) { return false; }
+        if let Some(w) = self.wish.as_mut() { w.focus = None; }
+        if matches!(self.typing, Some((Typing::Wish, _))) { self.typing = None; }
+        match add {
+            None => self.choose_only(n),
+            Some(true) => { self.chosen.insert(path); self.cursor = Some(n); self.reveal(n); }
+            Some(false) => { self.chosen.remove(&path); }
+        }
+        self.focus_ring = true;
+        self.sync_picked();
+        true
+    }
+
+    pub fn act_node(&mut self, i: usize, focus: bool) {
+        if i >= self.first_row() {
+            let n = i - self.first_row();
+            if self.select_node(i, None) && !focus && self.row(n).is_some_and(|r| r.dir) {
+                // Enter the directory even in a folder-only chooser.
+                if let Some(path) = self.row(n).map(|r| r.path().to_string()) { self.go(&path); }
+            }
+            return;
+        }
+        match i {
+            3 | 4 if !focus => self.step(i == 3),
+            5 if !focus => self.up(),
+            0..=2 | 6 => {
+                let stop = [Stop::Name, Stop::Cancel, Stop::Ok].get(i).copied().unwrap_or(Stop::Kind);
+                if focus { self.picker_focus_on(stop); } else { self.press(stop); }
+            }
+            _ => {}
+        }
+    }
+
+    pub fn picker_focus(&self) -> Option<Stop> {
+        self.stopped()
+    }
+
+    pub fn picker_name(&self) -> String {
+        match &self.typing {
+            Some((Typing::Wish, field)) => field.words(),
+            _ => self.wish.as_ref().map(|w| w.name.clone()).unwrap_or_default(),
+        }
+    }
+
+    pub fn picker_set(&mut self, name: &str) {
+        self.focus_stop(Stop::Name);
+        if let Some((Typing::Wish, field)) = &mut self.typing {
+            field.say(name);
+        }
+    }
+
+    pub fn picker_focus_on(&mut self, stop: Stop) {
+        if self.stopped() != Some(stop) {
+            self.focus_stop(stop);
+        }
+    }
+
     /// Makes it the window of another program's question.
     pub fn wishes(&mut self, ask: Ask) {
         self.wish = Some(Wish::new(ask));
@@ -433,7 +591,7 @@ impl Files {
         self.arrange();
     }
 
-    pub(super) fn draw_wish(&mut self) {
+    fn sync_picked(&mut self) {
         if self.wish.is_none() {
             return;
         }
@@ -460,6 +618,12 @@ impl Files {
             }
             w.had = picked;
         }
+    }
+
+    pub(super) fn draw_wish(&mut self) {
+        if self.wish.is_none() { return; }
+        self.sync_picked();
+        let Some(w) = &mut self.wish else { return };
         // A press anywhere takes the keys from what they were on.
         if self.ui.pointer.pressed {
             w.focus = None;
@@ -474,13 +638,7 @@ impl Files {
         let r = Rect::new(SIDE, b.h - BAR, b.w - SIDE, BAR);
         let high = 44.0;
         let y = r.y + (BAR - high) / 2.0;
-        let ok = match w.ask.kind {
-            _ if !w.ask.ok.is_empty() => w.ask.ok.as_str(),
-            Kind::Save => "Save",
-            Kind::Folders => "Choose",
-            Kind::Open => "Open",
-        };
-        let cancel = if w.ask.cancel.is_empty() { "Cancel" } else { &w.ask.cancel };
+        let [none, cancel, ok] = w.ask.labels();
         let wide = |s: &str| (ui.paint.width(s, 15.0, Weight::Bold) + 44.0).clamp(92.0, 220.0);
         let part = if arrow.is_some() { ARROW } else { 0.0 };
         let mut x = r.right() - PAD - wide(ok) - part;
@@ -493,7 +651,8 @@ impl Files {
             _ => {}
         }
         x -= 10.0 + wide(cancel);
-        let no = ui::controls::button(ui, id("wish-no"), Rect::new(x, y, wide(cancel), high), cancel, false);
+        let cancel_at = Rect::new(x, y, wide(cancel), high);
+        let no = ui::controls::button(ui, id("wish-no"), cancel_at, cancel, false);
         if w.focus == Some(Stop::Cancel) {
             ring(ui, Rect::new(x, y, wide(cancel), high));
         }
@@ -513,16 +672,12 @@ impl Files {
             }
         }
         let c = Rect::new(r.x + PAD, y, (x - 12.0 - r.x - PAD).max(80.0), high);
+        w.controls_at = [c, cancel_at, Rect { w: button.w - part, ..button }];
         let t = ui.touch(id("wish-name"), c);
         let on = matches!(self.typing, Some((Typing::Wish, _)));
         let _ = ui.board.pane(&Pane::new(c, high / 2.0, ui.tone()));
         ui.paint.plate(c, high / 2.0, faded(ui.ink.hover, if on { 0.0 } else { t.wash }));
         let words = Rect::new(c.x + 18.0, c.y, c.w - 36.0, c.h);
-        let none = match w.ask.kind {
-            _ if !w.ask.label.is_empty() => w.ask.label.as_str(),
-            Kind::Folders => "This folder",
-            _ => "Name",
-        };
         match &mut self.typing {
             Some((Typing::Wish, field)) => {
                 field.mouse(ui, c, words, 15.0, Side::Left);

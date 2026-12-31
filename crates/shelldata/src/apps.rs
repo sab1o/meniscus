@@ -231,7 +231,7 @@ fn buttons() -> Vec<u8> {
 }
 
 /// What a shortcut opens, in small letters: empty where that is no file. None where it cannot be read.
-fn target(link: &str) -> Option<String> {
+pub fn target(link: &str) -> Option<String> {
     let mut path = [0u16; 1024];
     // SAFETY: a COM object of our own; Windows is told how much room there is.
     unsafe {

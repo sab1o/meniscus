@@ -120,6 +120,7 @@ static FOUND: Mutex<Option<(u64, Vec<Hit>)>> = Mutex::new(None);
 
 #[derive(Default)]
 pub struct Find {
+    pub scope: usize,
     pub rows: Vec<Row>,
     pub top: Top,
     pub answer: Option<Answer>,
@@ -143,7 +144,7 @@ pub struct Find {
     procs: Option<(Instant, Vec<crate::ending::Proc>)>,
     /// The newest turn, for the thread to give up older ones.
     live: Arc<AtomicU64>,
-    ask: Option<Sender<(u64, String)>>,
+    ask: Option<Sender<(u64, String, usize)>>,
 }
 
 impl Find {
@@ -163,7 +164,7 @@ impl Find {
             self.ask = Some(tx);
         }
         if let Some(ask) = &self.ask {
-            let _ = ask.send((self.turn, String::new()));
+            let _ = ask.send((self.turn, String::new(), 0));
         }
     }
 
@@ -175,6 +176,8 @@ impl Find {
         self.matched.clear();
     }
 
+    pub fn catalogued(&self, count: usize) -> bool { self.apps.len() == count }
+
     pub fn clear(&mut self) {
         self.next();
         self.rows.clear();
@@ -182,6 +185,7 @@ impl Find {
         self.files.clear();
         self.matched.clear();
         self.query.clear();
+        self.scope = 0;
         (self.web, self.answer, self.vpns, self.top, self.pending) = (None, None, None, Top::No, false);
         self.procs = None;
     }
@@ -204,6 +208,7 @@ impl Find {
     /// The query changed.
     pub fn ask(&mut self, query: &str, c: &Config) {
         let q = query.trim();
+        if q.is_empty() { self.scope = 0; }
         self.next();
         let folded = fold(q);
         let long = q.chars().nth(1).is_some();
@@ -247,7 +252,7 @@ impl Find {
             self.actions(q);
         }
         if c.find_pages {
-            self.pages(&folded, named);
+            self.pages(&folded, named && self.scope == 0);
         }
         if c.learn {
             self.recall(&picks, c);
@@ -256,11 +261,11 @@ impl Find {
             self.web = Some(row(Act::Page(format!("{link}{}", escaped(q))), q.into(), &format!("Search with {name}"), Icon::Globe));
         }
         self.order(fits, named, &folded, &picks);
-        if long
+        if long && matches!(self.scope, 0 | 2 | 3)
             && c.find_files
             && let Some(ask) = &self.ask
         {
-            self.pending = ask.send((self.turn, q.to_string())).is_ok();
+            self.pending = ask.send((self.turn, q.to_string(), self.scope)).is_ok();
         }
         self.settle(&picks);
     }
@@ -394,6 +399,17 @@ impl Find {
         let stands = self.rows.iter().any(is_web);
         let held = self.pending && !stands && all.is_empty() && self.answer.is_none() && self.matched.is_empty();
         self.rows = all.into_iter().map(|r| r.1).chain(self.web.clone().filter(|_| !held)).collect();
+        if self.scope != 0 {
+            self.answer = None;
+            self.top = Top::No;
+            if self.scope != 1 { self.matched.clear(); }
+            self.rows.retain(|r| match (&r.act, self.scope) {
+                (Act::File(_), 2 | 3) => self.files.iter().any(|f| f.row.act == r.act && f.dir == (self.scope == 3)),
+                (Act::Page(link), 4) => !link.starts_with("http"),
+                (_, 5) => is_web(r),
+                _ => false,
+            });
+        }
     }
 
     /// Takes in the files the thread found. `chosen`: the arrows have left the first thing.
@@ -665,7 +681,7 @@ pub(crate) fn command(q: &str) -> Option<(String, Option<String>)> {
     program(&file).then_some((file, with))
 }
 
-fn work(rx: &Receiver<(u64, String)>, to: isize, live: &AtomicU64) {
+fn work(rx: &Receiver<(u64, String, usize)>, to: isize, live: &AtomicU64) {
     PAGES.get_or_init(pages);
     let post = |turn, hits| {
         if let Ok(mut f) = FOUND.lock() {
@@ -696,7 +712,7 @@ fn work(rx: &Receiver<(u64, String)>, to: isize, live: &AtomicU64) {
         while let Ok(j) = rx.try_recv() {
             job = j;
         }
-        let (turn, q) = job;
+        let (turn, q, scope) = job;
         if q.is_empty() {
             names::ask(|_| ());
             programs();
@@ -710,7 +726,11 @@ fn work(rx: &Receiver<(u64, String)>, to: isize, live: &AtomicU64) {
             next = next.take().or_else(|| rx.try_recv().ok());
             next.is_some()
         };
-        let found = indexed(&q, Some((live, turn))).unwrap_or_else(|| best(walk(&q, &mut newer), &q));
+        let matches = |h: &seek::Hit| !matches!(scope, 2 | 3) || h.dir == (scope == 3);
+        let limit = if matches!(scope, 2 | 3) { MOST * 32 } else { MOST };
+        let found: Vec<_> = indexed(&q, Some((live, turn)), limit)
+            .map(|hits| hits.into_iter().filter(matches).take(MOST).collect())
+            .unwrap_or_else(|| best(walk(&q, &mut newer).into_iter().filter(matches).collect(), &q));
         if newer() || live.load(Relaxed) != turn {
             continue;
         }
@@ -785,8 +805,8 @@ fn kind(path: &str) -> String {
 }
 
 /// What fits best on all drives: the user's own files first, what belongs to programs only by its whole name.
-fn indexed(q: &str, live: Option<(&AtomicU64, u64)>) -> Option<Vec<seek::Hit>> {
-    let ask = seek::Ask { words: q, under: None, hidden: true, most: MOST, quiet: true, live };
+fn indexed(q: &str, live: Option<(&AtomicU64, u64)>, most: usize) -> Option<Vec<seek::Hit>> {
+    let ask = seek::Ask { words: q, under: None, hidden: true, most, quiet: true, live };
     names::ask(|i| i.find(&ask))
 }
 
@@ -864,6 +884,27 @@ mod tests {
 
     fn names(find: &Find) -> Vec<&str> {
         find.rows.iter().map(|r| r.name.as_str()).collect()
+    }
+
+    #[test]
+    fn categories_do_not_mix_results_after_the_index_replies() {
+        for scope in 1..=5 {
+            let mut find = asked("report");
+            find.scope = scope;
+            find.ask("report", &Config { web: 1, ..Default::default() });
+            find.pending = true;
+            let mut dir = file(r"C:\report");
+            dir.dir = true;
+            find.take_in(vec![file(r"C:\report.pdf"), dir], false);
+            assert_eq!(find.matched.is_empty(), scope != 1);
+            match scope {
+                1 => assert!(find.rows.is_empty()),
+                2 => assert_eq!(names(&find), ["report.pdf"]),
+                3 => assert_eq!(names(&find), ["report"]),
+                4 => assert!(find.rows.iter().all(|r| matches!(&r.act, Act::Page(p) if !p.starts_with("http")))),
+                _ => assert!(find.rows.len() == 1 && is_web(&find.rows[0])),
+            }
+        }
     }
 
     #[test]

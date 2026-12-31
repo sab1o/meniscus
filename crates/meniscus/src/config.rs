@@ -40,11 +40,12 @@ pub const SIDE: [&str; 6] = ["Home", "Cloud folders", "Linux", "Network", "Drive
 
 /// What the corner of the dock can show. Its date has a switch of its own. Saved in this order, so what
 /// is new comes last; [`CORNER_ROW`] is how they stand, from left to right.
-pub const CORNER: [&str; 7] = ["System tray", "Clipboard", "Network", "Sound", "Clock", "Battery", "Keyboard language"];
-pub const CORNER_ROW: [usize; 7] = [0, 1, 2, 3, KEYBOARD, BATTERY, 4];
+pub const CORNER: [&str; 8] = ["System tray", "Clipboard", "Network", "Sound", "Clock", "Battery", "Keyboard language", "On-Screen Keyboard"];
+pub const CORNER_ROW: [usize; CORNER.len()] = [0, 1, OSK, 2, 3, KEYBOARD, BATTERY, 4];
 /// The two that the clock's panel shows as well.
 pub const BATTERY: usize = 5;
 pub const KEYBOARD: usize = 6;
+pub const OSK: usize = 7;
 
 /// What the panel behind the clock can show, from top to bottom. Its date always stays.
 pub const PANEL: [&str; 10] = ["Wi-Fi", "Bluetooth", "Mute", "Settings", "Volume slider", "Appearance buttons", "Now playing", "Notifications", "Calendar", "Brightness slider"];
@@ -68,6 +69,15 @@ pub static EMOJI: AtomicBool = AtomicBool::new(true);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
+    pub edge: usize,
+    pub compact: bool,
+    pub blur: u32,
+    pub bend: u32,
+    pub split: u32,
+    pub gutter: usize,
+    pub stacks: Vec<PinFolder>,
+    pub pack: String,
+    pub replacements: std::collections::BTreeMap<String, String>,
     /// The dock starts at the left edge instead of the middle.
     pub left: bool,
     /// The time and the state of things sit alone in the right corner.
@@ -104,6 +114,8 @@ pub struct Config {
     pub replay_rate: usize,
     pub replay_bits: u32,
     pub replay_small: bool,
+    /// A chime once a clip is saved.
+    pub replay_chime: bool,
     pub replay_sound: bool,
     pub replay_mic: bool,
     /// The microphone, as Windows names it to programs. Empty: the one Windows uses.
@@ -150,7 +162,7 @@ pub struct Config {
     /// Which of [`SIDE`] the sidebar shows.
     pub side: [bool; 6],
     /// Which of [`CORNER`] the dock shows, and which of [`PANEL`] the panel behind its clock.
-    pub corner: [bool; 7],
+    pub corner: [bool; CORNER.len()],
     pub panel: [bool; 10],
     /// The networks nearby are read: only once that was asked for, as Windows takes them for the location.
     pub nearby: bool,
@@ -260,6 +272,8 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            edge: 0, compact: false, blur: 50, bend: 50, split: 50, gutter: 1,
+            stacks: Vec::new(), pack: String::new(), replacements: Default::default(),
             left: false,
             joined: false,
             apart: false,
@@ -285,6 +299,7 @@ impl Default for Config {
             replay_rate: 1,
             replay_bits: 8,
             replay_small: true,
+            replay_chime: true,
             replay_sound: true,
             replay_mic: false,
             replay_ear: String::new(),
@@ -314,7 +329,7 @@ impl Default for Config {
             viewer: true,
             player: true,
             side: [true, true, false, false, true, true],
-            corner: [true, true, true, true, true, true, false],
+            corner: [true, true, true, true, true, true, false, false],
             panel: [true; 10],
             nearby: false,
             enter: true,
@@ -417,11 +432,40 @@ fn stayed(old: &Value) -> usize {
 }
 
 impl Config {
+    /// The same item may be offered by Start, the dock and a taskbar shortcut.
+    pub fn set_docked(&mut self, path: String, keep: bool) {
+        self.kept.retain(|p| !p.eq_ignore_ascii_case(&path));
+        self.dropped.retain(|p| !p.eq_ignore_ascii_case(&path));
+        if keep { self.kept.push(path) } else {
+            for group in &mut self.stacks { group.apps.retain(|s| !s.eq_ignore_ascii_case(&path)); }
+            self.stacks.retain(|g| g.apps.len() > 1);
+            self.dropped.push(path);
+        }
+    }
+
+    pub fn group(&mut self, from: String, to: String) {
+        if from == to || folder_id(&from).is_some() { return; }
+        self.set_docked(from.clone(), true);
+        if let Some(id) = folder_id(&to) {
+            if let Some(g) = self.stacks.iter_mut().find(|g| g.id == id) && !g.apps.contains(&from) { g.apps.push(from); }
+        } else {
+            self.set_docked(to.clone(), true);
+            let id = crate::launcher::next_folder_id(&self.stacks);
+            self.stacks.push(PinFolder { name: "Folder".into(), id, apps: vec![to, from] });
+        }
+    }
+
     fn of(v: &Value) -> Self {
         let d = Self::default();
         let flag = |name: &str, d: bool| v[name].as_bool().unwrap_or(d);
         let number = |name: &str, d: usize, lo: u64, hi: u64| v[name].as_u64().map_or(d, |n| n.clamp(lo, hi) as usize);
         Self {
+            edge: number("dock_edge", 0, 0, 2), compact: flag("compact", false),
+            blur: number("glass_blur", 50, 0, 100) as u32, bend: number("glass_bend", 50, 0, 100) as u32,
+            split: number("snap_split", 50, 0, 100) as u32, gutter: number("snap_gap", 1, 0, 3),
+            stacks: v["dock_folders"].as_array().into_iter().flatten().filter_map(pin_folder).collect(),
+            pack: v["icon_pack"].as_str().unwrap_or_default().into(),
+            replacements: serde_json::from_value(v["dock_icons"].clone()).unwrap_or_default(),
             left: flag("dock_left", d.left),
             apart: flag("dock_time_apart", d.apart),
             joined: flag("dock_start_joined", d.joined),
@@ -446,6 +490,7 @@ impl Config {
             replay_rate: number("replay_rate", d.replay_rate, 0, 2),
             replay_bits: number("replay_mbit", d.replay_bits as usize, 4, 40) as u32,
             replay_small: flag("replay_hevc", d.replay_small),
+            replay_chime: flag("replay_chime", d.replay_chime),
             replay_sound: flag("replay_sound", d.replay_sound),
             replay_mic: flag("replay_microphone", d.replay_mic),
             replay_ear: v["replay_microphone_id"].as_str().unwrap_or_default().into(),
@@ -548,8 +593,11 @@ impl Config {
         }
     }
 
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({
+            "dock_edge": self.edge, "compact": self.compact, "glass_blur": self.blur, "glass_bend": self.bend,
+            "snap_gap": self.gutter, "snap_split": self.split, "icon_pack": self.pack, "dock_icons": self.replacements,
+            "dock_folders": self.stacks.iter().map(|f| json!({ "id": f.id, "name": f.name, "apps": f.apps })).collect::<Vec<_>>(),
             "dock_left": self.left, "dock_time_apart": self.apart, "dock_start_joined": self.joined, "dock_size": self.size, "dock_lift": self.lift,
             "dock_names": self.names, "dock_previews": self.peek, "launcher_columns": self.columns,
             "launcher_person": self.person, "switcher_size": self.previews, "switcher_titles": self.titles,
@@ -571,7 +619,7 @@ impl Config {
             "files_folders_first": self.folders_first, "files_one_click": self.single, "files_rows": self.rows, "files_resume": self.resume,
             "dock_hide_after": self.hide_after, "dock_reveal": self.reveal, "dock_speed": self.speed, "dates": self.dates, "sizes_of_1000": self.thousand,
             "clock_panel": self.panel, "wifi_nearby": self.nearby, "snip": self.snip, "toasts": self.toasts, "toasts_stay_for": self.toast_stay, "usb_cards": self.usb_cards, "snip_print_key": self.print, "snip_keeps": self.shots,
-            "replay": self.replay, "replay_seconds": self.replay_seconds, "replay_keys": self.replay_keys, "replay_lines": self.replay_lines, "replay_rate": self.replay_rate, "replay_mbit": self.replay_bits, "replay_hevc": self.replay_small, "replay_sound": self.replay_sound, "replay_microphone": self.replay_mic, "replay_microphone_id": self.replay_ear,
+            "replay": self.replay, "replay_chime": self.replay_chime, "replay_seconds": self.replay_seconds, "replay_keys": self.replay_keys, "replay_lines": self.replay_lines, "replay_rate": self.replay_rate, "replay_mbit": self.replay_bits, "replay_hevc": self.replay_small, "replay_sound": self.replay_sound, "replay_microphone": self.replay_mic, "replay_microphone_id": self.replay_ear,
             "updates": self.updates, "updates_alone": self.updates_alone,
             "desktop": self.placed.iter().map(|p| json!([p.key, p.app, p.col, p.row])).collect::<Vec<_>>(),
         })
@@ -595,6 +643,7 @@ impl Config {
     }
 
     fn sync_statics(&self) {
+        render::glass::recipe::optics(self.blur, self.bend);
         ui::ink::tint(self.accent);
         DATES.store(self.dates, Relaxed);
         THOUSAND.store(self.thousand, Relaxed);
@@ -631,6 +680,7 @@ impl Config {
     pub fn save(&self) -> std::io::Result<()> {
         self.sync_statics();
         let Some(path) = path() else { return Ok(()) };
+        crate::preferences::before_change(&path);
         write_atomic(&path, &serde_json::to_vec_pretty(&self.json())?)
     }
 }
@@ -790,7 +840,35 @@ mod tests {
     }
 
 
+    #[test]
+    fn keeping_and_removing_from_either_menu_does_not_duplicate_pins() {
+        let mut c = Config::default();
+        c.set_docked("Test.exe".into(), true);
+        c.set_docked("test.exe".into(), true);
+        assert_eq!(c.kept, ["test.exe"]);
+        c.set_docked("TEST.exe".into(), false);
+        assert!(c.kept.is_empty());
+        assert_eq!(c.dropped, ["TEST.exe"]);
+        c.set_docked("test.exe".into(), true);
+        assert!(c.dropped.is_empty());
+        assert_eq!(Config::of(&c.json()).kept, c.kept);
+    }
+
     /// One that was written but not read back would be lost.
+    #[test]
+    fn dock_folders_survive_settings_and_dissolve_on_unpin() {
+        let mut c = Config::default();
+        c.group("one".into(), "two".into());
+        c.group("three".into(), folder_key(&c.stacks[0].id));
+        let mut got = Config::of(&c.json());
+        assert_eq!(got.stacks, c.stacks);
+        got.set_docked("three".into(), false);
+        assert_eq!(got.stacks[0].apps, ["two", "one"]);
+        got.set_docked("two".into(), false);
+        assert!(got.stacks.is_empty());
+        assert_eq!(got.kept, ["one"]);
+    }
+
     #[test]
     fn every_setting_is_kept() {
         let Value::Object(all) = Config::default().json() else { panic!() };
@@ -869,7 +947,7 @@ mod tests {
         assert_eq!(mixed.tasks_service_cols, 0b111);
         assert_eq!(mixed.placed, vec![Placed { key: "ok".into(), app: true, col: 2, row: 3 }]);
         assert_eq!(mixed.side, [false, d.side[1], d.side[2], d.side[3], d.side[4], d.side[5]]);
-        assert_eq!(mixed.corner, [false, d.corner[1], d.corner[2], d.corner[3], d.corner[4], d.corner[5], d.corner[6]]);
+        assert_eq!(mixed.corner, [false, d.corner[1], d.corner[2], d.corner[3], d.corner[4], d.corner[5], d.corner[6], d.corner[7]]);
         assert_eq!(mixed.panel[0], false);
         assert_eq!(mixed.panel[1], d.panel[1]);
         assert_eq!(mixed.panel[2], false);
@@ -885,17 +963,19 @@ mod tests {
     #[test]
     fn a_corner_of_five_switches_keeps_their_meaning() {
         let old = Config::parse(br#"{ "dock_corner": [true, false, true, false, false] }"#);
-        assert_eq!(old.corner, [true, false, true, false, false, true, false]);
-        assert_eq!(Config::parse(b"{}").corner, [true, true, true, true, true, true, false]);
+        assert_eq!(old.corner, [true, false, true, false, false, true, false, false]);
+        assert_eq!(Config::parse(b"{}").corner, [true, true, true, true, true, true, false, false]);
         assert_eq!((CORNER[BATTERY], CORNER[KEYBOARD]), ("Battery", "Keyboard language"));
         let mut row = CORNER_ROW;
         row.sort();
-        assert_eq!(row, [0, 1, 2, 3, 4, 5, 6]);
+        assert_eq!(row, [0, 1, 2, 3, 4, 5, 6, 7]);
+        let previous = Config::parse(br#"{"dock_corner":[false,false,false,true,true,false,true]}"#);
+        assert!(previous.corner[KEYBOARD] && !previous.corner[OSK]);
     }
 
     #[test]
     fn what_is_saved_is_read_back_and_nonsense_is_not() {
-        let c = Config { show_icons: false, lock_bin: false, sort: 3, icons: 2, arrange: true, side: [false, true, true, false, false, true], corner: [false, true, false, true, false, false, true], panel: [false, true, false, true, false, true, false, true, false, true], hide_after: 3, reveal: 2, speed: 0, dates: 2, thousand: true, descending: true, left: true, joined: true, columns: 7, extent: 2, app_icons: 0, app_names: false, pin_rows: 4, start_all: true, most_used: true, foot: [true, false, true, false], learn: false, answers: false, actions: false, web_enter: false, size: 0, paste: false, pins: Some(vec!["a".into()]), placed: vec![Placed { key: "b".into(), app: true, col: 3, row: 1 }], ..Config::default() };
+        let c = Config { show_icons: false, lock_bin: false, sort: 3, icons: 2, arrange: true, side: [false, true, true, false, false, true], corner: [false, true, false, true, false, false, true, true], panel: [false, true, false, true, false, true, false, true, false, true], hide_after: 3, reveal: 2, speed: 0, dates: 2, thousand: true, descending: true, left: true, joined: true, columns: 7, extent: 2, app_icons: 0, app_names: false, pin_rows: 4, start_all: true, most_used: true, foot: [true, false, true, false], learn: false, answers: false, actions: false, web_enter: false, size: 0, paste: false, pins: Some(vec!["a".into()]), placed: vec![Placed { key: "b".into(), app: true, col: 3, row: 1 }], ..Config::default() };
         assert_eq!(Config::of(&c.json()), c);
         // It looks for updates unless somebody said no, also for settings from before there were any.
         assert!(Config::of(&json!({})).updates && Config::of(&json!({})).updates_alone);

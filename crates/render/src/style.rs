@@ -58,7 +58,7 @@ impl Default for Look {
 const MIDDLE: u32 = 50;
 
 impl Look {
-    fn of(kept: &Map<String, Value>) -> Self {
+    pub fn of(kept: &Map<String, Value>) -> Self {
         let theme = kept.get("theme").and_then(Value::as_str);
         let on = |name| kept.get(name).and_then(Value::as_bool).unwrap_or(false);
         Self {
@@ -72,7 +72,7 @@ impl Look {
     }
 
     /// Leaves alone whatever else is there: older versions kept more.
-    fn put(self, kept: &mut Map<String, Value>) {
+    pub fn put(self, kept: &mut Map<String, Value>) {
         kept.entry("version").or_insert(3.into());
         kept.insert("theme".into(), self.theme.name().into());
         kept.insert("reduce_motion".into(), self.reduce_motion.into());

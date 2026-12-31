@@ -148,9 +148,11 @@ const FLARE: f32 = 0.1;
 /// side, and no more than so many DIPs.
 const REINS: (f32, f32) = (0.2, 9.0);
 
-/// Whether a menu that came out of `a` belongs to the button in `b`, which may give a little under the press.
+/// Whether a menu that came out of `a` belongs to the button in `b`, which may give a little under the press, and gets
+/// wider or narrower to one side with what was picked.
 fn same_place(a: Rect, b: Rect) -> bool {
-    (a.center() - b.center()).length() < 4.0
+    let line = (a.center().y - b.center().y).abs() < 4.0 && (a.h - b.h).abs() < 4.0;
+    (a.center() - b.center()).length() < 4.0 || line && (a.right() - b.right()).abs().min((a.x - b.x).abs()) < 1.0
 }
 
 /// How much of a pane a glass button is: 0 for a small one, 1 for one as large as a card.
@@ -643,6 +645,11 @@ impl Ui {
     pub fn is_menu(&self, r: Rect) -> bool {
         self.gone.borrow_mut().push(r);
         self.sources.borrow().iter().any(|s| same_place(s.at, r))
+    }
+
+    /// Where that button is now.
+    pub fn stands(&self, r: Rect) -> Option<Rect> {
+        self.sources.borrow().iter().find(|s| same_place(s.at, r)).map(|s| s.at)
     }
 
     /// The glass of that button, and what draws its face.

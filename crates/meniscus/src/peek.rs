@@ -169,7 +169,7 @@ impl Peek {
 
     /// Before anything of the frame is drawn. `on`: the app under the pointer and the middle of its
     /// place; `floor`: where the pane ends.
-    pub fn step(&mut self, ui: &mut Ui, apps: &[Entry], on: Option<(usize, f32)>, floor: f32, quiet: bool) -> Result<()> {
+    pub fn step(&mut self, ui: &mut Ui, apps: &[Entry], on: Option<(usize, f32)>, floor: f32, quiet: bool, dock: &crate::dock::Dock) -> Result<()> {
         self.on = on.map(|o| o.0);
         if self.on != self.clicked {
             self.clicked = None;
@@ -178,7 +178,11 @@ impl Peek {
         let bounds = ui.board.bounds();
         let open = |i: usize| apps.get(i).is_some_and(|a| a.running);
         // The way from the icon up to the pane belongs to both.
-        let way = Rect::new(self.place.x, self.place.y, self.place.w, self.place.h + 40.0);
+        let way = match dock.edge {
+            1 => Rect::new(self.place.x - 20.0, self.place.y, self.place.w + 20.0, self.place.h),
+            2 => Rect::new(self.place.x, self.place.y, self.place.w + 20.0, self.place.h),
+            _ => Rect::new(self.place.x, self.place.y, self.place.w, self.place.h + 40.0),
+        };
         let near = self.app.is_some() && ui.over(way);
         let want = if quiet { None } else { on.map(|o| o.0).filter(|i| open(*i)).or(self.app.filter(|_| on.is_none() && near)) };
         if quiet {
@@ -197,7 +201,7 @@ impl Peek {
             if self.waited >= due {
                 (self.app, self.waited) = (want, 0.0);
                 if let Some(app) = want.and_then(|i| apps.get(i)) {
-                    self.read(app, bounds.w * 0.9);
+                    self.read(app, if dock.edge == 0 { bounds.w * 0.9 } else { (bounds.w - dock.apps.w - 48.0).max(180.0) });
                     if self.wins.is_empty() {
                         // Nothing to show: it is not asked for again until the pointer has left.
                         (self.app, self.clicked) = (None, self.on);
@@ -225,7 +229,11 @@ impl Peek {
         }
         let x = ui.spring(key, 2, x, 0.34, 0.8);
         let (w, h) = (ui.spring(key, 3, self.size.0, 0.34, 0.8), ui.spring(key, 4, self.size.1, 0.34, 0.8));
-        self.place = Rect::new(x - w / 2.0, floor - h, w, h);
+        self.place = if dock.edge != 0 {
+            let x = if dock.edge == 1 { dock.apps.right() + 14.0 } else { dock.apps.x - w - 14.0 };
+            let cy = self.app.map_or(self.place.center().y, |i| dock.cell(i).center().y);
+            Rect::new(x, (cy - h / 2.0).clamp(12.0, (bounds.h - h - 12.0).max(12.0)), w, h)
+        } else { Rect::new(x - w / 2.0, floor - h, w, h) };
 
         let rest = goal == 1.0 && (self.seen - 1.0).abs() < 0.004 && (self.swell - 1.0).abs() < 0.002 && (w - self.size.0).abs() + (h - self.size.1).abs() < 0.1;
         self.carried = None;

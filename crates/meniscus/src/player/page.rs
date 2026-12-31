@@ -206,8 +206,8 @@ impl Page {
     /// It goes on where it was left.
     pub fn begins(&mut self, left: Option<f64>) {
         self.now = left.unwrap_or(0.0);
-        if let Some(at) = left {
-            Note::say(&mut self.note, &format!("Goes on at {}", time_text(at)), true);
+        if let Some(at) = left.filter(|at| *at >= 1.0) {
+            Note::say(&mut self.note, &format!("Resumed at {}", time_text(at)), true);
         }
     }
 

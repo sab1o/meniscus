@@ -1110,6 +1110,7 @@ impl Settings {
         if look != (style::Look { glass: look.glass, ..looked }) || settled {
             self.unsaved = false;
             if !self.pc.demo {
+                if let Some(p) = config::path() { crate::preferences::before_change(&p); }
                 let _ = Document::edit(|l| *l = look);
                 style::refresh();
                 config::tell();
@@ -1254,15 +1255,15 @@ impl Tab {
         }
         match self {
             Tab::Look => {
-                back!(accent, shape, shared);
+                back!(accent, shape, shared, compact, blur, bend, pack, replacements);
                 *look = Default::default();
             }
-            Tab::Dock => back!(left, apart, everywhere, hides, hide_after, reveal, speed, size, shrink, closes, lift, names, peek, date, corner, panel, dock_bin),
+            Tab::Dock => back!(edge, split, gutter, left, apart, everywhere, hides, hide_after, reveal, speed, size, shrink, closes, lift, names, peek, date, corner, panel, dock_bin),
             Tab::Launcher => back!(extent, columns, app_icons, app_names, launcher_main, start_all, pin_rows, last, most_used, find_files, find_pages, answers, actions, web, learn, web_enter, run_box, emoji, person, foot),
             Tab::Switcher => back!(previews, titles, switcher_main, here, minimized),
             Tab::Clipboard => back!(paste, plain, lines, pictures),
             Tab::Snip => back!(snip, print, shots),
-            Tab::Replay => back!(replay, replay_seconds, replay_keys, replay_lines, replay_rate, replay_bits, replay_small, replay_sound, replay_mic, replay_ear),
+            Tab::Replay => back!(replay, replay_seconds, replay_keys, replay_lines, replay_rate, replay_bits, replay_small, replay_chime, replay_sound, replay_mic, replay_ear),
             Tab::Toasts => back!(toasts, toast_stay, usb_cards),
             Tab::Files => back!(list, rows, folders_first, single, facts, weigh, pane, enter, viewer, recents, dates, thousand, side, first, resume, icons, arrange, show_icons, lock_bin),
             Tab::Notepad => back!(wrap, letters),
@@ -1281,22 +1282,27 @@ impl Tab {
                 windows_extras(pc, f);
             }
             Tab::Look => {
-                f.card("Theme", 3);
+                f.card("Theme", 6);
                 let mut at = Theme::ALL.iter().position(|t| *t == look.theme).unwrap_or(2);
                 if f.choice("Appearance", &["Light", "Dark", "System"], &mut at) {
                     look.theme = Theme::ALL[at];
                 }
                 f.colours("Color", &mut c.accent);
                 f.slide("Glass transparency", ["Frosted", &ui::say::with("Clear", "glass")], &mut look.glass);
+                f.slide("Glass blur", ["Sharp", "Soft"], &mut c.blur);
+                f.slide("Refraction", ["Flat", "Strong"], &mut c.bend);
+                f.switch("Compact", &mut c.compact);
                 f.note("System follows the light or dark mode of this PC.");
                 f.card("Language", 1);
                 let says = look.language.checked_sub(1).map_or(USUAL, |n| style::LANGUAGES[n as usize].1);
                 if let Some(at) = f.fold("Language", says) {
                     pc.tongues_from = Some(at);
                 }
-                f.card("Icons", 1);
+                f.card("Icons", 3);
+                if f.button("Dock icon pack", "Choose") && !pc.demo { crate::preferences::ask("pack", ""); }
+                if f.button("Custom dock icons", "Reset") { c.pack.clear(); c.replacements.clear(); }
                 f.switch("Same shape for all apps", &mut c.shape);
-                f.note("In the dock and the launcher. Off shows every icon as its app drew it.");
+                f.note("A pack is a folder of PNG or ICO files named after the apps. For a single one, right-click it in the dock.");
                 f.card("Motion", 4);
                 let mut moves = !look.reduce_motion;
                 if f.switch("Animations in Meniscus", &mut moves) {
@@ -1326,13 +1332,21 @@ impl Tab {
                 }
                 // Not shown while the dock stays, yet the search knows of them.
                 let stays = c.hides || !f.whole();
-                f.card("Place", if stays { 8 } else { 5 });
-                let mut at = usize::from(!c.left);
-                if f.choice("Dock", &["Left", "Middle"], &mut at) {
-                    c.left = at == 0;
+                f.card("Window snapping", 2);
+                f.choice("Gap", &["None", "4", "8", "16"], &mut c.gutter);
+                f.slide("Custom split", ["25 / 75", "75 / 25"], &mut c.split);
+                f.note("Right-click a running app in the dock and choose Snap window.");
+                let bottom = c.edge == 0 || !f.whole();
+                f.card("Place", if stays { 6 } else { 3 } + if bottom { 3 } else { 0 });
+                f.choice("Screen edge", &["Bottom", "Left", "Right"], &mut c.edge);
+                if bottom {
+                    let mut at = usize::from(!c.left);
+                    if f.choice("Alignment", &["Left", "Middle"], &mut at) {
+                        c.left = at == 0;
+                    }
+                    f.switch("Start button together with the apps", &mut c.joined);
+                    f.switch("Time and status in the right corner", &mut c.apart);
                 }
-                f.switch("Start button together with the apps", &mut c.joined);
-                f.switch("Time and status in the right corner", &mut c.apart);
                 let mut only = !c.everywhere;
                 if f.switch("Only on the main screen", &mut only) {
                     c.everywhere = !only;
@@ -1342,7 +1356,7 @@ impl Tab {
                     f.choice("Hides after", &["At once", "1 s", "2 s", "5 s"], &mut c.hide_after);
                     f.choice("Comes back", &["At once", "After a moment", "Slower"], &mut c.reveal);
                     f.choice("Speed", &["Slow", "Normal", "Fast"], &mut c.speed);
-                    f.note("Move the pointer to the bottom edge of the screen and it comes back.");
+                    f.note("Move the pointer to that edge of the screen and it comes back.");
                     f.full();
                 }
                 f.card("Size", 1);
@@ -1358,6 +1372,7 @@ impl Tab {
                 f.switch("Names above the apps", &mut c.names);
                 f.switch("Previews of open windows", &mut c.peek);
                 f.switch("Recycle Bin in the dock", &mut c.dock_bin);
+                f.note("Hold Shift and drag one app onto another to group them.");
                 f.card("Clock", 1);
                 f.switch("Date below the time", &mut c.date);
                 // As they stand there.
@@ -1488,7 +1503,8 @@ impl Tab {
                     let (none, blocked) = (pc.mics.as_ref().is_some_and(Vec::is_empty) && !pc.demo, pc.mic_blocked);
                     let all = matches!(f.how, How::Note(_));
                     let (picks, wrong) = (c.replay_mic && !none || all, c.replay_mic && (none || blocked));
-                    f.card("Sound", 2 + usize::from(picks) + usize::from(wrong));
+                    f.card("Sound", 3 + usize::from(picks) + usize::from(wrong));
+                    f.switch("Chime when a clip is saved", &mut c.replay_chime);
                     f.switch("Sound of the PC", &mut c.replay_sound);
                     if f.switch("My microphone", &mut c.replay_mic) {
                         // Plugged in or allowed meanwhile.
@@ -1674,6 +1690,11 @@ impl Tab {
                 if pc.updates {
                     updates(pc, f, c);
                 }
+                f.card("Settings backups", 3);
+                if f.button("Export settings", "Save as") && !pc.demo { crate::preferences::ask("export", ""); }
+                if f.button("Import settings", "Choose") && !pc.demo { crate::preferences::ask("import", ""); }
+                if f.button("Automatic backups", "Open") && !pc.demo { crate::preferences::show(); }
+                f.note("A backup is made on every day you change something. The last seven stay.");
                 f.card("Start over", 1);
                 if f.button("All settings", if pc.sure_all { "Sure?" } else { "Reset" }) {
                     pc.clicked_all = true;
@@ -1682,6 +1703,7 @@ impl Tab {
                             pins: c.pins.clone(),
                             recent: c.recent.clone(),
                             kept: c.kept.clone(),
+                            stacks: c.stacks.clone(),
                             dropped: c.dropped.clone(),
                             order: c.order.clone(),
                             placed: c.placed.clone(),
@@ -1852,7 +1874,23 @@ fn preview(ui: &Ui, r: Rect, c: &Config, battery: bool) {
         ui.paint.glow(point(r.x + r.w * 0.2, r.y), r.w * 0.5, r.h * 1.1, [0.35, 0.62, 1.0, 0.7]);
         ui.paint.glow(point(r.x + r.w * 0.85, r.bottom()), r.w * 0.45, r.h, [0.9, 0.45, 0.7, 0.55]);
     });
-    let k = ui.spring(id("mini"), 0, [0.86, 1.0, 1.16][c.size.min(2)], 0.4, 0.75);
+    let k = ui.spring(id("mini"), 0, if c.compact { 0.74 } else { [0.86, 1.0, 1.16][c.size.min(2)] }, 0.4, 0.75);
+    if c.edge != 0 {
+        let x = if c.edge == 1 { r.x + 24.0 } else { r.right() - 24.0 };
+        let width = 19.0 * k;
+        let bar = Rect::around(point(x, r.center().y), width, 66.0);
+        let start = Rect::around(point(x, bar.y - width / 2.0 - 3.0), width, width);
+        let now = Rect::around(point(x, bar.bottom() + width / 2.0 + 3.0), width, width);
+        for d in [start, bar, now] {
+            let _ = ui.board.pane(&render::glass::board::Pane::new(d, width / 2.0, ui.tone()));
+        }
+        ui.paint.icon(start.center(), Icon::Windows, 9.0, ui.ink.text, 0.0);
+        ui.paint.icon(now.center(), Icon::Dots, 10.0, ui.ink.text, 0.0);
+        for (i, color) in [ui.ink.accent, ui.ink.yellow, ui.ink.green, ui.ink.pink, ui.ink.red].into_iter().enumerate() {
+            ui.paint.plate(Rect::around(point(x, bar.y + 9.0 + 12.0 * i as f32), 10.0, 10.0), 3.0, color);
+        }
+        return;
+    }
     let h = 34.0 * k;
     let y = r.bottom() - 14.0 - h;
     let (apps, gap) = (150.0 * k, 6.0);

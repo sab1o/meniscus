@@ -638,7 +638,9 @@ impl More {
                 app.muted = !app.muted;
                 self.said.push(sound::Do::Mute(app.exe.clone(), app.muted));
             }
-            ui.paint.text(Rect::new(at.x + WORDS, at.y + 4.0, at.w - WORDS - 12.0, 19.0), &app.name, 14.0, Weight::Medium, Side::Left, mixed(ui.ink.second, ui.ink.text, seen));
+            let pct = format!("{:.0}%", app.level * 100.0);
+            ui.paint.text(Rect::new(at.right() - 65.0, at.y + 4.0, 53.0, 19.0), &pct, 13.0, Weight::Medium, Side::Right, ui.ink.second);
+            ui.paint.text(Rect::new(at.x + WORDS, at.y + 4.0, at.w - WORDS - 68.0, 19.0), &app.name, 14.0, Weight::Medium, Side::Left, mixed(ui.ink.second, ui.ink.text, seen));
             let bar = Rect::new(at.x + WORDS, at.y + 25.0, at.w - WORDS - 8.0, 26.0);
             if let Some(v) = track(ui, id(("app level", &app.exe)), bar, area, app.level)
                 && (v - app.level).abs() > 0.002

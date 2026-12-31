@@ -73,8 +73,6 @@ pub struct Art {
     pub all: Vec<App>,
 }
 
-/// The apps of the dock, at most: the preview has no overflow yet.
-const DOCKED: usize = 11;
 
 /// Reads all of it: a second or so. COM must be up on this thread.
 pub fn read() -> Art {
@@ -130,23 +128,55 @@ fn own(path: &str) -> Option<(&'static str, Image)> {
 }
 
 pub fn docked() -> Vec<App> {
-    let mut list = alike(standing());
+    let config = crate::config::Config::load();
+    let mut list = shaped(standing_with(&config), config.shape);
     // Last, whatever is open: it is told of as a kept app is.
-    if crate::config::Config::load().dock_bin && let Some(icon) = icons_kept::icon(BIN, "") {
+    if config.dock_bin && let Some(icon) = icons_kept::icon(BIN, "") {
         list.push(App { path: BIN.into(), kept: true, ..app("Recycle Bin".into(), Start::Path(BIN.into()), icon) });
     }
     list
 }
 
-fn standing() -> Vec<App> {
-    let config = crate::config::Config::load();
+const APPS: &str = r"shell:AppsFolder\";
+
+pub fn dock_key(start: &Start) -> String {
+    match start {
+        Start::Id(id) if is_explorer(id) => "meniscus:files".into(),
+        _ => crate::scene::start_path(start),
+    }
+}
+
+/// The launch key must keep the shortcut's arguments. Its target is only for finding windows.
+pub fn dock_program(key: &str) -> String {
+    use windows_core::Interface;
+    let target = if let Some(id) = key.strip_prefix(APPS) {
+        shelldata::items::apps_folder_item(id).and_then(|item| item.cast().ok()).and_then(|item| shelldata::items::link_target(&item))
+            .or_else(|| std::path::Path::new(id).is_absolute().then(|| id.to_lowercase()))
+    } else if key.to_ascii_lowercase().ends_with(".lnk") && !crate::open::far(key) {
+        apps::target(key).filter(|p| !p.is_empty())
+    } else {
+        None
+    };
+    target.unwrap_or_else(|| key.to_lowercase())
+}
+
+fn standing_with(config: &crate::config::Config) -> Vec<App> {
     let mut list = apps::taskbar_apps_with(icons_kept::icon);
     // Those the user keeps here only, while they are not open.
     for k in &config.kept {
         if !list.iter().any(|a| a.open.eq_ignore_ascii_case(k)) {
+            let path = dock_program(k);
             let name = apps::name_of(k);
-            let icon = icons_kept::icon(k, k);
-            list.push(apps::TaskbarApp { name, path: k.to_lowercase(), open: k.clone(), icon, running: false, active: false, pinned: true });
+            let icon = icons_kept::icon(k, &path).or_else(|| (k.starts_with(APPS) && !path.starts_with("shell:")).then(|| icons_kept::icon(&path, &path)).flatten());
+            if let Some(running) = list.iter_mut().find(|a| a.running && !a.pinned && a.path == path) {
+                running.open = k.clone();
+                running.name = name;
+                if icon.is_some() {
+                    running.icon = icon;
+                }
+            } else {
+                list.push(apps::TaskbarApp { name, path, open: k.clone(), icon, running: false, active: false, pinned: true });
+            }
         }
     }
     // Our own explorer stands where Windows' is pinned.
@@ -158,6 +188,8 @@ fn standing() -> Vec<App> {
         list.extend(files);
     }
     let keeps = |a: &apps::TaskbarApp| (a.pinned || config.kept.iter().any(|k| k.eq_ignore_ascii_case(&a.open))) && !config.dropped.iter().any(|k| k.eq_ignore_ascii_case(&a.open));
+    // Place explicit pins before running apps. Each screen chooses its own overflow.
+    list.sort_by_key(|a| !keeps(a));
     list.into_iter()
         .filter(|a| a.running || keeps(a) && !gone(&a.open))
         .filter_map(|a| {
@@ -166,9 +198,13 @@ fn standing() -> Vec<App> {
                 Some((name, icon)) => (name.to_string(), icon),
                 None => (called(a.name, &a.open), a.icon?),
             };
-            Some(App { running: a.running, active: a.active, kept, path: a.path, ..app(name, Start::Path(a.open), icon) })
+            let icon = crate::preferences::icon(config, &a.open, &name, &a.path).unwrap_or(icon);
+            let start = match a.open.strip_prefix(APPS) {
+                Some(id) => Start::Id(id.into()),
+                None => Start::Path(a.open),
+            };
+            Some(App { running: a.running, active: a.active, kept, path: a.path, ..app(name, start, icon) })
         })
-        .take(DOCKED)
         .collect::<Vec<_>>()
 }
 
@@ -255,8 +291,12 @@ pub fn apart(what: &str) -> Option<Vec<u8>> {
 }
 
 /// The same shape for all of them, if that is wanted.
-fn alike(mut apps: Vec<App>) -> Vec<App> {
-    if crate::config::Config::load().shape {
+fn alike(apps: Vec<App>) -> Vec<App> {
+    shaped(apps, crate::config::Config::load().shape)
+}
+
+fn shaped(mut apps: Vec<App>, shape: bool) -> Vec<App> {
+    if shape {
         for a in &mut apps {
             a.icon = crate::tiles::tile(&a.icon);
         }
@@ -533,6 +573,26 @@ fn faces() {
 #[cfg(test)]
 mod own_tests {
     use super::*;
+
+    /// Check a Start result on this machine without touching any saved pins or opening the app.
+    #[test]
+    #[ignore = "Requires an installed application ID in MENISCUS_TEST_APP"]
+    fn start_result_in_the_dock() {
+        use windows::Win32::System::Com::*;
+        // SAFETY: COM of this thread.
+        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().unwrap() };
+        let id = std::env::var("MENISCUS_TEST_APP").unwrap();
+        let key = dock_key(&Start::Id(id.clone()));
+        let mut config = crate::config::Config::default();
+        config.set_docked(key.clone(), true);
+        let list = standing_with(&config);
+        let found = list.iter().filter(|a| a.kept && dock_key(&a.start) == key).collect::<Vec<_>>();
+        assert_eq!(found.len(), 1);
+        assert!(!found[0].name.is_empty());
+        assert!(matches!(&found[0].start, Start::Id(s) if s == &id));
+        // SAFETY: balanced above.
+        unsafe { CoUninitialize() };
+    }
 
     /// What stands in the dock now: `cargo test -- --ignored --nocapture in_the_dock`.
     #[test]

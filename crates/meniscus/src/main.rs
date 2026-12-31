@@ -140,6 +140,10 @@ mod runbox;
 mod runline;
 #[cfg(windows)]
 mod settings;
+#[cfg(windows)]
+mod preferences;
+#[cfg(windows)]
+mod snap;
 /// A window with one thing in it, a picture or a film.
 #[cfg(windows)]
 mod show;
@@ -192,6 +196,12 @@ fn main() -> windows_core::Result<()> {
     // The one thing to be done as administrator: nothing else of this run is started.
     if args.first().is_some_and(|a| a == "--admin") {
         std::process::exit(tasks::serve(&args[1..]));
+    }
+    if args.first().is_some_and(|a| a == "--preferences") {
+        // SAFETY: this short-lived picker owns this thread's apartment until exit.
+        unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED) }.ok()?;
+        preferences::dialog(&args[1..]);
+        return Ok(());
     }
     if let Some(what) = value("--read") {
         // SAFETY: the first use of COM on this thread, which ends with the process.

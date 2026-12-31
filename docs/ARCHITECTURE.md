@@ -23,6 +23,19 @@ graphics card only when the pointer comes near the dock, as that alone takes mos
 **Why it hands memory back.** What an animation needs is several times what a panel at rest needs. Once everything stands still, `lean.rs` gives it back. What that does
 to the numbers of a task manager stands in [how memory is measured](../benchmarks/methodology/memory.md).
 
+**Automating file selection.** An Open, Save or folder picker is a separate Meniscus window owned by the calling program. Windows UI Automation clients can find
+the window by its AutomationId `MeniscusPicker`. Set the `FileName` edit with the Value pattern and invoke `Accept` or `Cancel`. An absolute path works from any
+folder. While a question such as Replace is open, those controls are disabled. The picker uses the same validation and reply path as a manual selection.
+
+The `MeniscusFiles` and `MeniscusPicker` windows also expose Back, Forward and Address. Set Address to an absolute folder path or invoke it to go up one level. SelectionItem selects a file or folder, including multiple items when allowed. Invoke enters a folder or selects a file. FileType accepts a displayed name or a one-based index. Reacquire rows after changing folders or filters. A retained row whose path changed cannot select the new occupant. MeniscusDock exposes Start, ControlCenter and the visible dock entries through Invoke. While Start is open, Search accepts text via Value.
+
+**Keeping a search result.** Start and the dock share the same saved pins. For an app, the launch key keeps its AppsFolder ID or shortcut path.
+The dock can use the target program to find a running window while still launching the original shortcut with its arguments.
+
+**Dock layout.** Each screen groups apps locally, at its own scale, before filling the overflow menu. The saved order and launch targets are independent of the number of slots that fit. Unfold the collections when cloning a screen or changing its size. The left and right edges use a clock button to open Control Center. The bottom edge also has space for individual status buttons.
+
+**Settings backups.** About exports a versioned JSON file containing preferences and appearance. The paths of pinned files and custom icons may be private. Icons remain on disk. The first change on a UTC day saves the previous preferences under `%LOCALAPPDATA%\Meniscus\Settings backups`. Seven daily copies are kept. Import asks for confirmation, writes a separate pre-import backup and preserves this PC's integration, recording and update switches.
+
 ## The crates
 
 | Part | What it is |

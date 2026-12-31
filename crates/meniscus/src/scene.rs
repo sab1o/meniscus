@@ -195,6 +195,7 @@ pub enum Asked {
     Above(Open, Point),
     Now(Ask),
     Clips,
+    Keyboard,
     Tray,
     TrayClick(crate::tray::Target, bool),
     Actions(Start, u64),
@@ -222,6 +223,7 @@ pub enum Asked {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum DockFocus {
     App(usize),
+    Keyboard,
     Corner,
 }
 
@@ -282,6 +284,8 @@ pub struct Scene {
     /// The launcher's drop and the time, while the pointer is on the apps between them.
     sides: Option<(u64, render::glass::board::Print, ui::Moves)>,
     pub docked: Vec<Entry>,
+    groups: std::collections::HashMap<String, Vec<Entry>>,
+    browsing: String,
     /// Apps that have just left the dock and where each stood, while they draw in.
     parted: Vec<(Entry, f32)>,
     all: Rc<Vec<Entry>>,
@@ -375,7 +379,7 @@ fn found(act: &crate::find::Act) -> Asked {
     }
 }
 
-fn start_path(s: &Start) -> String {
+pub(crate) fn start_path(s: &Start) -> String {
     match s {
         Start::Path(p) => p.clone(),
         Start::Id(i) => format!(r"shell:AppsFolder\{i}"),
@@ -398,6 +402,8 @@ impl Scene {
             sides: None,
             tug: None,
             docked: Vec::new(),
+            groups: Default::default(),
+            browsing: String::new(),
             parted: Vec::new(),
             all: Rc::default(),
             panels: Vec::new(),
@@ -454,6 +460,52 @@ impl Scene {
     pub fn furnish(&mut self, stock: Stock) {
         (self.docked, self.all, self.wall) = (stock.docked, stock.all, Some(stock.wall));
         self.arrange();
+        let mut apps = std::mem::take(&mut self.docked);
+        self.groups = self.collect_apps(&mut apps);
+        if !self.desktop_only { self.find_apps(); }
+        self.docked = apps;
+    }
+
+    /// Fold the saved groups first. Overflow is local to this screen and never saved.
+    fn collect_apps(&self, apps: &mut Vec<Entry>) -> std::collections::HashMap<String, Vec<Entry>> {
+        let mut groups = std::collections::HashMap::new();
+        let mut group = |apps: &mut Vec<Entry>, members: Vec<Entry>, pos: usize, path: String, name: String| {
+            let mut icon = members[0].clone();
+            icon.name = name;
+            icon.path = path.clone();
+            icon.start = Start::Path(path.clone());
+            (icon.active, icon.running, icon.calls, icon.kept) = (false, false, false, true);
+            groups.insert(path, members);
+            apps.insert(pos.min(apps.len()), icon);
+        };
+        for folder in &self.config.stacks {
+            let includes = |a: &Entry| folder.apps.contains(&start_path(&a.start));
+            let Some(pos) = apps.iter().position(includes) else { continue };
+            let members: Vec<_> = apps.iter().filter(|a| includes(a)).cloned().collect();
+            if members.len() < 2 { continue; }
+            apps.retain(|a| !includes(a));
+            let key = crate::config::folder_key(&folder.id);
+            group(apps, members, pos, key, folder.name.clone());
+        }
+        let limit = dock::capacity(self.ui.board.bounds(), &self.config, &self.state);
+        if apps.len() > limit {
+            let bin = apps.last().is_some_and(|a| a.path == crate::art::BIN).then(|| apps.pop()).flatten();
+            let pos = limit - 1 - usize::from(bin.is_some());
+            let more = apps.split_off(pos);
+            group(apps, more, pos, dock::MORE.into(), "More apps".into());
+            apps.extend(bin);
+        }
+        groups
+    }
+
+    fn collection(&mut self, i: usize, path: String, page: usize) {
+        if let Some(members) = self.groups.get(&path) {
+            self.sheet = menu::Sheet::collection(members, page, path != dock::MORE, self.ui.board.bounds().h - 96.0);
+            self.browsing = path;
+            let to = self.ends(&self.dock(), Open::Menu(i)).1;
+            if let Some(p) = self.panels.last_mut().filter(|p| p.what == Open::Menu(i)) { p.retarget(to); }
+            self.ui.go_on(true);
+        }
     }
 
     /// The dock in the order it was given by hand. The others stay behind those in it.
@@ -481,7 +533,8 @@ impl Scene {
         let bin = self.movable();
         let on = !files.is_empty() && bin < self.docked.len() && at.is_some_and(|p| inside(p, dock.cell(bin)));
         self.ui.put(ui::id("bin aimed"), 0, f32::from(on));
-        on.then(|| crate::art::BIN.into())
+        if on { return Some(crate::art::BIN.into()); }
+        (!files.is_empty() && at.is_some_and(|p| inside(p, dock.apps))).then(|| crate::drop::DOCK.into())
     }
 
     /// Picks up an app of the dock, carries it along and makes room for it. Gives its place now, and
@@ -493,7 +546,7 @@ impl Scene {
             return (None, false);
         };
         if pointer.pressed && self.opened().is_none() && self.docked.len() > 1 && let Some(i) = dock::under(&self.ui, dock, self.movable()) {
-            self.tug = Some(Tug { path: self.docked[i].path.clone(), from: at, grab: at.x - dock.cell(i).center().x, live: false });
+            self.tug = Some(Tug { path: self.docked[i].path.clone(), from: at, grab: dock.axis(at) - dock.axis(dock.cell(i).center()), live: false });
         }
         let last = self.movable().saturating_sub(1);
         let Some(tug) = &mut self.tug else { return (None, false) };
@@ -502,7 +555,7 @@ impl Scene {
             self.tug = None;
             return (None, false);
         };
-        if !tug.live && pointer.down && (at.x - tug.from.x).abs() > 6.0 {
+        if !tug.live && pointer.down && (dock.axis(at) - dock.axis(tug.from)).abs() > 6.0 {
             tug.live = true;
             self.peek.hide();
             self.panels.retain(|p| !matches!(p.what, Open::Menu(_)));
@@ -513,9 +566,21 @@ impl Scene {
             }
             return (None, false);
         }
-        let (first, step) = (dock.cell(0).center().x, dock.cell(0).w);
-        let x = (at.x - tug.grab).clamp(first, first + step * last as f32);
+        let (first, step) = (dock.axis(dock.cell(0).center()), if dock.edge == 0 { dock.cell(0).w } else { dock.cell(0).h });
+        let x = (dock.axis(at) - tug.grab).clamp(first, first + step * last as f32);
         let to = (((x - first) / step).round().max(0.0) as usize).min(last);
+        if crate::field::held(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT)
+            && !self.groups.contains_key(&self.docked[i].path) && self.docked[to].path != dock::MORE {
+            self.ui.go_on(true);
+            if pointer.released {
+                self.tug = None;
+                if to != i && inside(at, dock.cell(to)) {
+                    self.config.group(start_path(&self.docked[i].start), start_path(&self.docked[to].start));
+                    self.asked.push(Asked::Save);
+                }
+            }
+            return (Some(to), pointer.released);
+        }
         if to != i {
             let app = self.docked.remove(i);
             self.docked.insert(to, app);
@@ -539,7 +604,7 @@ impl Scene {
     /// Every app of this PC, once they are read.
     pub fn apps(&mut self, all: Rc<Vec<Entry>>) {
         self.all = all;
-        self.find_apps();
+        if !self.desktop_only { self.find_apps(); }
         if !self.launcher.query.is_empty() {
             self.find.ask(&self.launcher.query, &self.config);
         }
@@ -565,7 +630,7 @@ impl Scene {
     }
 
     pub fn grid(&self) -> Grid {
-        Grid::new(self.config.icons, self.ui.board.bounds().w, self.dock_at_rest().apps.y - 40.0)
+        Grid::new(self.config.icons, self.ui.board.bounds().w, self.panel_floor(&self.dock_at_rest()) - 40.0)
     }
 
     /// The files of Windows' desktop, read anew.
@@ -781,6 +846,9 @@ impl Scene {
         self.ui.board.resize(size, scale)?;
         let changed = new != self.ui.board.bounds() || (was_scale - scale).abs() > 0.001;
         if changed {
+            let mut apps = self.ungrouped();
+            self.groups = self.collect_apps(&mut apps);
+            self.docked = apps;
             self.reset_screen();
         }
         Ok(changed)
@@ -794,9 +862,23 @@ impl Scene {
         self.live_dock = None;
     }
 
+    fn ungrouped(&self) -> Vec<Entry> {
+        let mut entries = Vec::new();
+        for a in &self.docked {
+            let row = if a.path == dock::MORE { self.groups.get(&a.path).map(Vec::as_slice) } else { None };
+            for app in row.unwrap_or(std::slice::from_ref(a)) {
+                match self.groups.get(&app.path) {
+                    Some(items) => entries.extend_from_slice(items),
+                    None => entries.push(app.clone()),
+                }
+            }
+        }
+        entries
+    }
+
     /// Shares this scene's already-loaded wallpaper and icons with a newly added monitor.
     pub fn stock_clone(&self) -> Option<Stock> {
-        Some(Stock { docked: self.docked.clone(), all: self.all.clone(), wall: self.wall.clone()? })
+        Some(Stock { docked: self.ungrouped(), all: self.all.clone(), wall: self.wall.clone()? })
     }
 
     pub fn set_dark(&mut self, dark: bool) {
@@ -809,9 +891,9 @@ impl Scene {
         // One that closed is new again when it comes back.
         self.known.retain(|k| windows.iter().any(|w| w.1 == *k));
         let new = |(_, exe): &(isize, String)| !self.known.contains(exe);
-        let has = |exe: &String| self.docked.iter().any(|a| apps::windows_of(&[(0, exe.clone())], &a.path).next().is_some());
+        let has = |exe: &String| self.docked.iter().chain(self.groups.values().flatten()).any(|a| apps::windows_of(&[(0, exe.clone())], &a.path).next().is_some());
         let gone = |a: &Entry| !a.kept && apps::windows_of(&windows, &a.path).next().is_none();
-        windows.iter().any(|w| new(w) && !has(&w.1)) || self.docked.iter().any(gone)
+        windows.iter().any(|w| new(w) && !has(&w.1)) || self.docked.iter().chain(self.groups.values().flatten()).any(gone)
     }
 
     /// Whatever is open may be new.
@@ -863,6 +945,7 @@ impl Scene {
         let order = &self.config.order;
         docked.sort_by_key(|a| order.iter().position(|p| *p == a.path).filter(|_| a.kept || place(a) != usize::MAX).unwrap_or(usize::MAX));
         docked.sort_by_key(|a| a.path == crate::art::BIN);
+        self.groups = self.collect_apps(&mut docked);
         // At the first sight of the dock all of them are there.
         if !self.docked.is_empty() {
             for a in docked.iter().filter(|a| place(a) == usize::MAX) {
@@ -913,7 +996,7 @@ impl Scene {
         // A menu of ours has the keys: the app it was opened over is still the one in use.
         let menu = front.is_some_and(crate::photos::ours);
         let mut new = false;
-        for app in &mut self.docked {
+        for app in self.docked.iter_mut().chain(self.groups.values_mut().flatten()) {
             let mut now = apps::windows_of(&windows, &app.path).fold((false, false), |(_, active), h| (true, active || Some(h) == front));
             now.1 |= menu && now.0 && app.active;
             new |= now != (app.running, app.active);
@@ -994,7 +1077,7 @@ impl Scene {
         if let Some(b) = &mut self.backdrop {
             // In steps of 64: the smaller sizes of the foot are then the ones all of it has.
             let top = b.size().1.saturating_sub((WHOLE * self.ui.board.scale) as u32) / 64 * 64;
-            if self.dock_only && self.panels.is_empty() && !self.extra.shown() && !self.peek.shown() && top > 0 && let Ok(low) = b.low(dev, top) {
+            if self.dock_only && self.config.edge == 0 && self.panels.is_empty() && !self.extra.shown() && !self.peek.shown() && top > 0 && let Ok(low) = b.low(dev, top) {
                 self.sharp = Sharp::of((0, top), (b.size().0, b.size().1 - top));
                 (self.low_down, self.backdrop) = (Some(low), None);
             } else {
@@ -1011,6 +1094,11 @@ impl Scene {
         if self.opened() != Some(Open::Launcher) {
             self.all.iter().for_each(|a| a.icon.off());
         }
+        if !matches!(self.opened(), Some(Open::Menu(_))) {
+            self.jumps.retain(|_, (when, _)| when.elapsed().as_secs() < 30);
+        }
+        self.jumps.shrink_to_fit();
+        self.groups.values().flatten().for_each(|a| a.icon.off());
         self.ui.rest();
     }
 
@@ -1087,6 +1175,10 @@ impl Scene {
 
     /// The dock with what stands over it, and a little around: down to the edge of the screen.
     pub fn standing(&self) -> Rect {
+        if self.config.edge != 0 {
+            let r = dock::reach(&self.ui, &self.dock());
+            return if self.peek.shown() { r.union(&self.peek.place().grown(32.0)) } else { r };
+        }
         let (d, b) = (self.dock(), self.ui.board.bounds());
         let (mut l, mut r, mut top) = (d.launcher.x.min(d.apps.x), if d.cornered() { d.apps.right().max(d.now.right()) } else { d.apps.right() }, d.apps.y - 76.0);
         if self.peek.shown() {
@@ -1124,6 +1216,7 @@ impl Scene {
     /// While nothing but the dock is drawn: the row of pixels above which the screen stays clear, so that the
     /// window can do with a picture of what is below.
     pub fn low(&self) -> Option<u32> {
+        if self.config.edge != 0 { return None; }
         let top = ((self.dock_at_rest().apps.y - STANDS) * self.ui.board.scale).floor();
         let alone = self.dock_only && self.panels.is_empty() && !self.extra.shown() && !self.peek.shown() && !self.loud && self.desk_pill.is_none() && self.ui.spring_now(ui::id("loud"), 0) < 0.004 && self.ui.spring_now(ui::id("desk-pill"), 0) < 0.004;
         // A name of something in the dock stands within its room; one elsewhere may not.
@@ -1142,12 +1235,13 @@ impl Scene {
 
     /// The row of pixels above which the last frame is clear, in steps; 0 where that is not sure.
     pub fn high(&self) -> u32 {
+        if self.config.edge != 0 { return 0; }
         if let Some(top) = self.low() {
             return top;
         }
         let quiet = self.dock_only && !self.loud && self.desk_pill.is_none() && self.ui.spring_now(ui::id("loud"), 0) < 0.004 && self.ui.spring_now(ui::id("desk-pill"), 0) < 0.004;
         // What is carried goes wherever the pointer does.
-        if !quiet || self.launcher.carried().is_some() {
+        if !quiet || self.launcher.drag_file.is_some() || self.launcher.carried().is_some() {
             return 0;
         }
         let open = self.panels.iter().flat_map(|p| [Some(p.place()), Some(p.home()), if let Open::Desk(_, _, n) = p.what { self.desk.side(n) } else { None }]);
@@ -1196,6 +1290,7 @@ impl Scene {
             return 0.0;
         }
         let dock = self.dock_at_rest();
+        if dock.edge != 0 { return dock.apps.w + 12.0; }
         {
             let floor = self.ui.board.bounds().bottom();
             (floor - dock.apps.y + floor - dock.apps.bottom()).ceil()
@@ -1211,10 +1306,17 @@ impl Scene {
         }, |d| d.to_vec());
         // Down to the edge of the screen: the pointer thrown there hits the dock.
         let floor = self.ui.board.bounds().bottom();
-        out.iter_mut().for_each(|r| r.h = floor - r.y);
+        let edge = self.config.edge;
+        if edge == 0 { out.iter_mut().for_each(|r| r.h = floor - r.y); }
+        else { for r in &mut out { if edge == 1 { r.x -= 6.0; } r.w += 6.0; } }
         // The edge that brings it back. It stays while the dock shows: a pointer resting there holds it.
         if self.away || self.config.hides {
-            out.push(Rect::new(0.0, floor - EDGE, self.ui.board.bounds().w, EDGE));
+            let w = self.ui.board.bounds().w;
+            out.push(match edge {
+                1 => Rect::new(0.0, 0.0, EDGE, floor),
+                2 => Rect::new(w - EDGE, 0.0, EDGE, floor),
+                _ => Rect::new(0.0, floor - EDGE, w, EDGE),
+            });
         }
         for p in self.panels.iter().filter(|p| p.is_open()) {
             // Where it will stand, from the first frame of its way there: Windows takes as long as half a frame to be
@@ -1229,7 +1331,11 @@ impl Scene {
         if self.peek.shown() {
             // And the way there from the dock.
             let r = self.peek.place();
-            out.push(Rect::new(r.x, r.y, r.w, self.dock().apps.y - r.y + 2.0));
+            out.push(match edge {
+                1 => Rect::new(r.x - 16.0, r.y, r.w + 16.0, r.h),
+                2 => Rect::new(r.x, r.y, r.w + 16.0, r.h),
+                _ => Rect::new(r.x, r.y, r.w, self.dock().apps.y - r.y + 2.0),
+            });
         }
         out
     }
@@ -1346,6 +1452,7 @@ impl Scene {
             Open::Menu(i) if i < self.docked.len() => Some(if p.menu { Did::Menu(i) } else { Did::App(i) }),
             Open::Now if p.pressed && inside(at, dock.tray()) => Some(Did::Tray),
             Open::Now if p.pressed && inside(at, dock.clips()) => Some(Did::Clips),
+            Open::Now if p.pressed && inside(at, dock.keyboard()) => Some(Did::Keyboard),
             Open::Now if p.pressed => Some(Did::Open(Open::Now)),
             _ => None,
         }
@@ -1353,6 +1460,9 @@ impl Scene {
 
     /// A click on an app of the dock: starts it, brings it forward or puts it away.
     fn app(&mut self, i: usize) {
+        if self.docked.get(i).is_some_and(|a| self.groups.contains_key(&a.path)) {
+            return self.toggle(Some(Open::Menu(i)));
+        }
         // Picked while a panel has the keys, it comes to the front: that never puts it away.
         let over = self.opened().is_some();
         self.picked = true;
@@ -1383,7 +1493,7 @@ impl Scene {
     /// Win and a number. Of several windows each comes in turn.
     pub fn nth(&mut self, i: usize, another: bool) {
         let Some(app) = self.docked.get(i) else { return };
-        if another && app.path != crate::art::BIN {
+        if another && app.path != crate::art::BIN && !self.groups.contains_key(&app.path) {
             open::start(&app.start);
         } else if app.active && open::count(&app.path) > 1 {
             open::next(&app.path);
@@ -1436,7 +1546,8 @@ impl Scene {
                 self.launcher.face = face;
                 crate::person::look_again();
                 self.find.clear();
-                self.find_apps();
+                // The search catalog was prepared when the app list changed.
+                if !self.find.catalogued(self.all.len()) { self.find_apps(); }
             }
             Open::Tools => self.asks = None,
             Open::Run => self.runbox = RunBox::default(),
@@ -1518,6 +1629,7 @@ impl Scene {
                 self.now.more.faces.insert(exe, p);
             }
         }
+        self.now.more.faces.retain(|exe, _| sounds.apps.iter().any(|a| &a.exe == exe));
         self.now.more.sounds = sounds;
         self.now_fits();
     }
@@ -1562,6 +1674,7 @@ impl Scene {
     /// Has what the app offers read, unless that was just done.
     fn reads(&mut self, i: usize) {
         let Some(app) = self.docked.get(i) else { return };
+        if self.groups.contains_key(&app.path) { return; }
         let old = self.jumps.get(&app.path);
         if old.is_none_or(|j| j.0.elapsed().as_secs() > 15) {
             let was = old.map(|j| j.1.clone()).unwrap_or_default();
@@ -1572,7 +1685,9 @@ impl Scene {
 
     fn write(&mut self, i: usize) {
         if let Some(app) = self.docked.get(i) {
+            if self.groups.contains_key(&app.path) { return self.collection(i, app.path.clone(), 0); }
             self.sheet = menu::Sheet::of(app, open::count(&app.path), open::stands(&app.path), self.jumps.get(&app.path).map(|j| &j.1));
+            if self.config.replacements.contains_key(&start_path(&app.start)) { self.sheet.restore_icon(); }
         }
     }
 
@@ -1666,7 +1781,7 @@ impl Scene {
             _ => "Show more options",
         };
         let row = self.ui.clicked.get();
-        let floor = self.dock().apps.y - ABOVE;
+        let floor = self.panel_floor(&self.dock()) - ABOVE;
         self.extra.begin(&self.ui, gn, at, row, name, floor);
         if desktop.is_some() {
             self.about = None;
@@ -1685,14 +1800,14 @@ impl Scene {
     /// The programs that can open what the menu is about, grown out of its row.
     pub fn open_with(&mut self, gn: u64) {
         let at = self.ui.pointer.at.unwrap_or_else(|| self.ui.board.bounds().center());
-        let floor = self.dock().apps.y - ABOVE;
+        let floor = self.panel_floor(&self.dock()) - ABOVE;
         self.extra.begin(&self.ui, gn, at, self.ui.clicked.get(), "Open with", floor);
     }
 
     /// The ways to pack, or to extract, what the menu is about, grown out of its row.
     pub fn zips(&mut self, archives: bool) {
         let at = self.ui.pointer.at.unwrap_or_else(|| self.ui.board.bounds().center());
-        let floor = self.dock().apps.y - ABOVE;
+        let floor = self.panel_floor(&self.dock()) - ABOVE;
         let (icon, name) = zip::row(archives);
         // A number none of Windows' menus has: nothing is waited for.
         self.extra.begin(&self.ui, 1 << 61, at, self.ui.clicked.get(), name, floor);
@@ -1835,18 +1950,27 @@ impl Scene {
         self.dock_focus = (self.dock_focus != Some(to)).then_some(to);
     }
 
+    fn keyboard_button(&mut self) {
+        if !self.config.corner[crate::config::OSK] { return; }
+        self.toggle(None);
+        self.asked.push(Asked::Keyboard);
+    }
+
     /// Handles keys while the dock ring is active.
     pub fn dock_focus_key(&mut self, k: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) -> bool {
         use windows::Win32::UI::Input::KeyboardAndMouse::*;
         let Some(at) = self.dock_focus else { return false };
         let n = self.docked.len();
         let cornered = self.dock().cornered();
+        let keyboard = self.config.corner[crate::config::OSK];
         let shift = crate::field::held(VK_SHIFT);
         match k {
             VK_ESCAPE => self.dock_focus = None,
             VK_RIGHT | VK_DOWN if n > 0 => {
                 self.dock_focus = Some(match at {
                     DockFocus::App(i) if i + 1 < n => DockFocus::App(i + 1),
+                    DockFocus::App(_) if keyboard => DockFocus::Keyboard,
+                    DockFocus::Keyboard if cornered => DockFocus::Corner,
                     DockFocus::App(_) if cornered => DockFocus::Corner,
                     _ => DockFocus::App(0),
                 });
@@ -1856,13 +1980,15 @@ impl Scene {
                     DockFocus::App(0) if cornered => DockFocus::Corner,
                     DockFocus::App(0) => DockFocus::App(n - 1),
                     DockFocus::App(i) => DockFocus::App(i - 1),
-                    DockFocus::Corner => DockFocus::App(n - 1),
+                    DockFocus::Corner if keyboard => DockFocus::Keyboard,
+                    DockFocus::Corner | DockFocus::Keyboard => DockFocus::App(n - 1),
                 });
             }
             VK_RETURN | VK_SPACE => {
                 self.dock_focus = None;
                 match at {
                     DockFocus::App(i) if i < n => self.app(i),
+                    DockFocus::Keyboard => self.keyboard_button(),
                     DockFocus::Corner => {
                         self.toggle(Some(Open::Tray));
                         if self.opened() == Some(Open::Tray) {
@@ -1926,7 +2052,11 @@ impl Scene {
         if self.away {
             let down = self.ui.board.bounds().bottom() - dock.apps.y + 40.0;
             for r in [&mut dock.launcher, &mut dock.apps, &mut dock.now] {
-                r.y += down;
+                match dock.edge {
+                    1 => r.x -= r.w + 48.0,
+                    2 => r.x += r.w + 48.0,
+                    _ => r.y += down,
+                }
             }
         }
         dock
@@ -1943,7 +2073,12 @@ impl Scene {
 
     /// Whether the pointer is at the screen's edge, where it calls a hidden dock.
     pub fn on_edge(&self, at: Option<Point>) -> bool {
-        at.is_some_and(|p| p.y >= self.ui.board.bounds().bottom() - EDGE - 1.0)
+        let b = self.ui.board.bounds();
+        at.is_some_and(|p| match self.config.edge {
+            1 => p.x <= EDGE + 1.0,
+            2 => p.x >= b.right() - EDGE - 1.0,
+            _ => p.y >= b.bottom() - EDGE - 1.0,
+        })
     }
 
     /// The drop a panel comes from, and its place once open: on whole pixels, where words and icons are sharp.
@@ -1954,10 +2089,23 @@ impl Scene {
         (from, Rect::new(whole(to.x), whole(to.y), whole(to.w), whole(to.h)))
     }
 
+    fn panel_floor(&self, dock: &Dock) -> f32 {
+        if dock.edge == 0 { dock.apps.y } else { self.ui.board.bounds().bottom() }
+    }
+
     fn between(&self, dock: &Dock, what: Open) -> (Rect, Rect) {
-        let floor = dock.apps.y - ABOVE;
+        let floor = self.panel_floor(&dock) - ABOVE;
         let panel = |x: f32, w: f32, h: f32| {
             let room = self.ui.board.bounds();
+            if dock.edge != 0 {
+                let x = if dock.edge == 1 { dock.apps.right() + 16.0 } else { dock.apps.x - w - 16.0 };
+                let cy = match what {
+                    Open::Menu(i) => dock.cell(i).center().y,
+                    Open::Launcher | Open::Tools => dock.launcher.center().y,
+                    _ => dock.now.center().y,
+                };
+                return Rect::new(x.clamp(12.0, (room.right() - w - 12.0).max(12.0)), (cy - h / 2.0).clamp(12.0, (floor - h).max(12.0)), w, h);
+            }
             Rect::new(x.clamp(12.0, (room.right() - w - 12.0).max(12.0)), (floor - h).max(12.0), w, h)
         };
         match what {
@@ -2059,6 +2207,19 @@ impl Scene {
     /// Does what was picked in the launcher.
     fn go(&mut self, go: Go) {
         match go {
+            Go::Scope(scope) => {
+                self.find.scope = scope;
+                self.find.ask(&self.launcher.query, &self.config);
+                self.ui.go_on(true);
+            }
+            Go::Place(i, Some(p)) if inside(p, self.dock().apps) => {
+                self.config.set_docked(crate::art::dock_key(&self.all[i].start), true);
+                self.asked.push(Asked::Save);
+            }
+            Go::Dock(path, keep) => {
+                self.config.set_docked(path, keep);
+                self.asked.push(Asked::Save);
+            }
             Go::More(i) => {
                 self.about = Some(key(&self.all[i].start).into());
                 self.asked.push(Asked::Actions(self.all[i].start.clone(), 0));
@@ -2150,7 +2311,14 @@ impl Scene {
                 if let Some((file, i)) = crate::person::face(self.launcher.face.as_ref().map_or("", |f| f.0.as_str())) {
                     self.launcher.face = self.ui.paint.picture(i.width, i.height, &i.to_premultiplied_bgra()).ok().map(|p| (file, p));
                 }
-                let picked = self.launcher.draw(&self.ui, at, &self.all, &self.find, &self.user, &self.config);
+                let picked = self.launcher.draw(&self.ui, at, &self.all, &self.find, &self.user, &self.config, &self.docked);
+                if !self.ui.flat.get() && self.ui.pointer.released
+                    && let Some((path, from)) = self.launcher.drag_file.take()
+                    && let Some(at) = self.ui.pointer.at
+                    && (at.x - from.x).hypot(at.y - from.y) > 8.0 && inside(at, self.dock().apps) {
+                    self.go(Go::Dock(path, true));
+                    return true;
+                }
                 let closes = picked.as_ref().is_some_and(Go::closes);
                 if let Some(go) = picked {
                     self.go(go);
@@ -2228,17 +2396,45 @@ impl Scene {
                         self.asked.push(Asked::Actions(app.start.clone(), 0));
                     }
                     Some(Pick::Folder) => open::reveal(&start_path(&app.start)),
+                    Some(Pick::Snap) => {
+                        self.sheet.split = Some(self.config.split);
+                        let to = self.ends(&self.dock(), what).1;
+                        if let Some(p) = self.panels.last_mut() { p.retarget(to); }
+                        self.ui.go_on(true);
+                        return false;
+                    }
+                    Some(Pick::Zone(layout, zone)) => crate::snap::apply(&app.path, layout, zone, &self.config),
+                    Some(Pick::Page(page)) => {
+                        self.collection(i, self.browsing.clone(), page);
+                        return false;
+                    }
+                    Some(Pick::Member(n)) => {
+                        if let Some(a) = self.groups.get(&self.browsing).and_then(|g| g.get(n)) {
+                            if self.groups.contains_key(&a.path) {
+                                self.collection(i, a.path.clone(), 0);
+                                return false;
+                            }
+                            if !a.running || !open::show(&a.path) { open::start(&a.start); }
+                        }
+                    }
+                    Some(Pick::Ungroup) => {
+                        self.config.stacks.retain(|g| crate::config::folder_key(&g.id) != self.browsing);
+                        self.asked.push(Asked::Save);
+                    }
+                    Some(Pick::ChangeIcon) => crate::preferences::ask("icon", &start_path(&app.start)),
+                    Some(Pick::RestoreIcon) => {
+                        self.config.replacements.remove(&start_path(&app.start));
+                        self.asked.push(Asked::Save);
+                    }
                     Some(Pick::Keep) => {
                         let k = start_path(&app.start);
-                        self.config.dropped.retain(|d| !d.eq_ignore_ascii_case(&k));
-                        self.config.kept.push(k);
+                        self.config.set_docked(k, true);
                         self.docked[i].kept = true;
                         self.asked.push(Asked::Save);
                     }
                     Some(Pick::Drop) => {
                         let k = start_path(&app.start);
-                        self.config.kept.retain(|d| !d.eq_ignore_ascii_case(&k));
-                        self.config.dropped.push(k);
+                        self.config.set_docked(k, false);
                         if app.running {
                             self.docked[i].kept = false;
                         } else {
@@ -2340,7 +2536,7 @@ impl Scene {
         if let Some((i, _)) = on {
             self.reads(i);
         }
-        self.peek.step(&mut self.ui, &self.docked, on, dock.floor(&self.config), quiet)?;
+        self.peek.step(&mut self.ui, &self.docked, on, dock.floor(&self.config), quiet, &dock)?;
 
         // What the moving panels carry is drawn anew each frame, so that it feels the pointer from
         // the first one on.
@@ -2463,6 +2659,7 @@ impl Scene {
         {
             let ring = match focus {
                 DockFocus::App(i) if i < self.docked.len() => Some((dock.cell(i).grown(-3.0), 16.0)),
+                DockFocus::Keyboard if self.config.corner[crate::config::OSK] => Some((dock.keyboard().grown(-3.0), 15.0)),
                 DockFocus::Corner => Some((dock.now.grown(-2.0), dock.now.shorter() / 2.0)),
                 _ => None,
             };
@@ -2510,7 +2707,7 @@ impl Scene {
             let menu = self.panels.last().filter(|p| p.is_open()).and_then(|p| if let Open::Desk(_, _, n) = p.what { Some((n, p.place())) } else { None });
             let at = self.ui.pointer.at;
             self.ui.covered.set(self.extra.is_open().then(|| self.ui.board.bounds()));
-            beside_picked = self.desk.sides(&self.ui, behind.as_ref(), menu, dock.apps.y - ABOVE);
+            beside_picked = self.desk.sides(&self.ui, behind.as_ref(), menu, self.panel_floor(&dock) - ABOVE);
             self.ui.covered.set(None);
             if self.extra.shown() {
                 let below = self.panels.last().filter(|p| p.is_open()).map(|p| match p.what {
@@ -2535,6 +2732,18 @@ impl Scene {
         if let (Some(pick), Some(Open::Desk(x, y, _))) = (beside_picked, open) {
             self.asked.push(Asked::Desk(pick, point(x as f32, y as f32)));
             done = true;
+        }
+        if let Some(i) = tug.filter(|_| crate::field::held(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT)) {
+            let cell = dock.cell(i);
+            self.ui.paint.plate(cell.grown(-3.0), 14.0, ui::ink::faded(self.ui.ink.accent, 0.34));
+            self.ui.paint.icon(cell.center(), ui::Icon::Folder, 24.0, self.ui.ink.text, 0.0);
+        }
+        if let Some((ref path, from)) = self.launcher.drag_file && let Some(at) = self.ui.pointer.at
+            && (at.x - from.x).hypot(at.y - from.y) > 8.0 && open == Some(Open::Launcher) {
+            let name = path.rsplit('\\').next().unwrap_or(path);
+            let r = Rect::around(at, (self.ui.paint.width(name, 13.0, ui::Weight::Medium) + 32.0).min(240.0), 32.0);
+            self.ui.paint.plate(r, 16.0, self.ui.ink.page);
+            self.ui.paint.text(r, name, 13.0, ui::Weight::Medium, ui::Side::Middle, self.ui.ink.text);
         }
         // An app in the hand, over everything.
         if self.opened() == Some(Open::Launcher)
@@ -2581,9 +2790,9 @@ impl Scene {
         if !self.desktop_only {
             let quiet = self.opened().is_some() || self.peek.shown();
             let under = if self.dock_only { self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot)).unwrap_or(&hung.0) } else { &hung.0 };
-            crate::hud::draw(&self.ui, under, dock.apps.y, self.loud && !quiet, self.state.sound);
+            crate::hud::draw(&self.ui, under, self.panel_floor(&dock), self.loud && !quiet, self.state.sound);
             let desk_on = self.desk_pill.is_some() && !self.loud && !quiet;
-            crate::hud::draw_desk(&self.ui, under, dock.apps.y, desk_on, self.desk_pill.as_deref().unwrap_or(""));
+            crate::hud::draw_desk(&self.ui, under, self.panel_floor(&dock), desk_on, self.desk_pill.as_deref().unwrap_or(""));
         }
         let hint_under = self.dock_only.then(|| self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot)).or_else(|| self.wall.as_ref().map(|w| &w.0))).flatten();
         self.ui.show_hint_over(hint_under);
@@ -2595,6 +2804,7 @@ impl Scene {
                 self.toggle(Some(Open::Tray));
                 if self.opened() == Some(Open::Tray) { self.asked.push(Asked::Tray); }
             }
+            Some(Did::Keyboard) => self.keyboard_button(),
             Some(Did::Clips) => {
                 self.picked = true;
                 self.toggle(None);
@@ -2650,7 +2860,7 @@ impl Scene {
         let at = self.ui.pointer.at?;
         match p.what {
             Open::Desk(x, y, _) if (at.x - x as f32).abs() < 1.0 && (at.y - y as f32).abs() < 1.0 => None,
-            Open::Menu(_) if at.y >= self.dock().apps.y - 4.0 => None,
+            Open::Menu(_) if self.config.edge == 0 && at.y >= self.dock().apps.y - 4.0 => None,
             _ => p.inward(at),
         }
     }
@@ -2704,7 +2914,8 @@ impl Scene {
                     }
                 }
                 Open::Launcher | Open::Tools | Open::Run => dock::launcher_face(&self.ui, r, Touch::default()),
-                Open::Now => dock::now_face(&self.ui, r, &self.dock().parts, &Clock { long: &self.clock[4], time: &self.clock[0], date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: false }, [0.0; 4]),
+                Open::Now if self.config.edge != 0 => self.ui.paint.text(r, &self.clock[0], 13.0, ui::Weight::Medium, ui::Side::Middle, self.ui.ink.text),
+                Open::Now => dock::now_face(&self.ui, r, &self.dock().parts, &Clock { long: &self.clock[4], time: &self.clock[0], date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: false }, [0.0; 5]),
                 Open::Menu(i) => {
                     if let Some(app) = self.docked.get(i) {
                         dock::app_face(&self.ui, r, app);
@@ -2739,6 +2950,87 @@ impl Scene {
         self.ui.clicked.set(if on == Rect::default() { clicked } else { on.shifted(to.x, to.y) });
         self.ui.pointer.at = at;
         Ok((rows?, picked))
+    }
+}
+
+impl Scene {
+    fn keyboard_node(&self) -> Option<usize> {
+        self.config.corner[crate::config::OSK].then(|| 2 + self.docked.len() + usize::from(self.opened() == Some(Open::Launcher)))
+    }
+}
+
+// One UIA fragment per dock, including the live Start search field while Start is open.
+impl crate::files::accessibility::Nodes for Scene {
+    fn ui(&self) -> &Ui { &self.ui }
+    fn name(&self) -> &'static str { "MeniscusDock" }
+    fn end_node(&self) -> usize { 2 + self.docked.len() + usize::from(self.opened() == Some(Open::Launcher)) + usize::from(self.config.corner[crate::config::OSK]) }
+    fn node_id(&self, i: usize) -> Option<String> {
+        match i {
+            0 => Some("Start".into()),
+            1 => Some("ControlCenter".into()),
+            _ if Some(i) == self.keyboard_node() => Some("OnScreenKeyboard".into()),
+            _ if i >= self.end_node() => None,
+            _ => Some(self.docked.get(i - 2).map_or_else(|| "Search".into(), |a| format!("Dock:{}", start_path(&a.start)))),
+        }
+    }
+    fn node_name(&self, i: usize) -> String {
+        let name = match i {
+            0 => "Start",
+            1 => "Clock panel",
+            _ if Some(i) == self.keyboard_node() => "On-Screen Keyboard",
+            _ => self.docked.get(i - 2).map_or("Search", |a| &a.name),
+        };
+        ui::say::say(name).into_owned()
+    }
+    fn node_box(&self, i: usize) -> Rect {
+        let dock = self.dock();
+        match i {
+            0 => dock.launcher,
+            1 => dock.now,
+            _ if Some(i) == self.keyboard_node() => dock.keyboard(),
+            _ if i < 2 + self.docked.len() => dock.cell(i - 2),
+            _ => {
+                let r = self.ends(&dock, Open::Launcher).1;
+                Rect::new(r.x + 24.0, r.y + 24.0, r.w - 48.0, 52.0)
+            }
+        }
+    }
+    fn node_value(&self, _: usize) -> String { self.launcher.query.clone() }
+    fn node_enabled(&self, i: usize) -> bool {
+        i < self.end_node() && self.sure.is_none() && !self.extra.is_open() && !self.launcher.menu_open()
+    }
+    fn set_node(&mut self, i: usize, text: &str) -> bool {
+        if i != self.docked.len() + 2 || self.opened() != Some(Open::Launcher) { return false; }
+        self.launcher.set_search(text);
+        self.find.ask(&self.launcher.query, &self.config);
+        true
+    }
+    fn act_node(&mut self, i: usize, focus: bool) {
+        self.away = false;
+        if focus {
+            self.dock_focus = match i {
+                1 => Some(DockFocus::Corner),
+                _ if Some(i) == self.keyboard_node() => Some(DockFocus::Keyboard),
+                n if n >= 2 && n < 2 + self.docked.len() => Some(DockFocus::App(i - 2)),
+                _ => None,
+            };
+            return;
+        }
+        match i {
+            0 => self.toggle(Some(Open::Launcher)),
+            1 => self.toggle(Some(Open::Now)),
+            _ if Some(i) == self.keyboard_node() => self.keyboard_button(),
+            _ if i < self.docked.len() + 2 => self.app(i - 2),
+            _ => {}
+        }
+    }
+    fn focused(&self) -> Option<usize> {
+        match self.dock_focus {
+            Some(DockFocus::App(i)) => Some(i + 2),
+            Some(DockFocus::Corner) => Some(1),
+            Some(DockFocus::Keyboard) => self.keyboard_node(),
+            _ => (self.opened() == Some(Open::Launcher)).then_some(2 + self.docked.len()),
+        }
     }
 }
 
@@ -2807,6 +3099,95 @@ pub fn tidy(app: &Entry, room: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn on_screen_keyboard_is_optional_and_separate_from_control_center() {
+        use crate::files::accessibility::Nodes;
+        let dev = Device::new().unwrap();
+        for edge in 0..=2 {
+            let mut s = Scene::new(&dev, (1050, 740), 1.0, true).unwrap();
+            s.dock_only = true;
+            s.ui.still = true;
+            let stock = s.stock(Art { wallpaper: None, docked: Vec::new(), all: Vec::new() }).unwrap();
+            s.furnish(stock);
+            s.config = Config { edge, ..Config::default() };
+            assert!(s.keyboard_node().is_none());
+            assert!(s.dock().keyboard().shorter() <= 0.0);
+            s.config.corner[crate::config::OSK] = true;
+            for _ in 0..3 { s.frame(0.02).unwrap(); }
+            let node = s.keyboard_node().unwrap();
+            assert_eq!(s.node_id(node).as_deref(), Some("OnScreenKeyboard"));
+            let key = s.node_box(node);
+            assert!(key.shorter() > 25.0 && inside(key.center(), s.dock().now));
+            s.asked.clear();
+            s.ui.pointer.at = Some(key.center());
+            s.ui.pointer.pressed = true;
+            s.ui.pointer.down = true;
+            s.frame(0.02).unwrap();
+            s.ui.pointer.pressed = false;
+            s.ui.pointer.down = false;
+            s.ui.pointer.released = true;
+            s.frame(0.02).unwrap();
+            assert_eq!(s.opened(), None);
+            assert_eq!(s.asked.iter().filter(|a| matches!(a, Asked::Keyboard)).count(), 1, "dock edge {edge}");
+            s.asked.clear();
+            s.act_node(node, false);
+            assert!(matches!(s.asked.as_slice(), [Asked::Keyboard]));
+            s.config.corner[crate::config::OSK] = false;
+            assert!(!s.node_enabled(node));
+        }
+    }
+
+    #[test]
+    fn overflow_groups_and_side_docks_keep_every_launch_target() {
+        let dev = Device::new().unwrap();
+        let mut scene = Scene::new(&dev, (1050, 740), 1.0, true).unwrap();
+        scene.dock_only = true;
+        scene.ui.still = true;
+        let stock = scene.stock(Art { wallpaper: None, docked: Vec::new(), all: Vec::new() }).unwrap();
+        scene.furnish(stock);
+        scene.config = Config::default();
+        scene.config.group("one".into(), "two".into());
+        let list = (0..42).map(|i| {
+            let name = match i { 0 => "one".into(), 1 => "two".into(), _ => format!("Program {i}") };
+            let icon = shelldata::Image { width: 4, height: 4, bgra: vec![255; 64] };
+            let mut app = crate::art::app(name.clone(), Start::Path(name.clone()), icon);
+            app.path = name;
+            app.kept = true;
+            app
+        }).collect();
+        let entries = scene.entries(list);
+        for edge in 0..=2 {
+            scene.config.edge = edge;
+            scene.restock(entries.clone());
+            let dock = scene.dock();
+            assert!(scene.groups.contains_key(dock::MORE));
+            assert_eq!(scene.ungrouped().len(), 42);
+            assert_eq!(scene.docked.len() + scene.groups.values().map(|v| v.len()-1).sum::<usize>(), 42);
+            assert!(dock.launcher.x >= 0.0 && dock.launcher.y >= 0.0 && dock.now.bottom() <= 740.0 && dock.now.right() <= 1050.0);
+            for i in 0..scene.docked.len() { assert!(inside(dock.cell(i).center(), dock.apps)); }
+            for _ in 0..3 { scene.frame(0.02).unwrap(); }
+            let i = scene.docked.iter().position(|e| e.path == dock::MORE).unwrap();
+            scene.app(i);
+            for _ in 0..3 { scene.frame(0.02).unwrap(); }
+            assert!(scene.sheet.names().contains(&"next".to_string()));
+            scene.toggle(None);
+            scene.frame(0.02).unwrap();
+            use crate::files::accessibility::Nodes;
+            scene.act_node(0, false);
+            assert_eq!(scene.opened(), Some(Open::Launcher));
+            assert!(scene.set_node(scene.end_node() - 1, "report"));
+            assert_eq!(scene.launcher.query, "report");
+            scene.frame(0.02).unwrap();
+            scene.toggle(None);
+            scene.frame(0.02).unwrap();
+        }
+        scene.resize((820, 620), 1.0).unwrap();
+        assert_eq!(scene.ungrouped().len(), 42);
+        assert!(scene.dock().now.bottom() <= 620.0);
+        scene.config.set_docked("one".into(), false);
+        assert!(scene.config.stacks.is_empty());
+    }
 
     #[test]
     fn paging_keeps_nearby_icons_and_can_bring_old_ones_back() {

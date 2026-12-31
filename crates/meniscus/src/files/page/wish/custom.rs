@@ -295,7 +295,7 @@ impl Files {
         all
     }
 
-    fn stopped(&self) -> Option<Stop> {
+    pub(super) fn stopped(&self) -> Option<Stop> {
         match self.typing {
             Some((Typing::Wish, _)) => Some(Stop::Name),
             Some((Typing::Control(i), _)) => Some(Stop::Control(i)),
@@ -309,6 +309,13 @@ impl Files {
         let at = self.stopped().and_then(|s| all.iter().position(|a| *a == s));
         // From among the files it is the name that comes first.
         let to = at.map_or(Stop::Name, |at| all[round(at, all.len(), back)]);
+        self.focus_stop(to);
+    }
+
+    pub(super) fn focus_stop(&mut self, to: Stop) {
+        if let (Some(w), Some((Typing::Wish, field))) = (&mut self.wish, &self.typing) {
+            w.name = field.words();
+        }
         self.typing = None;
         let Some(w) = &mut self.wish else { return };
         w.focus = None;

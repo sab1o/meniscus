@@ -1,5 +1,17 @@
 # Changes
 
+## [1.1.0](https://github.com/sab1o/meniscus/releases/tag/v1.1.0), 30 December 2026
+
+An installed Meniscus updates to it by itself.
+
+- Snap windows from the dock with a preview, folders in the dock, drag an app there to pin it, and a dock on the left or right edge
+- A button for the on-screen keyboard, in Settings > Dock
+- Categories in Start, icon packs, a compact mode, finer glass levels, and settings you can export, import and get back
+- Instant Replay plays a chime once a clip is saved, never in the clip itself, and its notification has a bin for one saved by accident
+- A list in Settings closes smoothly after a choice, and a video that starts from the beginning no longer says so
+
+`Meniscus-Setup.exe`: 4,792,320 bytes, SHA-256 `b032e4962542666ed0c81baa9c16c3d953bed44f8eb430e5fd03acd55de57e88`
+
 ## [1.0.3](https://github.com/sab1o/meniscus/releases/tag/v1.0.3), 27 December 2026
 
 An installed Meniscus updates to it by itself.

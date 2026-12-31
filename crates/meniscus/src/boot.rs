@@ -146,13 +146,26 @@ fn unpacked(mut from: &[u8]) -> Option<Vec<App>> {
 
 /// Keeps the dock as it is now for the next start.
 pub fn keep(all: &[App]) {
-    static LAST: Mutex<Vec<u8>> = Mutex::new(Vec::new());
-    if let (Some(new), Ok(mut last)) = (packed(all), LAST.lock())
-        && !all.is_empty()
-        && *last != new
+    use std::hash::{Hash, Hasher};
+    // Only changes to serialized content require compressing the icons again.
+    static LAST: Mutex<Option<u64>> = Mutex::new(None);
+    if all.is_empty() { return; }
+    let mut h = std::hash::DefaultHasher::new();
+    for a in all {
+        match &a.start {
+            Start::Path(p) => (0, p).hash(&mut h),
+            Start::Id(id) => (1, id).hash(&mut h),
+        }
+        (&a.name, &a.path, a.kept, a.light.map(f32::to_bits), a.icon.width, a.icon.height, &a.icon.bgra).hash(&mut h);
+    }
+    let stamp = h.finish();
+    if let Ok(mut last) = LAST.lock()
+        && *last != Some(stamp)
+        && let Some(to) = file("dock.kept")
+        && let Some(new) = packed(all)
+        && crate::config::write_atomic(&to, &new).is_ok()
     {
-        write("dock.kept", &new);
-        *last = new;
+        *last = Some(stamp);
     }
 }
 

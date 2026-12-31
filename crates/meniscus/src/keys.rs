@@ -243,6 +243,23 @@ fn mask() {
     unsafe { SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32) };
 }
 
+/// Let Windows toggle its accessibility keyboard. Mark the shortcut as ours so that
+/// the shell hook passes the Windows key through without opening Start.
+pub fn on_screen_keyboard() {
+    // SAFETY: only sample the modifiers so a held key isn't released by our shortcut.
+    if [VK_SHIFT, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN, VK_O].iter().any(|k| unsafe { GetAsyncKeyState(k.0.into()) } < 0) { return; }
+    let key = |vk, flags| INPUT {
+        r#type: INPUT_KEYBOARD,
+        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } },
+    };
+    let chord = [
+        key(VK_LWIN, KEYEVENTF_EXTENDEDKEY), key(VK_LCONTROL, KEYBD_EVENT_FLAGS(0)), key(VK_O, KEYBD_EVENT_FLAGS(0)),
+        key(VK_O, KEYEVENTF_KEYUP), key(VK_LCONTROL, KEYEVENTF_KEYUP), key(VK_LWIN, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
+    ];
+    // SAFETY: all six complete input records are sent as one chord.
+    unsafe { SendInput(&chord, size_of::<INPUT>() as i32) };
+}
+
 /// Escape for the window in front, whichever it is.
 pub fn escape() {
     let key = |flags| INPUT {
