@@ -24,6 +24,8 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 const PAD: f32 = 24.0;
 const FIELD: f32 = 52.0;
+/// How far what was found goes aside for another kind of things.
+const SLIDES: f32 = 56.0;
 /// All of its height that is not the apps' room.
 const AROUND: f32 = 2.0 * PAD + FIELD + 16.0 + 16.0 + 46.0;
 /// The least room, so that an answer and what was found fit under each other.
@@ -319,6 +321,10 @@ pub struct Launcher {
     /// Last all-apps page whose neighbours still have textures.
     resident_page: usize,
     was_searching: Option<bool>,
+    /// The kind of things that was picked, until what stands there has gone out for it.
+    scope: Option<usize>,
+    /// How long what comes in still waits for the files, in seconds.
+    scope_waits: f32,
     /// The result that was copied, and whether the button has yet to show it.
     copied: (String, bool),
     /// The bin's question: asked for, and shown.
@@ -587,6 +593,11 @@ impl Launcher {
         self.menu.place()
     }
 
+    /// Where it was last drawn, for the pictures.
+    pub fn place(&self) -> Option<Rect> {
+        self.place
+    }
+
     /// How the menu of an app moves: before the frame begins. `there`: the launcher is open; a menu
     /// does not outlive it.
     pub fn step(&mut self, ui: &mut Ui, there: bool) {
@@ -605,7 +616,7 @@ impl Launcher {
         let room = ui.board.bounds();
         // The panel was made to these measures: its height says how many rows there are.
         let mut g = Geo::of(c, (room.w - 24.0, r.h));
-        let filters = if self.searching() { 36.0 } else { 0.0 };
+        let filters = if self.searching() { 38.0 } else { 0.0 };
         g.area -= filters;
         g.rows = ((g.area / g.tile_h) as usize).max(1);
         (self.geo, self.place) = (Some(g), Some(r));
@@ -636,21 +647,35 @@ impl Launcher {
         if searching {
             let tabs = ["All", "Apps", "Files", "Folders", "Settings", "Web"];
             let shown = |i: usize| match i { 2 | 3 => c.find_files, 4 => c.find_pages, 5 => c.web != 0, _ => true };
-            let w = (r.w - 2.0 * PAD) / (0..tabs.len()).filter(|i| shown(*i)).count() as f32;
-            for (slot, (i, name)) in tabs.iter().enumerate().filter(|(i, _)| shown(*i)).enumerate() {
-                let cell = Rect::new(r.x + PAD + slot as f32 * w, r.y + PAD + FIELD + 6.0, w, 30.0);
-                let touch = ui.touch(id(("search-scope", i)), cell);
-                if find.scope == i || touch.hover {
-                    ui.paint.plate(cell, 15.0, if find.scope == i { ui.ink.hover } else { faded(ui.ink.hover, 0.55) });
-                }
-                ui.paint.text(cell, name, 13.0, if find.scope == i { Weight::Bold } else { Weight::Medium }, Side::Middle, ui.ink.text);
-                if touch.clicked && calm && find.scope != i {
-                    (self.page, self.pick, self.ending) = (0, 0, None);
-                    self.hand = None;
-                    scope = Some(Go::Scope(i));
-                }
+            let there: Vec<usize> = (0..tabs.len()).filter(|i| shown(*i)).collect();
+            let names: Vec<&str> = there.iter().map(|i| tabs[*i]).collect();
+            let at = |scope: usize| there.iter().position(|i| *i == scope).unwrap_or(0);
+            let next = self.scope.unwrap_or(find.scope);
+            let picked = ui::controls::segmented(ui, id("search-scope"), Rect::new(r.x + PAD, r.y + PAD + FIELD + 6.0, r.w - 2.0 * PAD, 32.0), &names, at(next));
+            if let Some(i) = picked.filter(|_| calm) {
+                self.scope = Some(there[i]).filter(|n| *n != find.scope);
             }
+        } else {
+            self.scope = None;
         }
+        // What was found goes out to one side, and what the other has comes in from there.
+        let slide = id("launcher-scope");
+        let aim = self.scope.map_or(0.0, |n| if n > find.scope { -1.0 } else { 1.0 });
+        // Files are looked for beside this: a moment is waited for them, so that they come in with the rest.
+        self.scope_waits = (self.scope_waits - ui.dt()).max(0.0);
+        let held = ui.spring_now(slide, 0);
+        let waits = self.scope.is_none() && find.pending && self.scope_waits > 0.0;
+        let mut aside = ui.spring(slide, 0, if waits { held } else { aim }, if aim == 0.0 { 0.34 } else { 0.13 }, 1.0);
+        ui.go_on(waits);
+        if let Some(n) = self.scope.filter(|_| (aside - aim).abs() < 0.12) {
+            (self.page, self.pick, self.ending, self.hand, self.scope) = (0, 0, None, None, None);
+            scope = Some(Go::Scope(n));
+            self.scope_waits = 0.15;
+            aside = aim;
+            ui.put(slide, 0, -aim);
+            ui.go_on(true);
+        }
+        let aside = if searching { aside.clamp(-1.0, 1.0) } else { 0.0 };
         // Alphabetical order is already the order of the catalog.
         let ordered = searching || c.most_used;
         let mut found = if ordered { self.found(apps, find, c) } else { Vec::new() };
@@ -663,7 +688,7 @@ impl Launcher {
         let pages = self.pages(count, g);
         self.pick = self.pick.min(plan.len().max(count).saturating_sub(1));
         self.page = self.page.min(pages - 1);
-        let area = Rect::new(r.x + PAD, r.y + PAD + FIELD + 16.0 + filters, r.w - 2.0 * PAD, g.area);
+        let area = Rect::new(r.x + PAD + aside * SLIDES, r.y + PAD + FIELD + 16.0 + filters, r.w - 2.0 * PAD, g.area);
         let turned = ui.spring(id("launcher-page"), 0, self.page as f32, 0.42, 0.86);
         let home = usize::from(!searching);
         let picked = if searching { plan.item(self.pick) } else { None };
@@ -687,7 +712,7 @@ impl Launcher {
         if self.was_searching.replace(searching).is_some_and(|was| was != searching) {
             ui.put(id("launcher-mode"), 0, 0.0);
         }
-        let come = ui.spring(id("launcher-mode"), 0, 1.0, 0.22, 1.0).clamp(0.0, 1.0);
+        let come = ui.spring(id("launcher-mode"), 0, 1.0, 0.22, 1.0).clamp(0.0, 1.0) * (1.0 - aside.abs());
         let body = || {
             if home == 1 && turned < 0.999 {
                 go = self.home(ui, area.shifted(-turned * r.w, 0.0), apps, c, turned < 0.02);
@@ -753,7 +778,7 @@ impl Launcher {
             ui.paint.clipped(clip, body);
         }
         if found.is_empty() && self.searching() && plan.len() == 0 && !find.pending {
-            ui.paint.text(area, "Nothing by that name", 17.0, Weight::Medium, Side::Middle, ui.ink.second);
+            ui.paint.text(area, "Nothing by that name", 17.0, Weight::Medium, Side::Middle, faded(ui.ink.second, 1.0 - aside.abs()));
         }
         let foot = self.foot(ui, Rect::new(r.x + PAD, r.bottom() - PAD - 46.0, r.w - 2.0 * PAD, 46.0), pages, turned, user, c);
         go = go.or(foot).filter(|_| !self.hush);

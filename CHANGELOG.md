@@ -1,5 +1,15 @@
 # Changes
 
+## [1.1.2](https://github.com/sab1o/meniscus/releases/tag/v1.1.2), 30 December 2026
+
+An installed Meniscus updates to it by itself.
+
+- A screenshot taken by accident can be thrown away at once: its picture in the corner has a bin, which puts it into the Recycle Bin
+- All, Apps, Files, Folders, Settings and Web in Start's search move: the glass glides to the one you pick, and what was found slides with it
+- In Settings, long names no longer run into the choices beside them, in any language
+
+`Meniscus-Setup.exe`: 4,828,160 bytes, SHA-256 `46eb8e6bff8900f7ccca1213d7d877f13a73a90e612b66f4f92e1e23f0369ce7`
+
 ## [1.1.1](https://github.com/sab1o/meniscus/releases/tag/v1.1.1), 30 December 2026
 
 An installed Meniscus updates to it by itself.

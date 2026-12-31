@@ -285,6 +285,8 @@ struct Form<'a> {
     /// What comes or goes with a switch, the outer ones first, and the row to be dimmed.
     folds: Vec<Fold>,
     veil: Option<(Rect, f32)>,
+    /// How wide what is chosen beside the next name is.
+    beside: f32,
     /// How many notes the card has so far.
     notes: usize,
     /// The titles of its cards, where they stand, and how much of them is there.
@@ -295,7 +297,7 @@ struct Form<'a> {
 
 impl<'a> Form<'a> {
     fn new(ui: &'a Ui, (x, y, w): (f32, f32, f32), tab: Tab, how: How<'a>) -> Self {
-        Self { ui, x, w, y, first: true, how, tab, card: String::new(), goal: None, met: None, go: None, end: None, folds: Vec::new(), veil: None, notes: 0, parts: Vec::new(), glows: None }
+        Self { ui, x, w, y, first: true, how, tab, card: String::new(), goal: None, met: None, go: None, end: None, folds: Vec::new(), veil: None, beside: 0.0, notes: 0, parts: Vec::new(), glows: None }
     }
 
     /// The whole page is drawn, with what is more than rows.
@@ -440,10 +442,13 @@ impl<'a> Form<'a> {
         if self.goal.is_some_and(|g| g.0 == *card && g.1 == name) && glow > 0.01 {
             self.ui.paint.plate(Rect::new(self.x + 6.0, r.y + 4.0, self.w - 12.0, ROW - 8.0), 21.0, faded(self.ui.ink.accent, 0.4 * glow.min(1.0)));
         }
-        self.ui.paint.text(r, says, 17.0, Weight::Regular, Side::Left, self.ui.ink.text);
+        let long = self.ui.paint.width(says, 17.0, Weight::Regular);
+        let room = r.w - self.beside - self.after();
+        let size = if self.beside > 0.0 && long > room { 17.0 * room / long } else { 17.0 };
+        self.ui.paint.text(r, says, size, Weight::Regular, Side::Left, self.ui.ink.text);
         if !self.whole() {
             // Its name leads to its page.
-            let a = Rect { w: self.ui.paint.width(says, 17.0, Weight::Regular) + 34.0, ..r };
+            let a = Rect { w: self.ui.paint.width(says, size, Weight::Regular) + 34.0, ..r };
             let t = self.ui.touch(self.id(name).with(9usize), a);
             self.ui.paint.icon(point(a.right() - 14.0 + 3.0 * t.wash, a.center().y), Icon::Right, 12.0, if t.hover { self.ui.ink.accent } else { self.ui.ink.third }, 0.0);
             self.ui.hint(&t, "Show on its page", a);
@@ -571,10 +576,20 @@ impl<'a> Form<'a> {
         flipped
     }
 
+    /// The room between a name and what is chosen beside it.
+    fn after(&self) -> f32 {
+        if self.whole() { 22.0 } else { 40.0 }
+    }
+
     fn choice(&mut self, name: &str, items: &[&str], at: &mut usize) -> bool {
-        let Some(r) = self.row(name, &items.join(" ")) else { return false };
-        let step = items.iter().map(|i| self.ui.paint.width(i, 15.0, Weight::Bold) + 30.0).fold(92.0, f32::max);
-        let wide = (items.len() as f32 * step).min(r.w * 0.7);
+        let (n, word) = (items.len() as f32, items.iter().map(|i| self.ui.paint.width(i, 15.0, Weight::Bold)).fold(0.0, f32::max));
+        // Beside a long name its places are closer together. The name is smaller only where that is not enough.
+        let free = self.w - 40.0 - self.ui.paint.width(name, 17.0, Weight::Regular) - self.after();
+        let wide = free.min(n * (word + 30.0).max(92.0)).max(n * (word + 14.0)).min((self.w - 40.0) * 0.8);
+        self.beside = wide;
+        let row = self.row(name, &items.join(" "));
+        self.beside = 0.0;
+        let Some(r) = row else { return false };
         let picked = segmented(self.ui, self.id(name), Rect::new(r.right() - wide, r.center().y - 16.0, wide, 32.0), items, *at);
         *at = picked.unwrap_or(*at);
         picked.is_some()

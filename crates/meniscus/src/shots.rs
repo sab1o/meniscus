@@ -827,7 +827,23 @@ fn find(film: &mut Film) -> Result<()> {
         film.run(1.0)?;
         film.save(name)?;
     }
-    Ok(())
+    // Another kind of things is picked: the thumb goes there, and what was found makes room.
+    let r = film.scene.launcher.place().unwrap_or_default();
+    film.point(point(r.x + 24.0 + (r.w - 48.0) * 0.9, r.y + 24.0 + 52.0 + 22.0));
+    film.run(0.2)?;
+    film.press(true);
+    film.scene.frame(FRAME)?;
+    film.scene.ui.pointer.pressed = false;
+    film.run(0.05)?;
+    film.press(false);
+    for i in 0..12 {
+        film.scene.frame(FRAME)?;
+        film.scene.ui.pointer.released = false;
+        film.run(0.03)?;
+        film.save(&format!("scope-{i:02}"))?;
+    }
+    film.run(1.0)?;
+    film.save("scope-end")
 }
 
 /// The launcher: what its search answers and offers, and its measures at their ends.

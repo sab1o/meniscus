@@ -291,7 +291,7 @@ pub struct Scene {
     all: Rc<Vec<Entry>>,
     /// Bottom first: one can still be closing while the next one opens.
     pub(crate) panels: Vec<Panel<Open>>,
-    launcher: Launcher,
+    pub launcher: Launcher,
     pub runbox: RunBox,
     pub now: Now,
     pub desk: DeskMenu,

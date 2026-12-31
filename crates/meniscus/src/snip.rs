@@ -10,6 +10,7 @@ use render::{Device, Surface, style};
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 use ui::{Rect, Ui, point};
 use windows::Win32::Foundation::*;
@@ -121,6 +122,8 @@ struct Window {
     todo: Vec<Do>,
     /// Where the picture was kept.
     file: Option<String>,
+    /// It is not wanted: what is still being written goes as soon as it is there.
+    thrown: Arc<Mutex<bool>>,
     front: HWND,
     /// The picture is in its corner, and the rest of the screen is free.
     landed: bool,
@@ -232,6 +235,7 @@ fn run() -> Result<()> {
                 last: None,
                 todo: Vec::new(),
                 file: None,
+                thrown: Default::default(),
                 front,
                 landed: false,
                 active: false,
@@ -374,15 +378,25 @@ impl Window {
         if let Ok(shown) = self.page.ui.board.upload(cut.w, cut.h, &cut.premultiplied()) {
             self.page.taken(shown, r);
         }
-        let (send, to) = (self.send.clone(), self.hwnd.0 as isize);
+        let (send, to, thrown) = (self.send.clone(), self.hwnd.0 as isize, self.thrown.clone());
         let keep = WANTS.load(Relaxed) & 4 != 0;
         std::thread::spawn(move || {
             if let Some(file) = cut.hand_out(keep) {
-                let _ = send.send(Got::File(file));
-                tell(to);
+                let thrown = thrown.lock().unwrap_or_else(|e| e.into_inner());
+                if *thrown {
+                    throw(file);
+                } else {
+                    let _ = send.send(Got::File(file));
+                    tell(to);
+                }
             }
         });
     }
+}
+
+/// To the Recycle Bin.
+fn throw(file: String) {
+    fileops::run(fileops::File::Delete, vec![file]);
 }
 
 fn tell(to: isize) {
@@ -473,6 +487,16 @@ fn settle(hwnd: HWND) {
                 if let Some(file) = with(|w| w.file.clone()).flatten() {
                     crate::open::reveal(&file);
                 }
+            }
+            Do::Delete => {
+                with(|w| {
+                    let mut thrown = w.thrown.lock().unwrap_or_else(|e| e.into_inner());
+                    *thrown = true;
+                    let new = w.get.try_iter().find_map(|g| if let Got::File(f) = g { Some(f) } else { None });
+                    if let Some(file) = w.file.take().or(new) {
+                        throw(file);
+                    }
+                });
             }
             Do::Drag => {
                 if let Some(file) = with(|w| w.file.clone()).flatten() {
@@ -641,6 +665,17 @@ pub fn film(dev: &Device, dark: bool, (px, w, h): (Vec<u8>, u32, u32), save: &dy
     p.film_to(p.stands().center(), None);
     run(&mut p, 40)?;
     save("4-over", &p.ui)?;
+    // Its bin throws it away, and does nothing else.
+    let card = p.stands().grown(-26.0);
+    let bin = point(card.right() - 57.0, card.y + 21.0);
+    p.film_to(bin, None);
+    run(&mut p, 50)?;
+    save("4-bin", &p.ui)?;
+    p.film_to(bin, Some(true));
+    run(&mut p, 2)?;
+    p.film_to(bin, Some(false));
+    let act = run(&mut p, 2)?;
+    assert!(matches!(act[..], [Do::Delete]), "only thrown away");
     let mut p = make(Mode::Free)?;
     run(&mut p, 60)?;
     for i in 0..40 {

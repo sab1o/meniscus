@@ -45,6 +45,8 @@ pub enum Do {
     Read,
     Open,
     Show,
+    /// Taken by mistake: it goes to the Recycle Bin.
+    Delete,
     Drag,
 }
 
@@ -108,7 +110,7 @@ fn cut(r: Rect, to: Rect) -> Rect {
 /// As large as fits into the corner.
 fn small(r: Rect) -> (f32, f32) {
     let k = (250.0 / r.w.max(1.0)).min(170.0 / r.h.max(1.0)).min(1.0);
-    ((r.w * k).max(96.0), (r.h * k).max(64.0))
+    ((r.w * k).max(124.0), (r.h * k).max(64.0))
 }
 
 impl Page {
@@ -614,8 +616,8 @@ impl Page {
                     ui.paint.plate(Rect::new(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), round + g, [0.0, 0.0, 0.0, 0.017 * seen]);
                 }
                 // The small buttons on it come first: a press on them is not one on the picture.
-                let spots = [point(r.x + 21.0, r.y + 21.0), point(r.right() - 21.0, r.y + 21.0)].map(|at| Rect::around(at, 30.0, 30.0));
-                let small = [ui.touch(id("card-close"), spots[0]), ui.touch(id("card-show"), spots[1])];
+                let spots = [point(r.x + 21.0, r.y + 21.0), point(r.right() - 57.0, r.y + 21.0), point(r.right() - 21.0, r.y + 21.0)].map(|at| Rect::around(at, 30.0, 30.0));
+                let small = [ui.touch(id("card-close"), spots[0]), ui.touch(id("card-bin"), spots[1]), ui.touch(id("card-show"), spots[2])];
                 let t = ui.touch(id("card-open"), r);
                 let size = {
                     // SAFETY: a plain query.
@@ -637,13 +639,16 @@ impl Page {
                 ui.paint.ring(r.grown(-0.75), round, 1.5, [1.0, 1.0, 1.0, 0.75 * seen]);
                 if t.wash > 0.02 && !self.leaving {
                     let k = t.wash;
-                    for (i, (icon, says)) in [(Icon::Close, "Close"), (Icon::Folder, "Show in folder")].into_iter().enumerate() {
+                    for (i, (icon, says)) in [(Icon::Close, "Close"), (Icon::Trash, "Delete"), (Icon::Folder, "Show in folder")].into_iter().enumerate() {
                         ui::controls::bead(ui, &small[i], spots[i], icon, k);
                         ui.hint(&small[i], says, spots[i]);
                     }
-                    let [shut, show] = small.map(|t| t.clicked);
+                    let [shut, bin, show] = small.map(|t| t.clicked);
                     ui.paint.text(Rect::new(r.x, r.bottom() - 34.0, r.w, 28.0), "Click to edit", 13.5, Weight::Bold, Side::Middle, faded(WHITE, k));
                     if shut {
+                        self.leaving = true;
+                    } else if bin {
+                        self.act.push(Do::Delete);
                         self.leaving = true;
                     } else if show {
                         self.act.push(Do::Show);
