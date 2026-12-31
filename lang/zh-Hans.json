@@ -1464,8 +1464,6 @@
   "Reset icon": "重置图标",
   "Dock icon pack": "程序坞图标包",
   "Custom dock icons": "自定义程序坞图标",
-  "Custom split": "自定义分割",
-  "Gap": "间距",
   "Glass blur": "玻璃模糊",
   "Refraction": "折射",
   "Sharp": "清晰",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "要替换您的设置和固定的应用吗？请仅导入您信任的备份。",
   "This file can’t be used.": "无法使用此文件。",
   "Resumed at {0}": "从 {0} 继续播放",
-  "Chime when a clip is saved": "保存片段时播放提示音"
+  "Chime when a clip is saved": "保存片段时播放提示音",
+  "Width of the left window": "左侧窗口的宽度",
+  "Space between windows": "窗口间距",
+  "Seconds in the time": "时间显示秒"
 }

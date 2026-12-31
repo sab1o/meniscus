@@ -1464,8 +1464,6 @@
   "Reset icon": "चिन्ह रीसेट करा",
   "Dock icon pack": "डॉक चिन्हांचा संच",
   "Custom dock icons": "डॉकची स्वतःची चिन्हे",
-  "Custom split": "स्वतःची विभागणी",
-  "Gap": "अंतर",
   "Glass blur": "काचेचा धूसरपणा",
   "Refraction": "अपवर्तन",
   "Sharp": "स्पष्ट",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "तुमच्या सेटिंग्ज आणि पिन बदलायच्या का? फक्त विश्वासू बॅकअप आयात करा.",
   "This file can’t be used.": "ही फाइल वापरता येत नाही.",
   "Resumed at {0}": "{0} पासून पुढे सुरू",
-  "Chime when a clip is saved": "क्लिप जतन झाल्यावर आवाज"
+  "Chime when a clip is saved": "क्लिप जतन झाल्यावर आवाज",
+  "Width of the left window": "डाव्या विंडोची रुंदी",
+  "Space between windows": "विंडोंमधील अंतर",
+  "Seconds in the time": "वेळेत सेकंद"
 }

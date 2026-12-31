@@ -1464,8 +1464,6 @@
   "Reset icon": "重設圖示",
   "Dock icon pack": "Dock 圖示包",
   "Custom dock icons": "自訂 Dock 圖示",
-  "Custom split": "自訂分割",
-  "Gap": "間距",
   "Glass blur": "玻璃模糊",
   "Refraction": "折射",
   "Sharp": "清晰",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "要取代您的設定和釘選項目嗎？請只匯入您信任的備份。",
   "This file can’t be used.": "無法使用此檔案。",
   "Resumed at {0}": "將從 {0} 繼續播放",
-  "Chime when a clip is saved": "儲存片段時播放提示音"
+  "Chime when a clip is saved": "儲存片段時播放提示音",
+  "Width of the left window": "左側視窗的寬度",
+  "Space between windows": "視窗間距",
+  "Seconds in the time": "時間顯示秒"
 }

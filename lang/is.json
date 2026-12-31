@@ -1464,8 +1464,6 @@
   "Reset icon": "Endurstilla tákn",
   "Dock icon pack": "Táknapakki dokkunnar",
   "Custom dock icons": "Eigin tákn í dokku",
-  "Custom split": "Eigin skipting",
-  "Gap": "Bil",
   "Glass blur": "Móða glers",
   "Refraction": "Ljósbrot",
   "Sharp": "Skarpt",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Skipta út stillingunum þínum og festum forritum? Flyttu aðeins inn öryggisafrit sem þú treystir.",
   "This file can’t be used.": "Ekki er hægt að nota þessa skrá.",
   "Resumed at {0}": "Heldur áfram við {0}",
-  "Chime when a clip is saved": "Hljóð þegar klippa er vistuð"
+  "Chime when a clip is saved": "Hljóð þegar klippa er vistuð",
+  "Width of the left window": "Breidd vinstri glugga",
+  "Space between windows": "Bil milli glugga",
+  "Seconds in the time": "Sekúndur í tímanum"
 }

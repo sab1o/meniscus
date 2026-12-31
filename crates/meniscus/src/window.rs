@@ -1097,7 +1097,7 @@ fn reconcile_screens() {
                     let _ = ShowWindow(w.glass, SW_SHOWNOACTIVATE);
                 }
                 let _ = ShowWindow(w.hwnd, SW_SHOWNOACTIVATE);
-                SetTimer(Some(w.hwnd), CLOCK, shelldata::clock::ms_to_next_minute() as u32 + 50, None);
+                SetTimer(Some(w.hwnd), CLOCK, w.next(), None);
             }
             w.cover(false);
         });
@@ -2567,6 +2567,16 @@ fn input_lang() -> Option<[char; 2]> {
     }
 
     /// The dock is away while something fills this whole screen.
+    /// Whether seconds are to be seen on it.
+    fn counts(&self) -> bool {
+        !self.covered && !self.desktop_only && self.scene.counts()
+    }
+
+    /// When the clock is next looked at: at the next minute, or second where those are shown.
+    fn next(&self) -> u32 {
+        if self.counts() { shelldata::clock::ms_to_next_second() as u32 + 5 } else { shelldata::clock::ms_to_next_minute() as u32 + 50 }
+    }
+
     fn cover(&mut self, covered: bool) {
         // A panel that was just asked for is about to take the keys from what fills the screen.
         if covered && self.had.is_none() && self.scene.opened().is_some() {
@@ -2588,8 +2598,19 @@ fn input_lang() -> Option<[char; 2]> {
         }
         if !covered {
             self.rgn.clear();
+            self.sets_clock();
             self.again();
         }
+    }
+
+    /// The seconds begin to be shown, or no longer are.
+    fn sets_clock(&mut self) {
+        if self.scene.config.seconds {
+            self.scene.second();
+            self.scene.tick();
+        }
+        // SAFETY: a timer of our own window.
+        unsafe { SetTimer(Some(self.hwnd), CLOCK, self.next(), None) };
     }
 
     /// Off the screen, no release or leave of the pointer comes, and no frame: all that waits for
@@ -2824,6 +2845,7 @@ fn input_lang() -> Option<[char; 2]> {
         let shape = self.scene.config.shape;
         let looked = self.looks();
         self.scene.config = Config::load();
+        self.sets_clock();
         self.scene.config.pins = self.scene.config.pins.take().or(pins);
         if self.looks() != looked {
             self.look_or_not();
@@ -3515,7 +3537,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                         if !w.dock_only {
                             let _ = SetForegroundWindow(w.hwnd);
                         }
-                        SetTimer(Some(w.hwnd), CLOCK, shelldata::clock::ms_to_next_minute() as u32 + 50, None);
+                        SetTimer(Some(w.hwnd), CLOCK, w.next(), None);
                     });
                     if let Some(reserve) = reserve {
                         NATIVE_BARS.with(|slot| {
@@ -4250,13 +4272,21 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 });
             }
             WM_TIMER if wparam.0 == CLOCK => {
-                with(hwnd, |w| {
-                    if w.scene.tick() {
+                let minute = with(hwnd, |w| {
+                    let counts = w.counts();
+                    let minute = !counts || w.scene.second();
+                    if minute && w.scene.tick() || counts {
                         w.again();
                     }
-                    w.restock();
+                    if minute {
+                        w.restock();
+                    }
+                    SetTimer(Some(hwnd), CLOCK, w.next(), None);
+                    minute
                 });
-                SetTimer(Some(hwnd), CLOCK, shelldata::clock::ms_to_next_minute() as u32 + 50, None);
+                if minute != Some(true) {
+                    return LRESULT(0);
+                }
                 if with(hwnd, |w| w.dock_only) == Some(true) && hwnd.0 as isize == PRIMARY.load(Ordering::Relaxed) {
                     crate::update::tick();
                 }

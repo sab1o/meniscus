@@ -1,5 +1,16 @@
 # Changes
 
+## [1.1.1](https://github.com/sab1o/meniscus/releases/tag/v1.1.1), 30 December 2026
+
+An installed Meniscus updates to it by itself.
+
+- Videos in H.265 (HEVC), as many drones, phones and cameras film them, play on every PC whose graphics card can decode them, also in 10 bits: Windows' paid codec is not needed
+- The keyboard button in the dock opens Windows' touch keyboard, no longer the old accessibility one
+- The clock in the dock can show seconds, in Settings > Dock
+- How wide the left window gets when you snap two is a plain choice from 25% to 75%
+
+`Meniscus-Setup.exe`: 4,826,112 bytes, SHA-256 `f3d469841aa288d0a46ae76d3f8df779ac1d17fa8c2853a6602e7ab90e3c3267`
+
 ## [1.1.0](https://github.com/sab1o/meniscus/releases/tag/v1.1.0), 30 December 2026
 
 An installed Meniscus updates to it by itself.

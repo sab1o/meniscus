@@ -1464,8 +1464,6 @@
   "Reset icon": "Ponastavi ikono",
   "Dock icon pack": "Paket ikon doka",
   "Custom dock icons": "Lastne ikone doka",
-  "Custom split": "Lastna delitev",
-  "Gap": "Razmik",
   "Glass blur": "Zameglitev stekla",
   "Refraction": "Lom svetlobe",
   "Sharp": "Ostro",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Zamenjati vaše nastavitve in pripete aplikacije? Uvozite samo varnostno kopijo, ki ji zaupate.",
   "This file can’t be used.": "Te datoteke ni mogoče uporabiti.",
   "Resumed at {0}": "Nadaljuje se pri {0}",
-  "Chime when a clip is saved": "Zvok, ko je posnetek shranjen"
+  "Chime when a clip is saved": "Zvok, ko je posnetek shranjen",
+  "Width of the left window": "Širina levega okna",
+  "Space between windows": "Razmik med okni",
+  "Seconds in the time": "Sekunde v času"
 }

@@ -1464,8 +1464,6 @@
   "Reset icon": "Скинути піктограму",
   "Dock icon pack": "Набір піктограм док-панелі",
   "Custom dock icons": "Власні піктограми док-панелі",
-  "Custom split": "Власний поділ",
-  "Gap": "Відступ",
   "Glass blur": "Розмиття скла",
   "Refraction": "Заломлення",
   "Sharp": "Чітко",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Замінити ваші налаштування та закріплені програми? Імпортуйте лише копію, якій довіряєте.",
   "This file can’t be used.": "Цей файл не можна використати.",
   "Resumed at {0}": "Продовження з {0}",
-  "Chime when a clip is saved": "Звук після збереження кліпу"
+  "Chime when a clip is saved": "Звук після збереження кліпу",
+  "Width of the left window": "Ширина лівого вікна",
+  "Space between windows": "Відстань між вікнами",
+  "Seconds in the time": "Секунди в годиннику"
 }

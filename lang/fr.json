@@ -1464,8 +1464,6 @@
   "Reset icon": "Réinitialiser l’icône",
   "Dock icon pack": "Pack d’icônes du dock",
   "Custom dock icons": "Icônes personnalisées du dock",
-  "Custom split": "Partage personnalisé",
-  "Gap": "Espacement",
   "Glass blur": "Flou du verre",
   "Refraction": "Réfraction",
   "Sharp": "Net",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Remplacer vos paramètres et vos épingles ? N’importez qu’une sauvegarde de confiance.",
   "This file can’t be used.": "Ce fichier ne peut pas être utilisé.",
   "Resumed at {0}": "Reprend à {0}",
-  "Chime when a clip is saved": "Son à l’enregistrement d’un clip"
+  "Chime when a clip is saved": "Son à l’enregistrement d’un clip",
+  "Width of the left window": "Largeur de la fenêtre de gauche",
+  "Space between windows": "Espace entre les fenêtres",
+  "Seconds in the time": "Secondes dans l’heure"
 }

@@ -1464,8 +1464,6 @@
   "Reset icon": "আইকন রিসেট করুন",
   "Dock icon pack": "ডক আইকন প্যাক",
   "Custom dock icons": "নিজের ডক আইকন",
-  "Custom split": "নিজের বিভাজন",
-  "Gap": "ফাঁক",
   "Glass blur": "কাচের ঝাপসাভাব",
   "Refraction": "প্রতিসরণ",
   "Sharp": "স্পষ্ট",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "আপনার সেটিংস ও পিন বদলে দেবেন? শুধু বিশ্বাসযোগ্য ব্যাকআপ আমদানি করুন।",
   "This file can’t be used.": "এই ফাইলটি ব্যবহার করা যাবে না।",
   "Resumed at {0}": "{0} থেকে চলছে",
-  "Chime when a clip is saved": "ক্লিপ সংরক্ষিত হলে শব্দ"
+  "Chime when a clip is saved": "ক্লিপ সংরক্ষিত হলে শব্দ",
+  "Width of the left window": "বাম উইন্ডোর প্রস্থ",
+  "Space between windows": "উইন্ডোগুলির মধ্যে ফাঁক",
+  "Seconds in the time": "সময়ে সেকেন্ড"
 }

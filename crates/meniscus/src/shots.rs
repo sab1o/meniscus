@@ -481,7 +481,7 @@ fn fades(film: &mut Film) -> Result<()> {
     let dev = film.scene.ui.board.device().clone();
     let mut s = Settings::new(&dev, (980, 720), 1.0, dark, true)?;
     s.tab = Tab::Dock;
-    for (name, at) in [("switch", point(904.0, 594.0)), ("choice", point(798.0, 542.0)), ("window buttons", point(898.0, 40.0))] {
+    for (name, at) in [("switch", point(904.0, 414.0)), ("choice", point(798.0, 362.0)), ("window buttons", point(898.0, 40.0))] {
         s.ui.pointer = Default::default();
         for _ in 0..150 {
             s.frame(FRAME)?;
@@ -964,13 +964,13 @@ fn launch(film: &mut Film) -> Result<()> {
 }
 
 /// The dock in its other places.
-/// The dock in its other places.
 fn layouts(film: &mut Film) -> Result<()> {
     film.scene.config = Config { left: true, apart: true, size: 0, ..Config::default() };
     film.run(1.5)?;
     film.save("d-left-small")?;
-    film.scene.config = Config { apart: true, size: 2, ..Config::default() };
+    film.scene.config = Config { apart: true, size: 2, seconds: true, corner: [true; crate::config::CORNER.len()], ..Config::default() };
     film.run(1.5)?;
+    film.save("d-seconds")?;
     film.scene.toggle(Some(Open::Now));
     film.run(1.5)?;
     film.save("d-apart-large")?;

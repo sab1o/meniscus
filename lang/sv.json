@@ -1464,8 +1464,6 @@
   "Reset icon": "Återställ ikon",
   "Dock icon pack": "Ikonpaket för dockan",
   "Custom dock icons": "Egna dockikoner",
-  "Custom split": "Egen delning",
-  "Gap": "Mellanrum",
   "Glass blur": "Glasoskärpa",
   "Refraction": "Ljusbrytning",
   "Sharp": "Skarp",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Ersätta dina inställningar och fästa appar? Importera bara en säkerhetskopia du litar på.",
   "This file can’t be used.": "Det går inte att använda den här filen.",
   "Resumed at {0}": "Fortsätter vid {0}",
-  "Chime when a clip is saved": "Ljud när ett klipp sparas"
+  "Chime when a clip is saved": "Ljud när ett klipp sparas",
+  "Width of the left window": "Vänstra fönstrets bredd",
+  "Space between windows": "Avstånd mellan fönster",
+  "Seconds in the time": "Sekunder i klockslaget"
 }

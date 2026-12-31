@@ -1464,8 +1464,6 @@
   "Reset icon": "Lähtesta ikoon",
   "Dock icon pack": "Doki ikoonipakett",
   "Custom dock icons": "Kohandatud dokiikoonid",
-  "Custom split": "Kohandatud jaotus",
-  "Gap": "Vahe",
   "Glass blur": "Klaasi hägusus",
   "Refraction": "Valguse murdumine",
   "Sharp": "Terav",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Kas asendada teie sätted ja kinnitatud rakendused? Importige ainult varukoopia, mida usaldate.",
   "This file can’t be used.": "Seda faili ei saa kasutada.",
   "Resumed at {0}": "Jätkub kohast {0}",
-  "Chime when a clip is saved": "Heli klipi salvestamisel"
+  "Chime when a clip is saved": "Heli klipi salvestamisel",
+  "Width of the left window": "Vasaku akna laius",
+  "Space between windows": "Akende vahe",
+  "Seconds in the time": "Sekundid kellaajas"
 }

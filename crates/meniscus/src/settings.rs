@@ -1332,10 +1332,6 @@ impl Tab {
                 }
                 // Not shown while the dock stays, yet the search knows of them.
                 let stays = c.hides || !f.whole();
-                f.card("Window snapping", 2);
-                f.choice("Gap", &["None", "4", "8", "16"], &mut c.gutter);
-                f.slide("Custom split", ["25 / 75", "75 / 25"], &mut c.split);
-                f.note("Right-click a running app in the dock and choose Snap window.");
                 let bottom = c.edge == 0 || !f.whole();
                 f.card("Place", if stays { 6 } else { 3 } + if bottom { 3 } else { 0 });
                 f.choice("Screen edge", &["Bottom", "Left", "Right"], &mut c.edge);
@@ -1373,7 +1369,10 @@ impl Tab {
                 f.switch("Previews of open windows", &mut c.peek);
                 f.switch("Recycle Bin in the dock", &mut c.dock_bin);
                 f.note("Hold Shift and drag one app onto another to group them.");
-                f.card("Clock", 1);
+                f.card("Clock", if c.edge == 0 || !f.whole() { 2 } else { 1 });
+                if c.edge == 0 || !f.whole() {
+                    f.switch("Seconds in the time", &mut c.seconds);
+                }
                 f.switch("Date below the time", &mut c.date);
                 // As they stand there.
                 let row = config::CORNER_ROW.iter().filter(|i| pc.battery || **i != config::BATTERY);
@@ -1388,6 +1387,14 @@ impl Tab {
                     f.switch(config::PANEL[i], &mut c.panel[i]);
                 }
                 f.note("What you see when you click the clock. The date is always shown. The appearance buttons switch between light and dark.");
+                f.card("Window snapping", 2);
+                // Kept from a quarter to three quarters, as 0 to 100.
+                let mut at = [8, 33, 67, 92].iter().filter(|v| c.split >= **v).count();
+                if f.choice("Width of the left window", &["25%", "33%", "50%", "67%", "75%"], &mut at) {
+                    c.split = [0, 17, 50, 83, 100][at];
+                }
+                f.choice("Space between windows", &["None", "4", "8", "16"], &mut c.gutter);
+                f.note("Right-click a running app in the dock and choose Snap window.");
             }
             Tab::Launcher => {
                 f.card("Look", 5);

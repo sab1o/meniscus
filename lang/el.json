@@ -1464,8 +1464,6 @@
   "Reset icon": "Επαναφορά εικονιδίου",
   "Dock icon pack": "Πακέτο εικονιδίων Dock",
   "Custom dock icons": "Προσαρμοσμένα εικονίδια Dock",
-  "Custom split": "Προσαρμοσμένος διαχωρισμός",
-  "Gap": "Κενό",
   "Glass blur": "Θάμπωμα γυαλιού",
   "Refraction": "Διάθλαση",
   "Sharp": "Καθαρό",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Να αντικατασταθούν οι ρυθμίσεις και τα καρφιτσωμένα σας; Εισαγάγετε μόνο αντίγραφο που εμπιστεύεστε.",
   "This file can’t be used.": "Αυτό το αρχείο δεν μπορεί να χρησιμοποιηθεί.",
   "Resumed at {0}": "Συνεχίζει στο {0}",
-  "Chime when a clip is saved": "Ήχος όταν αποθηκεύεται κλιπ"
+  "Chime when a clip is saved": "Ήχος όταν αποθηκεύεται κλιπ",
+  "Width of the left window": "Πλάτος αριστερού παραθύρου",
+  "Space between windows": "Απόσταση μεταξύ παραθύρων",
+  "Seconds in the time": "Δευτερόλεπτα στην ώρα"
 }

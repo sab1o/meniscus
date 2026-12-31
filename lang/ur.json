@@ -1464,8 +1464,6 @@
   "Reset icon": "آئیکن ری سیٹ کریں",
   "Dock icon pack": "ڈاک کا آئیکن پیک",
   "Custom dock icons": "ڈاک کے اپنے آئیکن",
-  "Custom split": "اپنی تقسیم",
-  "Gap": "فاصلہ",
   "Glass blur": "شیشے کا دھندلاپن",
   "Refraction": "انعطاف",
   "Sharp": "واضح",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "کیا آپ کی ترتیبات اور پن بدل دیے جائیں؟ صرف وہی بیک اپ درآمد کریں جس پر آپ کو بھروسہ ہو۔",
   "This file can’t be used.": "یہ فائل استعمال نہیں ہو سکتی۔",
   "Resumed at {0}": "{0} سے جاری",
-  "Chime when a clip is saved": "کلپ محفوظ ہونے پر آواز"
+  "Chime when a clip is saved": "کلپ محفوظ ہونے پر آواز",
+  "Width of the left window": "بائیں ونڈو کی چوڑائی",
+  "Space between windows": "ونڈوز کے درمیان فاصلہ",
+  "Seconds in the time": "وقت میں سیکنڈ"
 }

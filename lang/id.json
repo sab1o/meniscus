@@ -1464,8 +1464,6 @@
   "Reset icon": "Atur ulang ikon",
   "Dock icon pack": "Paket ikon dock",
   "Custom dock icons": "Ikon dock khusus",
-  "Custom split": "Pembagian khusus",
-  "Gap": "Jarak",
   "Glass blur": "Keburaman kaca",
   "Refraction": "Pembiasan",
   "Sharp": "Tajam",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Ganti setelan dan sematan Anda? Impor hanya cadangan yang Anda percayai.",
   "This file can’t be used.": "File ini tidak dapat digunakan.",
   "Resumed at {0}": "Berlanjut di {0}",
-  "Chime when a clip is saved": "Bunyi saat klip disimpan"
+  "Chime when a clip is saved": "Bunyi saat klip disimpan",
+  "Width of the left window": "Lebar jendela kiri",
+  "Space between windows": "Jarak antarjendela",
+  "Seconds in the time": "Detik pada jam"
 }

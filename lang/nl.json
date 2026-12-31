@@ -1464,8 +1464,6 @@
   "Reset icon": "Pictogram herstellen",
   "Dock icon pack": "Pictogrampakket voor dock",
   "Custom dock icons": "Eigen dockpictogrammen",
-  "Custom split": "Eigen verdeling",
-  "Gap": "Tussenruimte",
   "Glass blur": "Glasvervaging",
   "Refraction": "Lichtbreking",
   "Sharp": "Scherp",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Je instellingen en vastgemaakte apps vervangen? Importeer alleen een back-up die je vertrouwt.",
   "This file can’t be used.": "Dit bestand kan niet worden gebruikt.",
   "Resumed at {0}": "Gaat verder op {0}",
-  "Chime when a clip is saved": "Geluid als een clip is opgeslagen"
+  "Chime when a clip is saved": "Geluid als een clip is opgeslagen",
+  "Width of the left window": "Breedte van het linkervenster",
+  "Space between windows": "Ruimte tussen vensters",
+  "Seconds in the time": "Seconden in de tijd"
 }

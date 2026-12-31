@@ -138,6 +138,7 @@ impl Engine {
                 let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
                 let news = News { tell, wake: Box::new(wake), shared: to };
                 if MFStartup(MF_VERSION, MFSTARTUP_LITE).is_ok() {
+                    super::hevc::ready(dev.card());
                     match Player::new(dev, start, back, &news) {
                         Ok(mut p) => {
                             p.run(&asked);

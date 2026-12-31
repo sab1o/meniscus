@@ -33,6 +33,7 @@ impl Preview {
             unsafe {
                 let com = CoInitializeEx(None, COINIT_MULTITHREADED).is_ok();
                 if MFStartup(MF_VERSION, MFSTARTUP_LITE).is_ok() {
+                    super::hevc::ready(dev.card());
                     let mut film: Option<IMFSourceReader> = None;
                     loop {
                         let mut at = match asked.recv_timeout(if film.is_some() { IDLE } else { Duration::MAX }) {

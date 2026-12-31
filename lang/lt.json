@@ -1464,8 +1464,6 @@
   "Reset icon": "Atkurti piktogramą",
   "Dock icon pack": "Doko piktogramų rinkinys",
   "Custom dock icons": "Savos doko piktogramos",
-  "Custom split": "Savas padalijimas",
-  "Gap": "Tarpas",
   "Glass blur": "Stiklo suliejimas",
   "Refraction": "Lūžis",
   "Sharp": "Ryšku",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Pakeisti jūsų nustatymus ir prisegtas programas? Importuokite tik kopiją, kuria pasitikite.",
   "This file can’t be used.": "Šio failo naudoti negalima.",
   "Resumed at {0}": "Tęsiama nuo {0}",
-  "Chime when a clip is saved": "Garsas išsaugojus klipą"
+  "Chime when a clip is saved": "Garsas išsaugojus klipą",
+  "Width of the left window": "Kairiojo lango plotis",
+  "Space between windows": "Tarpas tarp langų",
+  "Seconds in the time": "Sekundės laike"
 }

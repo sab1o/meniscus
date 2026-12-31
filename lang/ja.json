@@ -1464,8 +1464,6 @@
   "Reset icon": "アイコンをリセット",
   "Dock icon pack": "ドックのアイコン パック",
   "Custom dock icons": "ドックのカスタム アイコン",
-  "Custom split": "カスタム分割",
-  "Gap": "間隔",
   "Glass blur": "ガラスのぼかし",
   "Refraction": "屈折",
   "Sharp": "くっきり",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "設定とピン留めを置き換えますか? 信頼できるバックアップだけをインポートしてください。",
   "This file can’t be used.": "このファイルは使用できません。",
   "Resumed at {0}": "{0} から再開",
-  "Chime when a clip is saved": "クリップ保存時にチャイムを鳴らす"
+  "Chime when a clip is saved": "クリップ保存時にチャイムを鳴らす",
+  "Width of the left window": "左のウィンドウの幅",
+  "Space between windows": "ウィンドウの間隔",
+  "Seconds in the time": "時刻に秒を表示"
 }

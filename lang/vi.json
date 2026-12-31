@@ -1464,8 +1464,6 @@
   "Reset icon": "Đặt lại biểu tượng",
   "Dock icon pack": "Gói biểu tượng thanh dock",
   "Custom dock icons": "Biểu tượng dock tùy chỉnh",
-  "Custom split": "Chia tùy chỉnh",
-  "Gap": "Khoảng cách",
   "Glass blur": "Độ mờ kính",
   "Refraction": "Khúc xạ",
   "Sharp": "Sắc nét",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Thay thế cài đặt và mục đã ghim của bạn? Chỉ nhập bản sao lưu mà bạn tin tưởng.",
   "This file can’t be used.": "Không thể dùng tệp này.",
   "Resumed at {0}": "Tiếp tục tại {0}",
-  "Chime when a clip is saved": "Âm báo khi lưu đoạn phim"
+  "Chime when a clip is saved": "Âm báo khi lưu đoạn phim",
+  "Width of the left window": "Chiều rộng cửa sổ bên trái",
+  "Space between windows": "Khoảng cách giữa các cửa sổ",
+  "Seconds in the time": "Giây trong giờ"
 }

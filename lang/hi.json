@@ -1464,8 +1464,6 @@
   "Reset icon": "आइकन रीसेट करें",
   "Dock icon pack": "डॉक आइकन पैक",
   "Custom dock icons": "डॉक के अपने आइकन",
-  "Custom split": "अपना विभाजन",
-  "Gap": "अंतराल",
   "Glass blur": "ग्लास धुंधलापन",
   "Refraction": "अपवर्तन",
   "Sharp": "स्पष्ट",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "क्या अपनी सेटिंग्स और पिन बदल दें? केवल वही बैकअप आयात करें जिस पर आपको भरोसा हो।",
   "This file can’t be used.": "इस फ़ाइल का उपयोग नहीं किया जा सकता।",
   "Resumed at {0}": "{0} से आगे चलेगा",
-  "Chime when a clip is saved": "क्लिप सहेजे जाने पर ध्वनि"
+  "Chime when a clip is saved": "क्लिप सहेजे जाने पर ध्वनि",
+  "Width of the left window": "बाईं विंडो की चौड़ाई",
+  "Space between windows": "विंडो के बीच की जगह",
+  "Seconds in the time": "समय में सेकंड"
 }

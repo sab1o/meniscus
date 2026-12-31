@@ -1464,8 +1464,6 @@
   "Reset icon": "చిహ్నం రీసెట్ చేయి",
   "Dock icon pack": "డాక్ చిహ్నాల ప్యాక్",
   "Custom dock icons": "సొంత డాక్ చిహ్నాలు",
-  "Custom split": "సొంత విభజన",
-  "Gap": "ఖాళీ",
   "Glass blur": "గాజు మసక",
   "Refraction": "వక్రీభవనం",
   "Sharp": "స్పష్టం",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "మీ సెట్టింగ్‌లు, పిన్‌లను భర్తీ చేయాలా? మీరు నమ్మే బ్యాకప్‌ను మాత్రమే దిగుమతి చేయండి.",
   "This file can’t be used.": "ఈ ఫైల్‌ను ఉపయోగించలేరు.",
   "Resumed at {0}": "{0} నుండి కొనసాగుతుంది",
-  "Chime when a clip is saved": "క్లిప్ సేవ్ అయినప్పుడు శబ్దం"
+  "Chime when a clip is saved": "క్లిప్ సేవ్ అయినప్పుడు శబ్దం",
+  "Width of the left window": "ఎడమ విండో వెడల్పు",
+  "Space between windows": "విండోల మధ్య ఖాళీ",
+  "Seconds in the time": "సమయంలో సెకన్లు"
 }

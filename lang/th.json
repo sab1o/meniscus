@@ -1464,8 +1464,6 @@
   "Reset icon": "รีเซ็ตไอคอน",
   "Dock icon pack": "ชุดไอคอนของ Dock",
   "Custom dock icons": "ไอคอน Dock ที่กำหนดเอง",
-  "Custom split": "การแบ่งที่กำหนดเอง",
-  "Gap": "ระยะห่าง",
   "Glass blur": "ความเบลอของกระจก",
   "Refraction": "การหักเหแสง",
   "Sharp": "คมชัด",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "แทนที่การตั้งค่าและรายการที่ปักหมุดของคุณหรือไม่ นำเข้าเฉพาะข้อมูลสำรองที่คุณเชื่อถือเท่านั้น",
   "This file can’t be used.": "ไม่สามารถใช้ไฟล์นี้ได้",
   "Resumed at {0}": "เล่นต่อที่ {0}",
-  "Chime when a clip is saved": "เสียงเตือนเมื่อบันทึกคลิป"
+  "Chime when a clip is saved": "เสียงเตือนเมื่อบันทึกคลิป",
+  "Width of the left window": "ความกว้างของหน้าต่างซ้าย",
+  "Space between windows": "ระยะห่างระหว่างหน้าต่าง",
+  "Seconds in the time": "วินาทีในเวลา"
 }

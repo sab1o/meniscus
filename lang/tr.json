@@ -1464,8 +1464,6 @@
   "Reset icon": "Simgeyi sıfırla",
   "Dock icon pack": "Dock simge paketi",
   "Custom dock icons": "Özel dock simgeleri",
-  "Custom split": "Özel bölme",
-  "Gap": "Boşluk",
   "Glass blur": "Cam bulanıklığı",
   "Refraction": "Kırılma",
   "Sharp": "Keskin",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Ayarlarınız ve sabitledikleriniz değiştirilsin mi? Yalnızca güvendiğiniz bir yedeği içe aktarın.",
   "This file can’t be used.": "Bu dosya kullanılamıyor.",
   "Resumed at {0}": "{0} konumundan devam eder",
-  "Chime when a clip is saved": "Klip kaydedilince ses çal"
+  "Chime when a clip is saved": "Klip kaydedilince ses çal",
+  "Width of the left window": "Sol pencerenin genişliği",
+  "Space between windows": "Pencereler arası boşluk",
+  "Seconds in the time": "Saatte saniyeler"
 }

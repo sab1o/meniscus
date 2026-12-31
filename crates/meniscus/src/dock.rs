@@ -36,6 +36,8 @@ const PARTS: [(f32, f32, f32); 9] = [
 ];
 /// The room for the words of the clock, and from them to the end of the drop.
 const WORDS: f32 = 90.0;
+/// So much more with seconds.
+const SECONDS: f32 = 27.0;
 const AFTER: f32 = 22.0;
 /// From the end of the drop to the first picture, and to the last one where the clock is hidden.
 const FIRST: f32 = 19.0;
@@ -64,7 +66,7 @@ pub fn capacity(screen: Rect, c: &Config, state: &State) -> usize {
         let mut parts = shown(c, state);
         // Leave space for status indicators that come and go.
         for i in [MOON, LANG, BATTERY] { parts[i] = true; }
-        (screen.w - 2.0 * LIFT) / k - corner_parts(parts).1 - 2.0 * GAP - HEIGHT
+        (screen.w - 2.0 * LIFT) / k - corner_parts(parts, c).1 - 2.0 * GAP - HEIGHT
     };
     (((free - END * 2.0 - 3.0) / CELL).floor() as usize).max(3)
 }
@@ -104,7 +106,7 @@ impl Dock {
         let shown = shown(c, s);
         // With all of it off there is no corner.
         let some = shown.contains(&true);
-        let (parts, end) = corner_parts(shown);
+        let (parts, end) = corner_parts(shown, c);
         let head = if c.joined { CELL * k } else { 0.0 };
         let (wide, now_w) = ((CELL * apps as f32 + 2.0 * END) * k + head, if some { end * k } else { 0.0 });
         let beside = if c.apart || !some { 0.0 } else { gap + now_w };
@@ -267,8 +269,9 @@ fn whole(i: usize) -> f32 {
 }
 
 /// Where each thing of the corner goes when these are shown, and how wide its drop is then.
-fn corner_parts(shown: [bool; PARTS.len()]) -> (Parts, f32) {
-    let wide = |i: usize| if shown[i] { whole(i) } else { 0.0 };
+fn corner_parts(shown: [bool; PARTS.len()], c: &Config) -> (Parts, f32) {
+    let more = |i: usize| if i == TIME && c.seconds { SECONDS } else { 0.0 };
+    let wide = |i: usize| if shown[i] { whole(i) + more(i) } else { 0.0 };
     let first = shown.iter().position(|s| *s).unwrap_or(TIME);
     let last = shown.iter().rposition(|s| *s).unwrap_or(TIME);
     // The words alone have the same room on both sides. On whole pixels, where the pictures are sharp.
@@ -386,17 +389,50 @@ pub fn now_face(ui: &Ui, r: Rect, parts: &Parts, clock: &Clock, acts: [f32; 5]) 
     }
     if there(TIME) {
         let room = Rect::new(r.x + parts[TIME].0 * k, r.y, parts[TIME].1 * k, r.h);
-        let words = Rect::new(room.right() - (AFTER + WORDS) * k, y - if clock.date.is_empty() { 11.0 } else { 21.0 } * k, WORDS * k, 22.0 * k);
+        let long = WORDS + (parts[TIME].1 - whole(TIME)).max(0.0);
+        let words = Rect::new(room.right() - (AFTER + long) * k, y - if clock.date.is_empty() { 11.0 } else { 21.0 } * k, long * k, 22.0 * k);
         // Alone they stand in the middle of the drop.
         let beside: f32 = parts[..TIME].iter().map(|p| p.1).sum();
         let wide = ui.paint.width(clock.time, 16.0 * k, Weight::Bold).max(ui.paint.width(clock.date, 12.5 * k, Weight::Medium));
         let words = words.shifted(-(words.w - wide).max(0.0) / 2.0 * (1.0 - beside / PARTS[MOON].1).max(0.0), 0.0);
         let draw = || {
-            ui.paint.text(words, clock.time, 16.0 * k, Weight::Bold, Side::Right, faded(ui.ink.text, seen[TIME]));
+            let ink = faded(ui.ink.text, seen[TIME]);
+            if clock.counts { counts(ui, words, clock.time, 16.0 * k, ink) } else { ui.paint.text(words, clock.time, 16.0 * k, Weight::Bold, Side::Right, ink) }
             ui.paint.text(words.shifted(0.0, 20.0 * k), clock.date, 12.5 * k, Weight::Medium, Side::Right, faded(ui.ink.second, seen[TIME]));
         };
         // On their way they stay out of what stands beside them.
         if seen[TIME] < 1.0 { ui.paint.clipped(room, draw) } else { draw() }
+    }
+}
+
+/// A time that counts: each number has the same room, so that the others stand still.
+fn counts(ui: &Ui, r: Rect, time: &str, size: f32, ink: ui::ink::Rgba) {
+    let wide = |s: &str| ui.paint.width(s, size, Weight::Bold);
+    let digit = ('0'..='9').map(|c| wide(c.encode_utf8(&mut [0; 4]))).fold(0.0, f32::max);
+    let mut parts: Vec<&str> = Vec::new();
+    let mut from = 0;
+    for (i, c) in time.char_indices() {
+        if c.is_ascii_digit() {
+            if from < i {
+                parts.push(&time[from..i]);
+            }
+            parts.push(&time[i..i + 1]);
+            from = i + 1;
+        }
+    }
+    parts.push(&time[from..]);
+    let room = |p: &str| if p.len() == 1 && p.as_bytes()[0].is_ascii_digit() { digit } else { p.chars().filter(|c| c.is_whitespace()).count() as f32 * size * 0.26 + wide(p.trim()) };
+    let all: f32 = parts.iter().map(|p| room(p)).sum();
+    // In a region that writes more than there is room for, it is smaller.
+    if all > r.w {
+        return ui.paint.text(r, time, size * r.w / all, Weight::Bold, Side::Right, ink);
+    }
+    let mut x = r.right() - all;
+    for p in parts {
+        let w = room(p);
+        let side = if p.starts_with(char::is_whitespace) { Side::Right } else { Side::Middle };
+        ui.paint.text(Rect::new(x - 2.0, r.y, w + if side == Side::Right { 2.0 } else { 4.0 }, r.h), p.trim(), size, Weight::Bold, side, ink);
+        x += w;
     }
 }
 
@@ -416,6 +452,8 @@ pub struct Clock<'a> {
     /// The whole date, for the hint.
     pub long: &'a str,
     pub time: &'a str,
+    /// It has its seconds.
+    pub counts: bool,
     /// The tray is open.
     pub tray: bool,
     pub date: &'a str,
@@ -932,7 +970,7 @@ mod tests {
         (0..1u32 << 11).map(|n| {
             let on = |i: u32| n >> i & 1 == 1;
             let s = State { dnd: on(8), battery: on(9).then_some((82, false)), lang: on(10).then_some(['E', 'N']), ..State::default() };
-            (Config { corner: std::array::from_fn(|i| on(i as u32)), ..Config::default() }, s)
+            (Config { corner: std::array::from_fn(|i| on(i as u32)), seconds: n % 3 == 0, ..Config::default() }, s)
         })
     }
 
@@ -940,7 +978,7 @@ mod tests {
     fn the_corner_holds_what_is_shown_and_nothing_lies_on_another() {
         for (c, s) in corners() {
             let shown = shown(&c, &s);
-            let (parts, end) = corner_parts(shown);
+            let (parts, end) = corner_parts(shown, &c);
             if !shown.contains(&true) {
                 assert!(!Dock::place(SCREEN, 6, &c, &s).cornered());
                 continue;
@@ -948,7 +986,8 @@ mod tests {
             let (what, mut last) = (format!("{:?} {s:?}", c.corner), None);
             let mut first = 0.0;
             for i in (0..shown.len()).filter(|i| shown[*i]) {
-                let (l, r) = (parts[i].0 + PARTS[i].0, parts[i].0 + PARTS[i].0 + PARTS[i].1);
+                let more = if i == TIME && c.seconds { SECONDS } else { 0.0 };
+                let (l, r) = (parts[i].0 + PARTS[i].0, parts[i].0 + PARTS[i].0 + PARTS[i].1 + more);
                 match last {
                     None => first = l,
                     Some(last) => assert!(l - last >= 3.0, "{i} lies on the one before it: {what}"),

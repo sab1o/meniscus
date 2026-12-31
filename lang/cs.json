@@ -1464,8 +1464,6 @@
   "Reset icon": "Obnovit ikonu",
   "Dock icon pack": "Balíček ikon docku",
   "Custom dock icons": "Vlastní ikony docku",
-  "Custom split": "Vlastní rozdělení",
-  "Gap": "Mezera",
   "Glass blur": "Rozostření skla",
   "Refraction": "Lom světla",
   "Sharp": "Ostré",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Nahradit vaše nastavení a připnuté aplikace? Importujte jen zálohu, které věříte.",
   "This file can’t be used.": "Tento soubor nelze použít.",
   "Resumed at {0}": "Pokračuje od {0}",
-  "Chime when a clip is saved": "Zvuk po uložení klipu"
+  "Chime when a clip is saved": "Zvuk po uložení klipu",
+  "Width of the left window": "Šířka levého okna",
+  "Space between windows": "Mezera mezi okny",
+  "Seconds in the time": "Sekundy v čase"
 }

@@ -1464,8 +1464,6 @@
   "Reset icon": "איפוס סמל",
   "Dock icon pack": "חבילת סמלים לדוק",
   "Custom dock icons": "סמלים מותאמים בדוק",
-  "Custom split": "חלוקה מותאמת",
-  "Gap": "רווח",
   "Glass blur": "טשטוש זכוכית",
   "Refraction": "שבירת אור",
   "Sharp": "חד",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "להחליף את ההגדרות והאפליקציות המוצמדות? ייבאו רק גיבוי שאתם סומכים עליו.",
   "This file can’t be used.": "אי אפשר להשתמש בקובץ הזה.",
   "Resumed at {0}": "ממשיך ב-{0}",
-  "Chime when a clip is saved": "צליל כשקליפ נשמר"
+  "Chime when a clip is saved": "צליל כשקליפ נשמר",
+  "Width of the left window": "רוחב החלון השמאלי",
+  "Space between windows": "רווח בין חלונות",
+  "Seconds in the time": "שניות בשעה"
 }

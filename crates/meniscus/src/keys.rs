@@ -4,8 +4,10 @@
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, AtomicU64, Ordering::Relaxed};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::SystemInformation::GetTickCount;
+use windows::Win32::System::Com::{CLSCTX_INPROC_HANDLER, CLSCTX_LOCAL_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows_core::{HRESULT, IUnknown, IUnknown_Vtbl, interface};
 
 /// To the window given to [`listen`]; wParam is one of the numbers below.
 pub const WM_KEYS: u32 = WM_APP + 40;
@@ -243,21 +245,40 @@ fn mask() {
     unsafe { SendInput(&[key(KEYBD_EVENT_FLAGS(0)), key(KEYEVENTF_KEYUP)], size_of::<INPUT>() as i32) };
 }
 
-/// Let Windows toggle its accessibility keyboard. Mark the shortcut as ours so that
-/// the shell hook passes the Windows key through without opening Start.
+/// Windows' keyboard for touch, the one with the large keys: not the old one for accessibility.
+#[interface("37c994e7-432b-4834-a2f7-dce1f13b834b")]
+unsafe trait TouchKeyboard: IUnknown {
+    unsafe fn toggle(&self, over: HWND) -> HRESULT;
+}
+
+const TOUCH_KEYBOARD: windows_core::GUID = windows_core::GUID::from_u128(0x4ce576fa_83dc_4f88_951c_9d0782b4e376);
+
+/// Shows it, or has it go.
 pub fn on_screen_keyboard() {
-    // SAFETY: only sample the modifiers so a held key isn't released by our shortcut.
-    if [VK_SHIFT, VK_MENU, VK_CONTROL, VK_LWIN, VK_RWIN, VK_O].iter().any(|k| unsafe { GetAsyncKeyState(k.0.into()) } < 0) { return; }
-    let key = |vk, flags| INPUT {
-        r#type: INPUT_KEYBOARD,
-        Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, dwFlags: flags, dwExtraInfo: OURS, ..Default::default() } },
-    };
-    let chord = [
-        key(VK_LWIN, KEYEVENTF_EXTENDEDKEY), key(VK_LCONTROL, KEYBD_EVENT_FLAGS(0)), key(VK_O, KEYBD_EVENT_FLAGS(0)),
-        key(VK_O, KEYEVENTF_KEYUP), key(VK_LCONTROL, KEYEVENTF_KEYUP), key(VK_LWIN, KEYEVENTF_EXTENDEDKEY | KEYEVENTF_KEYUP),
-    ];
-    // SAFETY: all six complete input records are sent as one chord.
-    unsafe { SendInput(&chord, size_of::<INPUT>() as i32) };
+    std::thread::spawn(|| {
+        // SAFETY: COM of this short thread, let go once it was told.
+        let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
+        toggles();
+        if com {
+            // SAFETY: as above.
+            unsafe { CoUninitialize() };
+        }
+    });
+}
+
+fn toggles() -> bool {
+    // SAFETY: an object of Windows' own, by its own name.
+    let told = || unsafe { CoCreateInstance::<_, TouchKeyboard>(&TOUCH_KEYBOARD, None, CLSCTX_INPROC_HANDLER | CLSCTX_LOCAL_SERVER).and_then(|k| k.toggle(GetDesktopWindow()).ok()) }.is_ok();
+    if told() {
+        return true;
+    }
+    // What shows it does not run yet.
+    let there = std::env::var("CommonProgramFiles").unwrap_or_default() + r"\microsoft shared\ink\TabTip.exe";
+    let _ = start::sources::shell_execute(&there, None, None);
+    (0..20).any(|_| {
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        told()
+    })
 }
 
 /// Escape for the window in front, whichever it is.
@@ -647,5 +668,26 @@ mod tests {
         assert!(take_with(VK_F10, true, false) && take_with(VK_F10, false, false));
         assert!(!take_with(VK_F10, true, false) && !take_with(VK_F10, false, false));
         clips_with(0);
+    }
+
+    /// Shows the keyboard for a moment.
+    #[test]
+    #[ignore = "is seen"]
+    fn the_touch_keyboard_comes_and_goes() {
+        use windows::Win32::UI::Shell::{FrameworkInputPane, IFrameworkInputPane};
+        // SAFETY: COM of this thread, and plain questions.
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+            let pane: IFrameworkInputPane = CoCreateInstance(&FrameworkInputPane, None, windows::Win32::System::Com::CLSCTX_ALL).unwrap();
+            let high = || { let r = pane.Location().unwrap_or_default(); r.bottom - r.top };
+            let was = high();
+            assert!(toggles());
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let now = high();
+            assert!(toggles());
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            println!("{was} {now} {}", high());
+            assert!((was > 0) != (now > 0) && (high() > 0) == (was > 0));
+        }
     }
 }

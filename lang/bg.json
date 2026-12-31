@@ -1464,8 +1464,6 @@
   "Reset icon": "Нулирай иконата",
   "Dock icon pack": "Пакет икони за дока",
   "Custom dock icons": "Собствени икони в дока",
-  "Custom split": "Собствено разделяне",
-  "Gap": "Разстояние",
   "Glass blur": "Размиване на стъклото",
   "Refraction": "Пречупване",
   "Sharp": "Рязко",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Да се заменят ли настройките и закачените приложения? Импортирай само архив, на който имаш доверие.",
   "This file can’t be used.": "Този файл не може да се използва.",
   "Resumed at {0}": "Продължава от {0}",
-  "Chime when a clip is saved": "Звук при запазване на клип"
+  "Chime when a clip is saved": "Звук при запазване на клип",
+  "Width of the left window": "Ширина на левия прозорец",
+  "Space between windows": "Разстояние между прозорците",
+  "Seconds in the time": "Секунди в часовника"
 }

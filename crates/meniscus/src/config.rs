@@ -43,6 +43,7 @@ pub const SIDE: [&str; 6] = ["Home", "Cloud folders", "Linux", "Network", "Drive
 pub const CORNER: [&str; 8] = ["System tray", "Clipboard", "Network", "Sound", "Clock", "Battery", "Keyboard language", "On-Screen Keyboard"];
 pub const CORNER_ROW: [usize; CORNER.len()] = [0, 1, OSK, 2, 3, KEYBOARD, BATTERY, 4];
 /// The two that the clock's panel shows as well.
+pub const CLOCK: usize = 4;
 pub const BATTERY: usize = 5;
 pub const KEYBOARD: usize = 6;
 pub const OSK: usize = 7;
@@ -226,6 +227,8 @@ pub struct Config {
     /// The middle button closes an app instead of opening another window of it.
     pub closes: bool,
     pub date: bool,
+    /// The clock of the dock counts them.
+    pub seconds: bool,
     /// The dock stays in a screen that is shared: its glass shows the wallpaper, not what is behind it now.
     pub shared: bool,
     /// Icons of apps all have the same shape.
@@ -367,6 +370,7 @@ impl Default for Config {
             shrink: true,
             closes: false,
             date: true,
+            seconds: false,
             shared: false,
             shape: true,
             find_files: true,
@@ -559,6 +563,7 @@ impl Config {
             shrink: flag("dock_click_minimizes", d.shrink),
             closes: flag("dock_middle_closes", d.closes),
             date: flag("dock_date", d.date),
+            seconds: flag("dock_seconds", d.seconds),
             shared: flag("in_screen_shares", d.shared),
             shape: flag("icons_one_shape", d.shape),
             find_files: flag("search_files", d.find_files),
@@ -609,7 +614,7 @@ impl Config {
             "files_list": self.list, "files_sort": self.by, "files_descending": self.down, "files_facts": self.facts,
             "files_sizes_of_folders": self.weigh, "files_pane": self.pane, "viewer": self.viewer, "player": self.player, "files_enter_archives": self.enter, "files_start": self.first, "files_pins": self.places, "files_recent": self.recents, "default_apps": self.ours, "default_text": self.ours_text, "dialogs": self.dialogs, "message_boxes": self.boxes, "run_box": self.run_box, "emoji_panel": self.emoji, "tasks_ours": self.tasks, "tasks_columns": self.tasks_columns, "tasks_widths": self.tasks_widths, "tasks_mini": self.tasks_mini, "tasks_top": self.tasks_options.top, "tasks_start": self.tasks_options.start, "tasks_speed": self.tasks_options.speed, "tasks_tray": self.tasks_options.tray, "tasks_proc_cols": self.tasks_proc_cols, "tasks_proc_order": self.tasks_proc_order, "tasks_proc_widths": self.tasks_proc_widths, "tasks_service_cols": self.tasks_service_cols,
             "notepad_wrap": self.wrap, "notepad_size": self.letters, "accent": self.accent,
-            "dock_recycle_bin": self.dock_bin, "dock_hides": self.hides, "dock_everywhere": self.everywhere, "launcher_main_screen": self.launcher_main, "switcher_main_screen": self.switcher_main, "dock_click_minimizes": self.shrink, "dock_middle_closes": self.closes, "dock_date": self.date, "in_screen_shares": self.shared, "icons_one_shape": self.shape,
+            "dock_recycle_bin": self.dock_bin, "dock_hides": self.hides, "dock_everywhere": self.everywhere, "launcher_main_screen": self.launcher_main, "switcher_main_screen": self.switcher_main, "dock_click_minimizes": self.shrink, "dock_middle_closes": self.closes, "dock_date": self.date, "dock_seconds": self.seconds, "in_screen_shares": self.shared, "icons_one_shape": self.shape,
             "search_files": self.find_files, "search_settings": self.find_pages, "search_web": self.web, "launcher_recent_row": self.last,
             "launcher_size": self.extent, "launcher_icons": self.app_icons, "launcher_app_names": self.app_names, "launcher_rows": self.pin_rows,
             "launcher_all_apps": self.start_all, "launcher_most_used": self.most_used, "launcher_buttons": self.foot,

@@ -1464,8 +1464,6 @@
   "Reset icon": "Athshocraigh an deilbhín",
   "Dock icon pack": "Paca deilbhíní don duga",
   "Custom dock icons": "Deilbhíní saincheaptha duga",
-  "Custom split": "Roinnt shaincheaptha",
-  "Gap": "Bearna",
   "Glass blur": "Doiléire na gloine",
   "Refraction": "Athraonadh",
   "Sharp": "Géar",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "An bhfuil fonn ort do shocruithe agus do bhioráin a ionadú? Ná hiompórtáil ach cúltaca a bhfuil muinín agat as.",
   "This file can’t be used.": "Ní féidir an comhad seo a úsáid.",
   "Resumed at {0}": "Leanann sé ag {0}",
-  "Chime when a clip is saved": "Fuaim nuair a shábháiltear gearrthóg"
+  "Chime when a clip is saved": "Fuaim nuair a shábháiltear gearrthóg",
+  "Width of the left window": "Leithead na fuinneoige clé",
+  "Space between windows": "Spás idir fuinneoga",
+  "Seconds in the time": "Soicindí san am"
 }

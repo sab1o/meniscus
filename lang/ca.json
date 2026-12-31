@@ -1464,8 +1464,6 @@
   "Reset icon": "Restableix la icona",
   "Dock icon pack": "Paquet d’icones de l’acoblador",
   "Custom dock icons": "Icones pròpies de l’acoblador",
-  "Custom split": "Divisió personalitzada",
-  "Gap": "Separació",
   "Glass blur": "Desenfocament del vidre",
   "Refraction": "Refracció",
   "Sharp": "Nítid",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Vols substituir la configuració i les aplicacions fixades? Importa només una còpia de confiança.",
   "This file can’t be used.": "No es pot fer servir aquest fitxer.",
   "Resumed at {0}": "Continua a {0}",
-  "Chime when a clip is saved": "So quan es desa un clip"
+  "Chime when a clip is saved": "So quan es desa un clip",
+  "Width of the left window": "Amplada de la finestra esquerra",
+  "Space between windows": "Espai entre finestres",
+  "Seconds in the time": "Segons a l’hora"
 }

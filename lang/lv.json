@@ -1464,8 +1464,6 @@
   "Reset icon": "Atiestatīt ikonu",
   "Dock icon pack": "Doka ikonu komplekts",
   "Custom dock icons": "Pielāgotas doka ikonas",
-  "Custom split": "Pielāgots dalījums",
-  "Gap": "Atstarpe",
   "Glass blur": "Stikla izpludums",
   "Refraction": "Refrakcija",
   "Sharp": "Ass",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Vai aizstāt jūsu iestatījumus un piespraustās programmas? Importējiet tikai dublējumu, kuram uzticaties.",
   "This file can’t be used.": "Šo failu nevar izmantot.",
   "Resumed at {0}": "Turpinās no {0}",
-  "Chime when a clip is saved": "Skaņa, kad klips saglabāts"
+  "Chime when a clip is saved": "Skaņa, kad klips saglabāts",
+  "Width of the left window": "Kreisā loga platums",
+  "Space between windows": "Atstarpe starp logiem",
+  "Seconds in the time": "Sekundes laikā"
 }

@@ -1464,8 +1464,6 @@
   "Reset icon": "Ikon visszaállítása",
   "Dock icon pack": "Dokk ikoncsomagja",
   "Custom dock icons": "Egyéni dokkikonok",
-  "Custom split": "Egyéni felosztás",
-  "Gap": "Térköz",
   "Glass blur": "Üveg elmosása",
   "Refraction": "Fénytörés",
   "Sharp": "Éles",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Lecseréli a beállításait és a rögzített alkalmazásokat? Csak megbízható mentést importáljon.",
   "This file can’t be used.": "Ez a fájl nem használható.",
   "Resumed at {0}": "Folytatás innen: {0}",
-  "Chime when a clip is saved": "Hangjelzés klip mentésekor"
+  "Chime when a clip is saved": "Hangjelzés klip mentésekor",
+  "Width of the left window": "A bal oldali ablak szélessége",
+  "Space between windows": "Ablakok közötti távolság",
+  "Seconds in the time": "Másodpercek az időben"
 }

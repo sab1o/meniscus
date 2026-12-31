@@ -1464,8 +1464,6 @@
   "Reset icon": "Palauta kuvake",
   "Dock icon pack": "Telakan kuvakepaketti",
   "Custom dock icons": "Omat telakkakuvakkeet",
-  "Custom split": "Oma jako",
-  "Gap": "Väli",
   "Glass blur": "Lasin sumeus",
   "Refraction": "Valon taittuminen",
   "Sharp": "Terävä",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Korvataanko asetuksesi ja kiinnitetyt sovellukset? Tuo vain varmuuskopio, johon luotat.",
   "This file can’t be used.": "Tätä tiedostoa ei voi käyttää.",
   "Resumed at {0}": "Jatkuu kohdasta {0}",
-  "Chime when a clip is saved": "Äänimerkki, kun leike on tallennettu"
+  "Chime when a clip is saved": "Äänimerkki, kun leike on tallennettu",
+  "Width of the left window": "Vasemman ikkunan leveys",
+  "Space between windows": "Ikkunoiden väli",
+  "Seconds in the time": "Sekunnit kellonajassa"
 }

@@ -1464,8 +1464,6 @@
   "Reset icon": "சின்னத்தை மீட்டமை",
   "Dock icon pack": "டாக் சின்னத் தொகுப்பு",
   "Custom dock icons": "டாக்கின் சொந்தச் சின்னங்கள்",
-  "Custom split": "சொந்தப் பிரிப்பு",
-  "Gap": "இடைவெளி",
   "Glass blur": "கண்ணாடி மங்கல்",
   "Refraction": "ஒளிவிலகல்",
   "Sharp": "கூர்மை",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "உங்கள் அமைப்புகளையும் பின் செய்தவற்றையும் மாற்றவா? நீங்கள் நம்பும் காப்பை மட்டும் இறக்குமதி செய்யவும்.",
   "This file can’t be used.": "இந்தக் கோப்பைப் பயன்படுத்த முடியாது.",
   "Resumed at {0}": "{0} இலிருந்து தொடரும்",
-  "Chime when a clip is saved": "கிளிப் சேமிக்கப்பட்டதும் ஒலி"
+  "Chime when a clip is saved": "கிளிப் சேமிக்கப்பட்டதும் ஒலி",
+  "Width of the left window": "இடது சாளரத்தின் அகலம்",
+  "Space between windows": "சாளரங்களுக்கு இடையே இடைவெளி",
+  "Seconds in the time": "நேரத்தில் விநாடிகள்"
 }

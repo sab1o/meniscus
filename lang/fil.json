@@ -1464,8 +1464,6 @@
   "Reset icon": "I-reset ang icon",
   "Dock icon pack": "Icon pack ng dock",
   "Custom dock icons": "Sariling mga icon sa dock",
-  "Custom split": "Sariling hati",
-  "Gap": "Puwang",
   "Glass blur": "Labo ng salamin",
   "Refraction": "Repraksiyon",
   "Sharp": "Matalas",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Palitan ang iyong mga setting at pin? Mag-import lang ng backup na pinagkakatiwalaan mo.",
   "This file can’t be used.": "Hindi magagamit ang file na ito.",
   "Resumed at {0}": "Magpapatuloy sa {0}",
-  "Chime when a clip is saved": "Tunog kapag na-save ang clip"
+  "Chime when a clip is saved": "Tunog kapag na-save ang clip",
+  "Width of the left window": "Lapad ng kaliwang window",
+  "Space between windows": "Pagitan ng mga window",
+  "Seconds in the time": "Mga segundo sa oras"
 }

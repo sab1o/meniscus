@@ -1464,8 +1464,6 @@
   "Reset icon": "إعادة تعيين الأيقونة",
   "Dock icon pack": "حزمة أيقونات شريط التطبيقات",
   "Custom dock icons": "أيقونات مخصصة لشريط التطبيقات",
-  "Custom split": "تقسيم مخصص",
-  "Gap": "المسافة",
   "Glass blur": "ضبابية الزجاج",
   "Refraction": "الانكسار",
   "Sharp": "حاد",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "هل تريد استبدال إعداداتك وتطبيقاتك المثبتة؟ لا تستورد إلا نسخة احتياطية تثق بها.",
   "This file can’t be used.": "لا يمكن استخدام هذا الملف.",
   "Resumed at {0}": "يستمر عند {0}",
-  "Chime when a clip is saved": "نغمة عند حفظ مقطع"
+  "Chime when a clip is saved": "نغمة عند حفظ مقطع",
+  "Width of the left window": "عرض النافذة اليسرى",
+  "Space between windows": "المسافة بين النوافذ",
+  "Seconds in the time": "الثواني في الوقت"
 }

@@ -1464,8 +1464,6 @@
   "Reset icon": "아이콘 초기화",
   "Dock icon pack": "독 아이콘 팩",
   "Custom dock icons": "독 사용자 아이콘",
-  "Custom split": "사용자 분할",
-  "Gap": "간격",
   "Glass blur": "유리 흐림",
   "Refraction": "굴절",
   "Sharp": "선명하게",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "설정과 고정된 앱을 바꿀까요? 신뢰하는 백업만 가져오세요.",
   "This file can’t be used.": "이 파일은 사용할 수 없습니다.",
   "Resumed at {0}": "{0}부터 이어서 재생",
-  "Chime when a clip is saved": "클립 저장 시 알림음"
+  "Chime when a clip is saved": "클립 저장 시 알림음",
+  "Width of the left window": "왼쪽 창 너비",
+  "Space between windows": "창 사이 간격",
+  "Seconds in the time": "시간에 초 표시"
 }

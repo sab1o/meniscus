@@ -1464,8 +1464,6 @@
   "Reset icon": "Resetează pictograma",
   "Dock icon pack": "Pachet de pictograme pentru dock",
   "Custom dock icons": "Pictograme proprii în dock",
-  "Custom split": "Împărțire proprie",
-  "Gap": "Spațiu",
   "Glass blur": "Estomparea sticlei",
   "Refraction": "Refracție",
   "Sharp": "Clar",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Înlocuiești setările și aplicațiile fixate? Importă doar o copie de rezervă în care ai încredere.",
   "This file can’t be used.": "Acest fișier nu poate fi folosit.",
   "Resumed at {0}": "Continuă de la {0}",
-  "Chime when a clip is saved": "Sunet la salvarea unui clip"
+  "Chime when a clip is saved": "Sunet la salvarea unui clip",
+  "Width of the left window": "Lățimea ferestrei din stânga",
+  "Space between windows": "Spațiu între ferestre",
+  "Seconds in the time": "Secunde la oră"
 }

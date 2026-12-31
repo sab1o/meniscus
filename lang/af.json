@@ -1464,8 +1464,6 @@
   "Reset icon": "Stel ikoon terug",
   "Dock icon pack": "Ikoonpakket vir die dok",
   "Custom dock icons": "Eie dokikone",
-  "Custom split": "Eie verdeling",
-  "Gap": "Spasie",
   "Glass blur": "Glasvervaging",
   "Refraction": "Ligbreking",
   "Sharp": "Skerp",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Vervang jou instellings en vasgespelde toepassings? Voer net ’n rugsteun in wat jy vertrou.",
   "This file can’t be used.": "Hierdie lêer kan nie gebruik word nie.",
   "Resumed at {0}": "Gaan voort by {0}",
-  "Chime when a clip is saved": "Klank wanneer ’n snit gestoor is"
+  "Chime when a clip is saved": "Klank wanneer ’n snit gestoor is",
+  "Width of the left window": "Breedte van die linkervenster",
+  "Space between windows": "Spasie tussen vensters",
+  "Seconds in the time": "Sekondes in die tyd"
 }

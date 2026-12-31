@@ -1464,8 +1464,6 @@
   "Reset icon": "Vrati ikonu",
   "Dock icon pack": "Paket ikona trake",
   "Custom dock icons": "Vlastite ikone na traci",
-  "Custom split": "Vlastita podjela",
-  "Gap": "Razmak",
   "Glass blur": "Zamućenje stakla",
   "Refraction": "Lom svjetlosti",
   "Sharp": "Oštro",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Zamijeniti vaše postavke i prikvačene aplikacije? Uvezite samo sigurnosnu kopiju kojoj vjerujete.",
   "This file can’t be used.": "Ova se datoteka ne može koristiti.",
   "Resumed at {0}": "Nastavlja se u {0}",
-  "Chime when a clip is saved": "Zvuk kad je isječak spremljen"
+  "Chime when a clip is saved": "Zvuk kad je isječak spremljen",
+  "Width of the left window": "Širina lijevog prozora",
+  "Space between windows": "Razmak između prozora",
+  "Seconds in the time": "Sekunde u vremenu"
 }

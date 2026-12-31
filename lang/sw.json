@@ -1464,8 +1464,6 @@
   "Reset icon": "Weka upya aikoni",
   "Dock icon pack": "Kifurushi cha aikoni za gati",
   "Custom dock icons": "Aikoni zako za gati",
-  "Custom split": "Mgawanyo wako",
-  "Gap": "Nafasi",
   "Glass blur": "Ukungu wa kioo",
   "Refraction": "Mpindiko wa mwanga",
   "Sharp": "Kali",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Badilisha mipangilio yako na ulivyobandika? Leta tu nakala rudufu unayoiamini.",
   "This file can’t be used.": "Faili hii haiwezi kutumika.",
   "Resumed at {0}": "Itaendelea kutoka {0}",
-  "Chime when a clip is saved": "Mlio klipu inapohifadhiwa"
+  "Chime when a clip is saved": "Mlio klipu inapohifadhiwa",
+  "Width of the left window": "Upana wa dirisha la kushoto",
+  "Space between windows": "Nafasi kati ya madirisha",
+  "Seconds in the time": "Sekunde kwenye saa"
 }

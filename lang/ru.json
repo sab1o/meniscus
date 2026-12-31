@@ -1464,8 +1464,6 @@
   "Reset icon": "Сбросить значок",
   "Dock icon pack": "Набор значков для дока",
   "Custom dock icons": "Свои значки в доке",
-  "Custom split": "Своё деление",
-  "Gap": "Отступ",
   "Glass blur": "Размытие стекла",
   "Refraction": "Преломление",
   "Sharp": "Чётко",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Заменить ваши параметры и закреплённые приложения? Импортируйте только копию, которой доверяете.",
   "This file can’t be used.": "Этот файл нельзя использовать.",
   "Resumed at {0}": "Продолжится с {0}",
-  "Chime when a clip is saved": "Звук при сохранении клипа"
+  "Chime when a clip is saved": "Звук при сохранении клипа",
+  "Width of the left window": "Ширина левого окна",
+  "Space between windows": "Расстояние между окнами",
+  "Seconds in the time": "Секунды в часах"
 }

@@ -1464,8 +1464,6 @@
   "Reset icon": "Nulstil ikon",
   "Dock icon pack": "Ikonpakke til dock",
   "Custom dock icons": "Egne dockikoner",
-  "Custom split": "Egen opdeling",
-  "Gap": "Afstand",
   "Glass blur": "Glassløring",
   "Refraction": "Lysbrydning",
   "Sharp": "Skarp",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "Erstat dine indstillinger og fastgjorte apps? Importér kun en sikkerhedskopi, du stoler på.",
   "This file can’t be used.": "Denne fil kan ikke bruges.",
   "Resumed at {0}": "Fortsætter ved {0}",
-  "Chime when a clip is saved": "Lyd, når et klip er gemt"
+  "Chime when a clip is saved": "Lyd, når et klip er gemt",
+  "Width of the left window": "Bredde på venstre vindue",
+  "Space between windows": "Afstand mellem vinduer",
+  "Seconds in the time": "Sekunder i klokkeslættet"
 }

@@ -329,6 +329,8 @@ pub struct Scene {
     pub asked: Vec<Asked>,
     /// The time, the short date, the day, the date.
     clock: [String; 5],
+    /// The time with its seconds.
+    exact: String,
     /// Live taskbar overlay: transparent outside the dock and its open panels.
     pub dock_only: bool,
     /// Custom desktop layer behind all normal apps (wallpaper, icons, selection box, desktop menu).
@@ -435,6 +437,7 @@ impl Scene {
             state: State::default(),
             asked: Vec::new(),
             clock: clock(),
+            exact: shelldata::clock::exact(),
             dock_only: false,
             desktop_only: false,
             desktop_icons: true,
@@ -1006,6 +1009,17 @@ impl Scene {
             (app.running, app.active) = now;
         }
         new
+    }
+
+    /// Whether the dock shows a time that changes with every second.
+    pub fn counts(&self) -> bool {
+        self.config.seconds && self.config.edge == 0 && self.config.corner[crate::config::CLOCK]
+    }
+
+    /// The second changed. Whether it is a new minute too.
+    pub fn second(&mut self) -> bool {
+        self.exact = shelldata::clock::exact();
+        shelldata::clock::now().0 != self.clock[0]
     }
 
     /// The minute changed. True when something shown is different.
@@ -2622,7 +2636,7 @@ impl Scene {
             }
         };
         self.ui.covered.set(top);
-        let clock = Clock { long: &self.clock[4], time: &self.clock[0], date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: self.opened() == Some(Open::Tray) };
+        let clock = Clock { long: &self.clock[4], time: if self.config.seconds { &self.exact } else { &self.clock[0] }, counts: self.config.seconds, date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: self.opened() == Some(Open::Tray) };
         let away: Vec<Open> = self.panels.iter().map(|p| p.what).collect();
         lap("under");
         let did = if self.desktop_only {
@@ -2915,7 +2929,7 @@ impl Scene {
                 }
                 Open::Launcher | Open::Tools | Open::Run => dock::launcher_face(&self.ui, r, Touch::default()),
                 Open::Now if self.config.edge != 0 => self.ui.paint.text(r, &self.clock[0], 13.0, ui::Weight::Medium, ui::Side::Middle, self.ui.ink.text),
-                Open::Now => dock::now_face(&self.ui, r, &self.dock().parts, &Clock { long: &self.clock[4], time: &self.clock[0], date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: false }, [0.0; 5]),
+                Open::Now => dock::now_face(&self.ui, r, &self.dock().parts, &Clock { long: &self.clock[4], time: if self.config.seconds { &self.exact } else { &self.clock[0] }, counts: self.config.seconds, date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: false }, [0.0; 5]),
                 Open::Menu(i) => {
                     if let Some(app) = self.docked.get(i) {
                         dock::app_face(&self.ui, r, app);

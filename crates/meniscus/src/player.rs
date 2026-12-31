@@ -3,6 +3,7 @@
 mod engine;
 #[cfg(test)]
 mod films;
+mod hevc;
 mod kept;
 mod keys;
 mod layout;

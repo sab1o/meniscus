@@ -1464,8 +1464,6 @@
 {"text":"Reset icon","where":"crates/meniscus/src/menu.rs"},
 {"text":"Dock icon pack","where":"crates/meniscus/src/settings.rs"},
 {"text":"Custom dock icons","where":"crates/meniscus/src/settings.rs"},
-{"text":"Custom split","where":"crates/meniscus/src/settings.rs"},
-{"text":"Gap","where":"crates/meniscus/src/settings.rs","note":"between windows that are snapped beside each other"},
 {"text":"Glass blur","where":"crates/meniscus/src/settings.rs"},
 {"text":"Refraction","where":"crates/meniscus/src/settings.rs"},
 {"text":"Sharp","where":"crates/meniscus/src/settings.rs","note":"end of the glass blur slider"},
@@ -1491,5 +1489,8 @@
 {"text":"Ungroup","where":"crates/meniscus/src/menu.rs"},
 {"text":"Replace your settings and pins? Only import a backup you trust.","where":"crates/meniscus/src/preferences.rs"},
 {"text":"This file can’t be used.","where":"crates/meniscus/src/preferences.rs"},
-{"text":"Chime when a clip is saved","where":"crates/meniscus/src/settings.rs"}
+{"text":"Chime when a clip is saved","where":"crates/meniscus/src/settings.rs"},
+{"text":"Width of the left window","where":"crates/meniscus/src/settings.rs"},
+{"text":"Space between windows","where":"crates/meniscus/src/settings.rs"},
+{"text":"Seconds in the time","where":"crates/meniscus/src/settings.rs"}
 ]

@@ -1464,8 +1464,6 @@
   "Reset icon": "بازنشانی نماد",
   "Dock icon pack": "بسته نماد داک",
   "Custom dock icons": "نمادهای سفارشی داک",
-  "Custom split": "تقسیم سفارشی",
-  "Gap": "فاصله",
   "Glass blur": "تاری شیشه",
   "Refraction": "شکست نور",
   "Sharp": "واضح",
@@ -1492,5 +1490,8 @@
   "Replace your settings and pins? Only import a backup you trust.": "تنظیمات و موارد سنجاق‌شده شما جایگزین شوند؟ فقط پشتیبانی را وارد کنید که به آن اعتماد دارید.",
   "This file can’t be used.": "نمی‌توان از این فایل استفاده کرد.",
   "Resumed at {0}": "ادامه از {0}",
-  "Chime when a clip is saved": "صدا هنگام ذخیره کلیپ"
+  "Chime when a clip is saved": "صدا هنگام ذخیره کلیپ",
+  "Width of the left window": "پهنای پنجرهٔ چپ",
+  "Space between windows": "فاصلهٔ بین پنجره‌ها",
+  "Seconds in the time": "ثانیه در ساعت"
 }
