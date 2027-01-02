@@ -7,7 +7,7 @@ use super::bin::{self, BIN};
 use super::eject;
 use super::first;
 use super::{beyond, sizes};
-use super::folder::{self, Drive, Faces, Got, HOME, Post, Row, Watch};
+use super::folder::{self, Drive, Faces, Got, HOME, Post, RECENT, Row, Watch, gathered};
 use super::line::{self, Goes, Line};
 use super::look::{self, Seen};
 use super::within;
@@ -38,13 +38,12 @@ use ui::controls::bar;
 use ui::ink::{Ink, faded};
 use ui::list::{List, act, choice};
 use ui::popup::Popup;
-use ui::{apart, Icon, Point, Rect, Side, Ui, Weight, id, point};
+use ui::{apart, Icon, Point, Rect, Side, Ui, Weight, edge, id, point, side};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows_core::Result;
 
 pub const SIDE: f32 = 228.0;
 /// One of the rows at the foot of the sidebar, and the one that is no place.
-const FOOT: f32 = 44.0;
 const SETTINGS: &str = "meniscus:settings";
 pub const TOP: f32 = 112.0;
 /// The buttons and the path, below the tabs.
@@ -365,6 +364,9 @@ pub fn title(path: &str) -> String {
     if path == HOME {
         return "Home".into();
     }
+    if path == RECENT {
+        return "Recent".into();
+    }
     if path == BIN {
         return "Recycle Bin".into();
     }
@@ -380,8 +382,8 @@ pub fn title(path: &str) -> String {
 
 /// How a folder was shown last, or as Settings say.
 pub fn view(path: &str, conf: &Config) -> views::View {
-    // The bin starts with what was thrown away last.
-    let bin = path == BIN;
+    // These start with what was thrown away or opened last.
+    let bin = path == BIN || path == RECENT;
     views::of(path).unwrap_or(views::View { list: conf.list, by: usize::from(bin), down: bin })
 }
 
@@ -394,8 +396,8 @@ pub fn nearest<'a>(all: impl Iterator<Item = &'a str>, path: &str) -> Option<usi
 /// The way to a folder: paths and names.
 pub fn steps(path: &str) -> Vec<(String, String)> {
     let mut steps = vec![(HOME.to_string(), "Home".to_string())];
-    if path == BIN {
-        steps.push((path.into(), title(BIN)));
+    if path == BIN || path == RECENT {
+        steps.push((path.into(), title(path)));
     } else if path == beyond::NET || path.starts_with(r"\\") {
         let mut all: Vec<String> = std::iter::successors(Some(path.to_string()), |p| parent(p)).take_while(|p| p != HOME).collect();
         all.reverse();
@@ -610,7 +612,7 @@ fn parent(path: &str) -> Option<String> {
     if path == HOME {
         return None;
     }
-    if path == BIN || path == beyond::NET {
+    if path == BIN || path == RECENT || path == beyond::NET {
         return Some(HOME.into());
     }
     // What a computer shares lies in it, and it in the network.
@@ -628,6 +630,7 @@ impl Files {
     pub fn new(dev: &Device, size: (u32, u32), scale: f32, dark: bool, to: isize, path: &str, select: Option<String>, ahead: folder::Ahead) -> Result<Self> {
         let mut ui = Ui::new(dev, size, scale, dark)?;
         ui.ink = Ink::page(dark);
+        crate::ground::lay(&ui);
         let conf = Config::load();
         let (send, get) = channel();
         let post = Post { to, send };
@@ -728,6 +731,7 @@ impl Files {
         TIDIED.call_once(|| {
             let _ = std::thread::spawn(inside::tidy);
         });
+        side::fold(&out.ui, out.conf.side_away, true);
         out.settle();
         out.ahead(ahead);
         Ok(out)
@@ -965,7 +969,7 @@ impl Files {
     fn set_pins(&mut self, pins: Option<Vec<String>>) {
         self.places = folder::pins(pins.as_deref());
         self.set(|c| c.places = pins);
-        if self.path() == HOME {
+        if gathered(&self.path()) {
             self.changed();
         }
     }
@@ -1266,7 +1270,7 @@ impl Files {
     /// Whether the folders on show get their sizes.
     fn counts(&self) -> bool {
         let path = self.path();
-        self.conf.weigh && self.query.is_empty() && self.archive.is_none() && path != HOME && path != BIN && !path.starts_with(r"\\")
+        self.conf.weigh && self.query.is_empty() && self.archive.is_none() && !gathered(&path) && path != BIN && !path.starts_with(r"\\")
     }
 
     /// Sorts the rows and picks out those the search is about.
@@ -1309,7 +1313,7 @@ impl Files {
             // What was found for the words before stays until the first of these is there.
             (self.stale, self.looking) = (true, true);
             within::search(path, words, flag("Hidden"), turn, self.turn.clone(), self.post.clone());
-        } else if path != BIN {
+        } else if path != BIN && path != RECENT {
             folder::search(path, words, flag("Hidden"), turn, self.turn.clone(), self.post.clone());
         }
     }
@@ -1321,7 +1325,7 @@ impl Files {
 
     fn searches_inside(&self) -> bool {
         let path = self.path();
-        self.archive.is_none() && path != BIN && path != beyond::NET
+        self.archive.is_none() && path != BIN && path != RECENT && path != beyond::NET
     }
 
     /// Tiles, unless there is a line to be read beside each name.
@@ -1437,7 +1441,7 @@ impl Files {
         let Some(at) = self.ui.pointer.at else { return };
         if let Some(i) = self.strip.at.iter().position(|r| inside(*r, at)) {
             self.close_tab(i);
-        } else if at.x > SIDE && at.y > self.top() {
+        } else if at.x > self.side_end() && at.y > self.top() {
             let bin = self.path() == BIN;
             let enter = self.conf.enter;
             let row = (0..self.shown.len()).find(|i| inside(self.place(*i), at)).and_then(|i| self.row(i)).filter(|r| opens_in_tab(bin, r.dir, r.ext(), enter));
@@ -1450,7 +1454,7 @@ impl Files {
     }
 
     fn name(&mut self) {
-        if self.chosen.len() > 1 && self.path() != BIN && self.path() != HOME && self.archive.is_none() {
+        if self.chosen.len() > 1 && self.path() != BIN && !gathered(&self.path()) && self.archive.is_none() {
             return self.batch_rename();
         }
         if let Some(r) = self.cursor.and_then(|i| self.row(i)).filter(|r| r.ext() != "drive" && self.path() != BIN && self.chosen.contains(r.path())) {
@@ -1505,7 +1509,7 @@ impl Files {
     /// A new folder, or an empty text file, that asks for its name.
     fn make(&mut self, text: bool) {
         let path = self.path();
-        if path == HOME || !self.changeable() {
+        if gathered(&path) || !self.changeable() {
             return;
         }
         let name = (1..)
@@ -1670,10 +1674,10 @@ impl Files {
             }
             Pick::Admin => fileops::run(File::Administrator, picked),
             Pick::Properties => fileops::run(File::Properties, if picked.is_empty() { vec![self.path()] } else { picked }),
-            Pick::Paste if self.path() != HOME && self.changeable() => fileops::run(File::Paste(self.path()), Vec::new()),
+            Pick::Paste if !gathered(&self.path()) && self.changeable() => fileops::run(File::Paste(self.path()), Vec::new()),
             Pick::Paste => {}
             // What lies in several folders, as on Home, is shown where it was made.
-            Pick::Zip(how) => zip::run(picked, how, self.post.clone(), self.path() == HOME),
+            Pick::Zip(how) => zip::run(picked, how, self.post.clone(), gathered(&self.path())),
             Pick::More => {
                 let floor = self.ui.board.bounds().h - 12.0;
                 self.extra.begin(&self.ui, self.asks, at, self.ui.clicked.get(), "Show more options", floor);
@@ -1765,7 +1769,9 @@ impl Files {
             };
             return self.menu_of(spot(at), rows);
         }
+        // On Home are the user's folders, in no folder of the disk nothing is made.
         let real = self.path() != HOME;
+        let makes = !gathered(&self.path());
         let zipped = self.archive.is_some();
         let writes = self.archive.as_ref().is_none_or(|a| inside::writable(&a.0));
         let turns = all.iter().all(|r| super::picture::can_rotate_ext(r.ext()));
@@ -1805,7 +1811,7 @@ impl Files {
                         some(file && !zipped && matches!(first.ext(), "exe" | "bat" | "cmd" | "msi"), Icon::Person, "Run as administrator", Pick::Admin),
                         some(eject, Icon::Eject, "Eject", Pick::Eject),
                         some(one && !drive, Icon::Reveal, "Quick look", Pick::Look).map(|a| a.keys("Space")),
-                        some(file && !zipped && (!real || !self.query.is_empty()), Icon::Folder, "Show in its folder", Pick::Reveal),
+                        some(file && !zipped && (!makes || !self.query.is_empty()), Icon::Folder, "Show in its folder", Pick::Reveal),
                     ]
                     .into_iter()
                     .flatten(),
@@ -1814,7 +1820,7 @@ impl Files {
                     [
                         pack,
                         some(all_pics, Icon::Sun, "Picture", Pick::Picture).map(|a| a.more()),
-                        some(real && writes && !zipped && !drive, Icon::Folder, "New folder with these", Pick::NewWith),
+                        some(makes && writes && !zipped && !drive, Icon::Folder, "New folder with these", Pick::NewWith),
                         some(one && first.dir && !zipped, Icon::Keyboard, "Open in Terminal", Pick::Terminal),
                         some(true, Icon::Link, "Copy as path", Pick::Path).map(|a| a.keys("Ctrl+Shift+C")),
                         some(!drive, Icon::Letters, "Copy name", Pick::Names),
@@ -1830,20 +1836,20 @@ impl Files {
                 )
                 .and(some(real, Icon::Trash, "Delete", Pick::Delete).map(|a| a.on(writes).keys("Del")))
         } else {
-            let here = real && !zipped;
+            let here = makes && !zipped;
             let pinned = self.pinned(&self.path());
             let undo = fileops::undoes();
             // "Undo delete" is too much for so small a place.
             let back = undo.and_then(|u| u.split(' ').next()).unwrap_or("Undo");
             List::new([
-                act(Icon::Clipboard, "Paste", Pick::Paste).on(real && writes && fileops::ready()),
+                act(Icon::Clipboard, "Paste", Pick::Paste).on(makes && writes && fileops::ready()),
                 act(Icon::Undo, back, Pick::Undo).on(undo.is_some()),
                 act(Icon::Refresh, "Refresh", Pick::Refresh),
             ])
-            .and([act(Icon::Folder, "New folder", Pick::New).on(real && writes).keys("Ctrl+Shift+N"), act(Icon::List, "New text file", Pick::NewText).on(here)])
+            .and([act(Icon::Folder, "New folder", Pick::New).on(makes && writes).keys("Ctrl+Shift+N"), act(Icon::List, "New text file", Pick::NewText).on(here)])
             .and([
                 act(Icon::Keyboard, "Open in Terminal", Pick::Terminal).on(here),
-                act(Icon::Link, "Copy as path", Pick::Path).on(real),
+                act(Icon::Link, "Copy as path", Pick::Path).on(makes),
                 act(Icon::Pin, if pinned { "Unpin this folder" } else { "Pin this folder" }, if pinned { Pick::Unpin } else { Pick::Pin }).on(here),
             ])
             .and([act(Icon::Gear, "Properties", Pick::Properties).on(here), act(Icon::Dots, "Show more options", Pick::More).on(here).more()])
@@ -1886,7 +1892,7 @@ impl Files {
         // At its edges the page moves along.
         let b = self.ui.board.bounds();
         let by = (self.top() + 24.0 - at.y).max(0.0) - (at.y - b.h + 40.0).max(0.0);
-        if at.x > SIDE && by != 0.0 && at.y > ROW {
+        if at.x > self.side_end() && by != 0.0 && at.y > ROW {
             self.tabs[self.now].scroll -= by * 0.6;
         }
         self.aimed = self.aim(files);
@@ -1909,17 +1915,17 @@ impl Files {
         let side = self.spots.iter().find(|s| inside(s.0, at)).map(|s| s.1.clone());
         let tab = self.strip.at.iter().position(|r| inside(*r, at));
         // Between two things of the sidebar it is pinned there.
-        if at.x < SIDE && !files.is_empty() && self.archive.is_none() {
+        if at.x < self.side_end() && !files.is_empty() && self.archive.is_none() {
             let n = self.places.len();
             let edge = (0..=n).find(|i| (self.pin_line(*i) - at.y).abs() < 9.0);
             if let Some(i) = edge {
                 return Some(format!("{}{i}", super::PIN));
             }
         }
-        if at.x >= SIDE && self.mate_rect().is_some_and(|r| inside(r, at)) {
+        if at.x >= self.side_end() && self.mate_rect().is_some_and(|r| inside(r, at)) {
             return self.mate_aim(at, files);
         }
-        let into = if at.x < SIDE {
+        let into = if at.x < self.side_end() {
             side?
         } else if let Some(i) = tab {
             self.tabs[i].path.clone()
@@ -1935,7 +1941,7 @@ impl Files {
         }
         let there = |f: &String| std::path::Path::new(f).parent().is_some_and(|p| p.to_string_lossy().trim_end_matches('\\').eq_ignore_ascii_case(into.trim_end_matches('\\')));
         let within = |f: &String| into.to_lowercase().starts_with(&(f.to_lowercase() + "\\")) || into.eq_ignore_ascii_case(f);
-        (into != HOME && !files.is_empty() && !files.iter().any(within) && !files.iter().all(there)).then_some(into)
+        (!gathered(&into) && !files.is_empty() && !files.iter().any(within) && !files.iter().all(there)).then_some(into)
     }
 
     // ---- a look inside
@@ -2265,7 +2271,7 @@ impl Files {
             VK_PRIOR => self.walk(-cols * 5),
             VK_NEXT => self.walk(cols * 5),
             VK_RETURN if alt => {
-                if self.path() != HOME && self.path() != BIN {
+                if !gathered(&self.path()) && self.path() != BIN {
                     self.act(Pick::Properties);
                 }
             }
@@ -2292,7 +2298,7 @@ impl Files {
             VK_ESCAPE if !self.query.is_empty() => self.end_search(),
             VK_ESCAPE => self.chosen.clear(),
             VK_APPS => {
-                let at = self.cursor.map_or(point(SIDE + 60.0, TOP + 60.0), |i| self.place(i).center());
+                let at = self.cursor.map_or(point(self.side_end() + 60.0, TOP + 60.0), |i| self.place(i).center());
                 self.ask(at);
             }
             VK_Z if ctrl => self.act(Pick::Undo),
@@ -2371,7 +2377,7 @@ impl Files {
     }
 
     fn type_path(&mut self) {
-        let path = if self.path() == HOME { String::new() } else if self.path() == BIN { title(BIN) } else { self.path() };
+        let path = if self.path() == HOME { String::new() } else if self.path() == BIN || self.path() == RECENT { title(&self.path()) } else { self.path() };
         self.typing = Some((Typing::Path, Field::new(&path, path.chars().count())));
         self.line = Line::default();
         self.searches();
@@ -2387,7 +2393,7 @@ impl Files {
         }
         if let Some(p) = &mut self.peek {
             p.scroll -= by * 110.0;
-        } else if !self.menu.is_open() && !self.extra.is_open() && self.ui.pointer.at.is_some_and(|p| p.x < SIDE) {
+        } else if !self.menu.is_open() && !self.extra.is_open() && self.ui.pointer.at.is_some_and(|p| p.x < self.side_end()) {
             self.side_off = (self.side_off - by * 80.0).clamp(0.0, self.side_most);
         } else if self.extra.is_open() {
             self.extra.wheel(self.ui.pointer.at, by);
@@ -2415,33 +2421,52 @@ impl Files {
         self.ui.spring_now(id("files-scroll"), 0) - self.slip * (self.open_by() - if self.paned { 1.0 } else { 0.0 }).abs()
     }
 
-    /// Something of the page, between where it stands without the pane/split and with it.
+    /// Where the page begins beside the sidebar.
+    pub(super) fn side_end(&self) -> f32 {
+        side::beside(&self.ui, SIDE)
+    }
+
+    /// Something of the page, between where it stands without the pane/split and with it, and so for the sidebar.
     fn between(&self, at: impl Fn(&Layout) -> Rect) -> Rect {
-        let mix_r = |a: Rect, b: Rect, t: f32| {
-            let m = |x: f32, y: f32| x + (y - x) * t;
-            Rect::new(m(a.x, b.x), m(a.y, b.y), m(a.w, b.w), m(a.h, b.h))
-        };
-        let k = self.open_by();
-        let sk = if self.split.is_some() { self.split_k() } else { 0.0 };
-        let at_split = |paned: bool| {
-            if sk <= 0.0 || sk >= 1.0 {
-                at(&self.layout_at_split(paned, if sk > 0.0 { 1.0 } else { 0.0 }))
-            } else {
-                mix_r(at(&self.layout_at_split(paned, 0.0)), at(&self.layout_at_split(paned, 1.0)), sk)
+        self.parted(at, false).0
+    }
+
+    /// As [`Self::between`], and how much of it shows. `hops`: where the rows come to hold
+    /// more or fewer, nothing crosses the others on its way to its new place: all of it goes here and comes up there.
+    fn parted(&self, at: impl Fn(&Layout) -> Rect, hops: bool) -> (Rect, f32) {
+        type Spot = (Rect, f32, usize);
+        let mix = |a: Spot, b: Spot, t: f32| {
+            if hops && a.2 != b.2 {
+                let (r, seen, cols) = if t < 0.5 { a } else { b };
+                return (r, seen * (2.0 * t - 1.0).abs().sqrt(), cols);
             }
+            let m = |x: f32, y: f32| x + (y - x) * t;
+            (Rect::new(m(a.0.x, b.0.x), m(a.0.y, b.0.y), m(a.0.w, b.0.w), m(a.0.h, b.0.h)), m(a.1, b.1), b.2)
         };
-        let base = if k <= 0.0 || k >= 1.0 {
-            at_split(k > 0.0)
-        } else {
-            mix_r(at_split(false), at_split(true), k)
-        };
-        base.shifted(0.0, self.split_head())
+        // Each of what may be under way: how far, and what it is at either end.
+        let way = |t: f32, of: &dyn Fn(bool) -> Spot| if t <= 0.0 || t >= 1.0 { of(t > 0.0) } else { mix(of(false), of(true), t) };
+        let split = if self.split.is_some() { self.split_k() } else { 0.0 };
+        let (r, seen, _) = way(self.open_by(), &|paned| {
+            way(split, &|parted| {
+                way(side::gone(&self.ui), &|alone| {
+                    let l = self.layout_at_split(paned, if parted { 1.0 } else { 0.0 }, alone);
+                    (at(&l), 1.0, l.cols)
+                })
+            })
+        });
+        (r.shifted(0.0, self.split_head()), seen)
     }
 
     /// Where row `i` is now, scrolled.
     fn place(&self, i: usize) -> Rect {
+        self.stands(i).0
+    }
+
+    /// The same, and how much of it shows.
+    fn stands(&self, i: usize) -> (Rect, f32) {
         let dx = self.active_rect().x - SIDE;
-        self.between(|l| l.place(i)).shifted(dx, -self.off())
+        let (r, seen) = self.parted(|l| l.place(i), self.tiles());
+        (r.shifted(dx, -self.off()), seen)
     }
 
     /// Where everything goes in the end.
@@ -2451,17 +2476,19 @@ impl Files {
 
     fn layout_at(&self, paned: bool) -> Layout {
         let sk = if self.is_split() { 1.0 } else { 0.0 };
-        self.layout_at_split(paned, sk)
+        self.layout_at_split(paned, sk, side::folded(&self.ui))
     }
 
-    fn layout_at_split(&self, paned: bool, sk: f32) -> Layout {
+    /// `alone`: without the sidebar.
+    fn layout_at_split(&self, paned: bool, sk: f32, alone: bool) -> Layout {
+        let whole = room(self.ui.board.bounds().w) + if alone { SIDE } else { 0.0 } - if paned { pane::WIDE } else { 0.0 };
         let base = if let Some(split) = &self.split {
-            let full = room(self.ui.board.bounds().w) - if paned { pane::WIDE } else { 0.0 };
+            let full = whole;
             let r = Rect::new(SIDE, 0.0, full, 0.0);
             let (left, _, right) = split::geometry(r, split.ratio, sk);
             if split.right_active { right.w } else { left.w }
         } else {
-            room(self.ui.board.bounds().w) - if paned { pane::WIDE } else { 0.0 }
+            whole
         };
         Layout::new(base, self.tiles(), self.parts.clone(), &self.conf)
     }
@@ -2481,11 +2508,11 @@ impl Files {
     /// Whether the pointer here drags the window.
     pub fn handle(&self, x: f32, y: f32) -> bool {
         let b = self.ui.board.bounds();
-        if self.asking() || self.menu.is_open() || self.extra.is_open() || self.peek.is_some() || y >= ROW - 4.0 && (x > SIDE || y > 72.0) {
+        if self.asking() || self.menu.is_open() || self.extra.is_open() || self.peek.is_some() || y >= ROW - 4.0 && (x > self.side_end() || y > 72.0) || inside(side::button(&self.ui, SIDE, 29.0), point(x, y)) {
             return false;
         }
-        let end = self.strip.end().unwrap_or(SIDE);
-        x < SIDE || x < b.w - 156.0 && (y < 10.0 || x > end)
+        let end = self.strip.end().unwrap_or(self.side_end());
+        x < self.side_end() || x < b.w - 156.0 && (y < 10.0 || x > end)
     }
 
     // ---- drawing
@@ -2572,6 +2599,7 @@ impl Files {
         let rows = self.listed();
         self.ui.covered.set(if menu { Some(whole) } else { rows });
         let was = (self.path(), self.grid);
+        side::step(&self.ui);
         self.contents();
         self.draw_split();
         self.draw_pane();
@@ -2627,7 +2655,7 @@ impl Files {
             let (mut from, mut to) = (0, n);
             while from < to {
                 let mid = from + (to - from) / 2;
-                if self.between(|l| l.place(mid)).bottom() - off < y { from = mid + 1 } else { to = mid }
+                if self.parted(|l| l.place(mid), self.tiles()).0.bottom() - off < y { from = mid + 1 } else { to = mid }
             }
             from
         };
@@ -2662,7 +2690,8 @@ impl Files {
         let mut waiting = HashSet::new();
         let clip = self.split.is_some().then(|| Rect::new(a.x, top, a.w, (a.h - top).max(0.0)));
         for i in first..last {
-            let r = self.place(i).shifted(0.0, rise);
+            let (r, there) = self.stands(i);
+            let (r, seen) = (r.shifted(0.0, rise), seen * there);
             if let Some(c) = clip && (r.right() < c.x || r.x > c.right() || r.bottom() < c.y || r.y > c.bottom()) {
                 continue;
             }
@@ -2689,7 +2718,7 @@ impl Files {
             if self.focus_ring && self.cursor == Some(i) && !on {
                 ui.paint.ring(plate, round, 1.5, faded(ui.ink.accent, 0.65 * seen));
             }
-            let aimed = ui.spring(key, 7, if self.over.is_some_and(|p| p.x >= SIDE) && self.aimed.as_deref() == Some(row.path()) { 1.0 } else { 0.0 }, 0.18, 1.0).clamp(0.0, 1.0);
+            let aimed = ui.spring(key, 7, if self.over.is_some_and(|p| p.x >= self.side_end()) && self.aimed.as_deref() == Some(row.path()) { 1.0 } else { 0.0 }, 0.18, 1.0).clamp(0.0, 1.0);
             if aimed > 0.01 {
                 ui.paint.plate(plate, round, faded(ui.ink.accent, 0.35 * aimed));
                 ui.paint.ring(plate, round, 1.5, faded(ui.ink.accent, aimed));
@@ -2805,6 +2834,8 @@ impl Files {
                     (ic, trouble.clone(), "Press Backspace to go back, or F5 to try again.")
                 } else if self.path() == BIN && self.query.is_empty() {
                     (Icon::Trash, "The Recycle Bin is empty".into(), "Items you delete show up here until you empty it.")
+                } else if self.path() == RECENT && self.query.is_empty() {
+                    (Icon::Recent, "Nothing here".into(), "Files you open show up here.")
                 } else if self.query.is_empty() {
                     (Icon::Folder, "This folder is empty".into(), "Drag files here or press Ctrl+Shift+N for a new folder.")
                 } else if self.inside() {
@@ -2972,9 +3003,10 @@ impl Files {
         let a = self.area();
         let top = self.top() + self.split_head();
         let r = Rect::new(a.x + PAD, top + 2.0, a.w - 2.0 * PAD, HEAD);
-        // From where the ground of the toolbar begins to fade: between the two the rows would show.
-        let from = self.top() - 12.0;
-        crate::settings::veil(&self.ui, Rect::new(a.x, from, a.w, top + HEAD + 26.0 - from), faded(self.ui.ink.page, (off / 20.0).clamp(0.0, 1.0)));
+        // From where the edge of the toolbar begins to clear: between the two the rows would show. It is all there before
+        // the first row has come through under the names.
+        let from = self.top() - 24.0;
+        edge::above(&self.ui, Rect::new(a.x, from, a.w, top + HEAD + 40.0 - from), top + HEAD - 12.0 - from, 3.0 * off);
         if self.inside() {
             let ink = self.ui.ink.second;
             self.ui.paint.text(Rect::new(r.x + 14.0, r.y, r.w * 0.34, r.h), "Name", 13.0, Weight::Bold, Side::Left, ink);
@@ -3006,7 +3038,11 @@ impl Files {
     fn header(&mut self) {
         let b = self.ui.board.bounds();
         let a = self.full_area();
-        crate::settings::veil(&self.ui, Rect::new(a.x, 0.0, b.w - a.x, self.top() + 14.0), self.ui.ink.page);
+        // What is scrolled goes under the buttons, and out at the foot.
+        let off = self.off().max(self.split.as_ref().map_or(0.0, |s| s.mate.scroll));
+        edge::above(&self.ui, Rect::new(a.x, 0.0, b.w - a.x, self.top() + if self.tiles() { 34.0 } else { 14.0 }), if self.tiles() { ROW } else { self.top() - 34.0 }, off);
+        let page = self.area();
+        edge::below(&self.ui, Rect::new(page.x, page.h - 64.0, page.w, 64.0), 0.0, self.tall - page.h - self.off());
         let y = ROW;
         // Back and on again.
         let nav = Rect::new(a.x + PAD, y, 88.0, 44.0);
@@ -3070,15 +3106,17 @@ impl Files {
         let wide = self.ui.spring(id("files-search"), 9, opened, 0.3, 0.8);
         let s = Rect::new(view.x - 34.0 - wide, y, wide, 44.0);
         let find = ui::controls::finder(&self.ui, id("files-search"), s, searching, true);
-        let (t, field, words) = (find.touch, find.field, find.words);
+        let (t, words) = (find.touch, find.words);
         if !searching {
             self.ui.hint(&t, "Search", s);
         }
-        if words.w > 30.0 {
+        // The words come as there is room for them, and go with it.
+        if words.w > crate::field::NARROW {
             match &mut self.typing {
-                Some((Typing::Search, typed)) => {
-                    typed.mouse(&self.ui, field, words, 15.0, Side::Left);
-                    typed.draw(&self.ui, words, 15.0, Side::Left, "Search");
+                Some((Typing::Search, typed)) => typed.seek(&self.ui, ui::id("files-search"), &find, 15.0, true, "Search"),
+                _ if self.query.is_empty() => {
+                    let ink = faded(self.ui.ink.second, crate::field::room(words));
+                    self.ui.paint.text(words, "Search", 15.0, Weight::Regular, Side::Left, ink);
                 }
                 _ => self.ui.paint.own(words, &self.query, 15.0, Weight::Medium, Side::Left, self.ui.ink.text),
             }
@@ -3148,7 +3186,8 @@ impl Files {
         }
         let bar = Rect::new(nav.right() + 12.0, y, (end - nav.right() - 12.0).max(60.0), 44.0);
         self.crumbs(bar, (bar.w + more).max(60.0));
-        self.strip(Rect::new(a.x + PAD - 6.0, 11.0, win.x - a.x - PAD - 6.0, 36.0));
+        let head = side::head(&self.ui) * 0.9;
+        self.strip(Rect::new(a.x + PAD - 6.0 + head, 11.0, win.x - a.x - PAD - 6.0 - head, 36.0));
         if self.bare > 0 {
             return;
         }
@@ -3169,7 +3208,7 @@ impl Files {
             let path = self.path();
             let held: u64 = if path == BIN { self.rows.iter().map(Row::bytes).sum() } else { 0 };
             let items = if held > 0 { format!("{items}  \u{b7}  {}", folder::bytes(held)) } else { items };
-            let drive = self.drives.iter().find(|d| path != HOME && path.to_lowercase().starts_with(&d.path.to_lowercase()));
+            let drive = self.drives.iter().find(|d| !gathered(&path) && path.to_lowercase().starts_with(&d.path.to_lowercase()));
             drive.map_or(items.clone(), |d| format!("{items}  \u{b7}  {} free", folder::bytes(d.free)))
         };
         // Other words come in where the old ones go.
@@ -3339,7 +3378,7 @@ impl Files {
             .enumerate()
             .map(|(i, tab)| tabs::Look {
                 n: tab.n,
-                icon: if tab.path == HOME { Icon::Grid } else if tab.path == BIN { Icon::Trash } else { Icon::Folder },
+                icon: if tab.path == HOME { Icon::Grid } else if tab.path == RECENT { Icon::Recent } else if tab.path == BIN { Icon::Trash } else { Icon::Folder },
                 name: if self.bare > 0 { String::new() } else { title(&tab.path) },
                 full: &tab.path,
                 dot: false,
@@ -3360,18 +3399,24 @@ impl Files {
         }
     }
 
+    /// Whether the files opened last have a place of their own.
+    fn recents(&self) -> bool {
+        self.conf.side[6] && self.conf.recents
+    }
+
+    /// How many places stand above the pinned ones.
+    fn tops(&self) -> usize {
+        usize::from(self.conf.side[0]) + usize::from(self.recents())
+    }
+
     /// Where the line before the pinned thing `i` is.
     fn pin_line(&self, i: usize) -> f32 {
-        72.0 + ITEM * (i + usize::from(self.conf.side[0])) as f32 - self.side_off
+        72.0 + ITEM * (i + self.tops()) as f32 - self.side_off
     }
 
     fn sidebar(&mut self) {
         let ui = &self.ui;
-        let r = Rect::new(0.0, 0.0, SIDE, ui.board.bounds().h);
-        ui.paint.plate(r, 0.0, ui.ink.side);
-        if !ui.dark() {
-            ui.paint.plate(Rect::new(r.right() - 1.0, 0.0, 1.0, r.h), 0.0, ui.ink.line);
-        }
+        let high = ui.board.bounds().h;
         let path = self.path();
         let mut spots: Vec<(Rect, Icon, String, String, Option<f32>)> = Vec::new();
         let off = ui.spring(id("files-side"), 2, self.side_off, 0.2, 1.0);
@@ -3382,9 +3427,12 @@ impl Files {
             *y += h;
         };
         let show = self.conf.side;
-        let base = usize::from(show[0]);
+        let (base, recents) = (self.tops(), self.recents());
         if show[0] {
             add(&mut y, Icon::Grid, "Home", HOME.into(), None);
+        }
+        if recents {
+            add(&mut y, Icon::Recent, "Recent", RECENT.into(), None);
         }
         for (name, to) in &self.places {
             let icon = match name.as_str() {
@@ -3398,118 +3446,123 @@ impl Files {
             };
             add(&mut y, icon, name, to.clone(), None);
         }
-        let title_at = y + 14.0;
-        if show[4] && !self.drives.is_empty() {
-            y += 44.0;
+        let drives = show[4] && !self.drives.is_empty();
+        let title_at = y + 12.0;
+        if drives {
+            y += 36.0;
             for d in &self.drives {
                 add(&mut y, Icon::Folder, &d.name, d.path.clone(), Some(d.used));
             }
-            ui.paint.text(Rect::new(30.0, title_at, r.w - 60.0, 22.0), "Drives", 14.0, Weight::Bold, Side::Left, ui.ink.second);
         }
-        y += 10.0;
+        y += 8.0;
         for (icon, name, to) in &self.far {
             add(&mut y, *icon, name, to.clone(), None);
         }
         // At its foot, whatever is scrolled above.
         let feet = if self.wish.is_some() { 0 } else { 1 + usize::from(show[5]) };
-        let foot = r.h - 12.0 - feet as f32 * FOOT;
-        let most = (y + off + 14.0 - foot).max(0.0);
+        let foot = high - side::GAP - 8.0 - feet as f32 * ITEM;
+        let most = (y + off + 10.0 - foot).max(0.0);
         let held = spots.len();
         for (n, (icon, name, to)) in [(Icon::Trash, "Recycle Bin", BIN), (Icon::Gear, "Settings", SETTINGS)].into_iter().skip(2 - feet).enumerate() {
-            let at = Rect::new(14.0, foot + n as f32 * FOOT + (FOOT - ITEM) / 2.0, SIDE - 28.0, ITEM);
+            let at = Rect::new(14.0, foot + n as f32 * ITEM, SIDE - 28.0, ITEM);
             spots.push((at, icon, name.to_string(), to.to_string(), None));
         }
         // The place itself, or the nearest one it lies in.
         let now = nearest(spots.iter().map(|s| s.3.as_str()), &path).filter(|_| self.bare == 0);
-        let mut lit = None;
-        if let Some(i) = now {
-            // Those at the foot do not scroll.
-            let off = if i < held { off } else { 0.0 };
-            let at = ui.spring(id("files-side"), 0, spots[i].0.y + off, 0.34, 0.82) - off;
-            let h = ui.spring(id("files-side"), 1, spots[i].0.h, 0.34, 0.82);
-            lit = Some(apart(Rect { y: at, h, ..spots[i].0 }));
-        }
-        if let Some(lit) = lit {
-            ui.paint.plate(lit, 18.0, ui.ink.pick);
-        }
         let (mut go, mut asks, mut took) = (None, None, None);
         let n = self.places.len();
         let hand = self.side_hand.clone();
         let p = ui.pointer;
-        for (i, (a, icon, name, to, used)) in spots.iter().enumerate() {
-            if i == held {
-                // What is scrolled goes under the foot.
-                let whole = Rect::new(0.0, foot - 5.0, SIDE - 1.0, r.h - foot + 5.0);
-                ui.paint.plate(whole, 0.0, ui.ink.side);
-                if let Some(lit) = lit {
-                    ui.paint.clipped(whole, || ui.paint.plate(lit, 18.0, ui.ink.pick));
+        let (over, left) = (self.over, side::beside(ui, SIDE));
+        let turned = side::draw(ui, SIDE, 29.0, self.wish.as_ref().map_or("Files", |w| w.title()), || {
+            let lit = now.map(|i| {
+                // Those at the foot do not scroll.
+                let off = if i < held { off } else { 0.0 };
+                let at = ui.spring(id("files-side"), 0, spots[i].0.y + off, 0.34, 0.82) - off;
+                let h = ui.spring(id("files-side"), 1, spots[i].0.h, 0.34, 0.82);
+                apart(Rect { y: at, h, ..spots[i].0 })
+            });
+            let mut row = |i: usize, plate: &ui::plate::Plate| {
+                let (a, icon, name, to, used) = &spots[i];
+                if i < held && (a.y > foot || a.bottom() < 40.0) {
+                    return;
                 }
-                for n in 0..feet {
-                    ui.paint.hairline(26.0, SIDE - 26.0, foot + n as f32 * FOOT, ui.ink.line);
+                // Those that are pinned glide when they change places; the one in the hand goes with it.
+                let pin = i >= base && i < base + n;
+                let carried = hand.as_ref().filter(|h| h.2 && h.0 == *to).and(p.at);
+                let a = &match carried {
+                    Some(at) => {
+                        let y = (at.y - a.h / 2.0).clamp(72.0, (foot - a.h).max(72.0));
+                        ui.put(id(("pin", to)), 3, y + off);
+                        Rect { y, ..*a }
+                    }
+                    None if pin => Rect { y: ui.spring_from(id(("pin", to)), 3, a.y + off, a.y + off, 0.3, 0.86) - off, ..*a },
+                    None => *a,
+                };
+                let t = ui.touch(id(("place", to)), if i < held { Rect { h: a.h.min(foot - 6.0 - a.y).max(0.0), ..*a } } else { *a });
+                if pin && p.pressed && t.hover {
+                    took = Some((to.clone(), p.at.unwrap_or_default(), false));
                 }
-            }
-            if i < held && a.y > foot - 6.0 || a.bottom() < 40.0 {
-                continue;
-            }
-            // Those that are pinned glide when they change places; the one in the hand goes with it.
-            let pin = i >= base && i < base + n;
-            let carried = hand.as_ref().filter(|h| h.2 && h.0 == *to).and(p.at);
-            let a = &match carried {
-                Some(at) => {
-                    let y = (at.y - a.h / 2.0).clamp(72.0, (foot - a.h).max(72.0));
-                    ui.put(id(("pin", to)), 3, y + off);
-                    Rect { y, ..*a }
+                if p.menu && t.hover {
+                    asks = Some((i, to.clone()));
                 }
-                None if pin => Rect { y: ui.spring_from(id(("pin", to)), 3, a.y + off, a.y + off, 0.3, 0.86) - off, ..*a },
-                None => *a,
+                let here = Some(i) == now || self.bare == 2;
+                if carried.is_some() || self.bare == 2 {
+                    side::chosen(ui, apart(*a), 1.0);
+                } else if t.hover && !here {
+                    plate.on(apart(*a));
+                }
+                let (lift, size) = if used.is_some() { (-12.0, 14.0) } else { (0.0, 15.0) };
+                let weight = if here { Weight::Bold } else { Weight::Medium };
+                if ui.paint.width(name, size, weight) > a.w - 54.0 {
+                    ui.hint(&t, to, *a);
+                }
+                let aimed = ui.spring(id(("place", i)), 7, if over.is_some_and(|p| p.x < left) && self.aimed.as_ref() == Some(to) { 1.0 } else { 0.0 }, 0.18, 1.0);
+                ui.paint.plate(apart(*a), 18.0, faded(ui.ink.accent, 0.35 * aimed));
+                ui.paint.icon(point(a.x + 23.0, a.center().y), *icon, 19.0 - t.flex(), side::ink(ui, id(("place", to)), here), t.t);
+                ui.paint.text(Rect::new(a.x + 45.0, a.y + lift, a.w - 54.0, a.h), name, size, weight, Side::Left, ui.ink.text);
+                if let Some(used) = used {
+                    let well = Rect::new(a.x + 45.0, a.y + 28.0, a.w - 63.0, 4.0);
+                    ui::controls::gauge(ui, well, 0.0, *used, if *used > 0.9 { ui.ink.red } else { ui.ink.accent }, 1.0);
+                    if let Some(d) = self.drives.iter().find(|d| d.path == *to) {
+                        let words = format!("{} free of {}", folder::bytes(d.free), folder::bytes(d.all));
+                        ui.paint.text(Rect::new(well.x, well.bottom() + 3.0, a.w - 52.0, 16.0), &words, 11.5, Weight::Regular, Side::Left, ui.ink.second);
+                    }
+                }
+                if t.clicked && hand.as_ref().is_none_or(|h| !h.2) {
+                    go = Some(to.clone());
+                }
             };
-            if self.bare == 2 {
-                ui.paint.plate(apart(*a), 18.0, ui.ink.pick);
-            }
-            let t = ui.touch(id(("place", to)), if i < held { Rect { h: a.h.min(foot - 6.0 - a.y).max(0.0), ..*a } } else { *a });
-            if pin && p.pressed && t.hover {
-                took = Some((to.clone(), p.at.unwrap_or_default(), false));
-            }
-            if p.menu && t.hover {
-                asks = Some((i, to.clone()));
-            }
-            if carried.is_some() {
-                ui.paint.plate(apart(*a), 18.0, ui.ink.pick);
-            }
-            if ui.paint.width(name, 15.5, Weight::Regular) > a.w - 58.0 {
-                ui.hint(&t, to, *a);
-            }
-            if Some(i) != now {
-                ui.paint.plate(apart(*a), 18.0, faded(ui.ink.hover, t.wash));
-            }
-            let aimed = ui.spring(id(("place", i)), 7, if self.over.is_some_and(|p| p.x < SIDE) && self.aimed.as_ref() == Some(to) { 1.0 } else { 0.0 }, 0.18, 1.0);
-            ui.paint.plate(apart(*a), 18.0, faded(ui.ink.accent, 0.35 * aimed));
-            let (lift, size) = if used.is_some() { (-12.0, 14.0) } else { (0.0, 15.5) };
-            ui.paint.icon(point(a.x + 24.0, a.center().y), *icon, 19.0 - t.flex(), ui.ink.accent, t.t);
-            ui.paint.text(Rect::new(a.x + 46.0, a.y + lift, a.w - 58.0, a.h), name, size, Weight::Regular, Side::Left, ui.ink.text);
-            if let Some(used) = used {
-                let well = Rect::new(a.x + 46.0, a.y + 28.0, a.w - 66.0, 4.0);
-                ui::controls::gauge(ui, well, 0.0, *used, if *used > 0.9 { ui.ink.red } else { ui.ink.accent }, 1.0);
-                if let Some(d) = self.drives.iter().find(|d| d.path == *to) {
-                    let words = format!("{} free of {}", folder::bytes(d.free), folder::bytes(d.all));
-                    ui.paint.text(Rect::new(well.x, well.bottom() + 3.0, a.w - 52.0, 16.0), &words, 11.5, Weight::Regular, Side::Left, ui.ink.second);
+            let list = Rect::new(0.0, 62.0, SIDE, (foot - 64.0).max(0.0));
+            ui.paint.dissolved(list, off, most - off, || {
+                if let Some(lit) = lit.filter(|_| now.is_some_and(|i| i < held)) {
+                    side::chosen(ui, lit, 1.0);
                 }
+                if drives {
+                    side::title(ui, Rect::new(26.0, title_at, SIDE - 52.0, 20.0), "Drives");
+                }
+                let plate = side::plate(ui, off);
+                (0..held).for_each(|i| row(i, &plate));
+                // The line where it would be pinned.
+                if let Some(i) = self.aimed.as_ref().and_then(|a| a.strip_prefix(super::PIN)?.parse::<usize>().ok()).filter(|_| over.is_some()) {
+                    ui.paint.plate(Rect::new(22.0, self.pin_line(i) - 1.5, SIDE - 44.0, 3.0), 1.5, ui.ink.accent);
+                }
+            });
+            if feet > 0 {
+                ui.paint.hairline(26.0, SIDE - 26.0, foot - 4.0, ui.ink.line);
             }
-            if t.clicked && hand.as_ref().is_none_or(|h| !h.2) {
-                go = Some(to.clone());
+            if let Some(lit) = lit.filter(|_| now.is_some_and(|i| i >= held)) {
+                side::chosen(ui, lit, 1.0);
             }
+            let plate = side::foot(ui);
+            (held..spots.len()).for_each(|i| row(i, &plate));
+        });
+        if side::folded(ui) {
+            spots.clear();
         }
-        // The line where it would be pinned.
-        if let Some(i) = self.aimed.as_ref().and_then(|a| a.strip_prefix(super::PIN)?.parse::<usize>().ok()).filter(|_| self.over.is_some()) {
-            ui.paint.plate(Rect::new(22.0, self.pin_line(i) - 1.5, SIDE - 44.0, 3.0), 1.5, ui.ink.accent);
-        }
-        if asks.is_none() && p.menu && p.at.is_some_and(|p| p.x < SIDE && p.y > 64.0) {
+        if asks.is_none() && p.menu && p.at.is_some_and(|p| p.x < left && p.y > 64.0) {
             asks = Some((usize::MAX, String::new()));
         }
-        crate::settings::veil(ui, Rect::new(0.0, 0.0, SIDE - 1.0, if off > 0.5 { 84.0 } else { 58.0 }), ui.ink.side);
-        let title = self.wish.as_ref().map_or("Files", |w| w.title());
-        let size = (28.0 * (r.w - 50.0) / ui.paint.width(title, 28.0, Weight::Bold).max(1.0)).clamp(17.0, 28.0);
-        ui.paint.text(Rect::new(28.0, 20.0, r.w - 50.0, 36.0), title, size, Weight::Bold, Side::Left, ui.ink.text);
         // Pulled up or down, it changes places with those it passes.
         let mut drop = false;
         if let (Some((path, from, live)), Some(at)) = (&mut self.side_hand, p.at) {
@@ -3527,6 +3580,10 @@ impl Files {
                 }
             }
         }
+        if turned {
+            let away = side::folded(&self.ui);
+            self.set(|c| c.side_away = away);
+        }
         // The scrolled ones only as far as they show.
         self.spots = spots.into_iter().enumerate().filter(|(i, s)| (*i >= held || s.0.bottom() < foot + 8.0) && s.3 != SETTINGS).map(|(_, s)| (s.0, s.3)).collect();
         (self.side_most, self.side_off) = (most, self.side_off.min(most));
@@ -3542,11 +3599,12 @@ impl Files {
             let file = std::path::Path::new(&to).is_file();
             let rows = if to.is_empty() {
                 // What it shows at all.
-                let all = crate::config::SIDE.iter().enumerate().map(|(k, name)| choice(*name, show[k], Pick::Side(k)));
+                let all = crate::config::SIDE_ROW.into_iter().filter(|k| *k != 6 || self.conf.recents).map(|k| choice(crate::config::SIDE[k], show[k], Pick::Side(k)));
                 List::default().and(all).and([act(Icon::Refresh, "Reset pins", Pick::Usual).on(self.conf.places.is_some())])
             } else {
                 let kind = match to.as_str() {
                     HOME => 0,
+                    RECENT => 6,
                     BIN => 5,
                     beyond::NET => 3,
                     t if self.drives.iter().any(|d| d.path == t) => 4,

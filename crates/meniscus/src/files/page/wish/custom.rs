@@ -127,8 +127,8 @@ impl Files {
             };
             (i, (wide, c.what == Widget::Text))
         }).unzip();
-        let room = (self.ui.board.bounds().w - SIDE - 2.0 * PAD).max(160.0);
-        let rects = flow(&wide, room).into_iter().map(|(row, x, w)| Rect::new(SIDE + PAD + x, 14.0 + row as f32 * ROW, w, HIGH));
+        let room = (self.ui.board.bounds().w - self.side_end() - 2.0 * PAD).max(160.0);
+        let rects = flow(&wide, room).into_iter().map(|(row, x, w)| Rect::new(self.side_end() + PAD + x, 14.0 + row as f32 * ROW, w, HIGH));
         let all: Vec<(usize, Rect)> = at.into_iter().zip(rects).collect();
         // A line parts two things: at either end of a row there is nothing to part.
         let parts = |n: usize| n > 0 && all.get(n + 1).is_some_and(|next| next.1.y == all[n].1.y) && all[n - 1].1.y == all[n].1.y;

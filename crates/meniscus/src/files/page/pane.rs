@@ -305,7 +305,7 @@ impl Files {
             if !row.dir && row.ext() != "drive" && self.archive.is_none() {
                 let c = Rect::new(r.x + 12.0, r.bottom() - 50.0, r.w - 24.0, 38.0);
                 let t = ui.touch(key.with("sum"), c);
-                ui.paint.plate(c, 19.0, faded(ui.ink.fill, seen));
+                ui::controls::tile(ui, c, 19.0, ui.ink.fill, seen);
                 ui.paint.plate(c, 19.0, faded(ui.ink.hover, t.wash * seen));
                 let inside = Rect::new(c.x + 16.0, c.y, c.w - 32.0, c.h);
                 match &p.sum {

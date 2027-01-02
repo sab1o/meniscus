@@ -1,5 +1,6 @@
 //! What the user chose for our own surfaces, kept beside the shared settings of the look.
 
+use render::glass::recipe::Glass;
 use serde_json::{Value, json};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed};
@@ -36,7 +37,9 @@ pub fn folder_id(pin: &str) -> Option<&str> {
 }
 
 /// What the sidebar of Files can show besides what is pinned.
-pub const SIDE: [&str; 6] = ["Home", "Cloud folders", "Linux", "Network", "Drives", "Recycle Bin"];
+/// Saved in this order, so what is new comes last; [`SIDE_ROW`] is how they stand.
+pub const SIDE: [&str; 7] = ["Home", "Cloud folders", "Linux", "Network", "Drives", "Recycle Bin", "Recent"];
+pub const SIDE_ROW: [usize; 7] = [0, 6, 1, 2, 3, 4, 5];
 
 /// What the corner of the dock can show. Its date has a switch of its own. Saved in this order, so what
 /// is new comes last; [`CORNER_ROW`] is how they stand, from left to right.
@@ -72,8 +75,6 @@ pub static EMOJI: AtomicBool = AtomicBool::new(true);
 pub struct Config {
     pub edge: usize,
     pub compact: bool,
-    pub blur: u32,
-    pub bend: u32,
     pub split: u32,
     pub gutter: usize,
     pub stacks: Vec<PinFolder>,
@@ -161,7 +162,9 @@ pub struct Config {
     /// And films.
     pub player: bool,
     /// Which of [`SIDE`] the sidebar shows.
-    pub side: [bool; 6],
+    pub side: [bool; 7],
+    /// The sidebar of Files is put away.
+    pub side_away: bool,
     /// Which of [`CORNER`] the dock shows, and which of [`PANEL`] the panel behind its clock.
     pub corner: [bool; CORNER.len()],
     pub panel: [bool; 10],
@@ -275,7 +278,7 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            edge: 0, compact: false, blur: 50, bend: 50, split: 50, gutter: 1,
+            edge: 0, compact: false, split: 50, gutter: 1,
             stacks: Vec::new(), pack: String::new(), replacements: Default::default(),
             left: false,
             joined: false,
@@ -331,7 +334,8 @@ impl Default for Config {
             pane: false,
             viewer: true,
             player: true,
-            side: [true, true, false, false, true, true],
+            side: [true, true, false, false, true, true, true],
+            side_away: false,
             corner: [true, true, true, true, true, true, false, false],
             panel: [true; 10],
             nearby: false,
@@ -464,8 +468,7 @@ impl Config {
         let flag = |name: &str, d: bool| v[name].as_bool().unwrap_or(d);
         let number = |name: &str, d: usize, lo: u64, hi: u64| v[name].as_u64().map_or(d, |n| n.clamp(lo, hi) as usize);
         Self {
-            edge: number("dock_edge", 0, 0, 2), compact: flag("compact", false),
-            blur: number("glass_blur", 50, 0, 100) as u32, bend: number("glass_bend", 50, 0, 100) as u32,
+            edge: number("dock_edge", 0, 0, 3), compact: flag("compact", false),
             split: number("snap_split", 50, 0, 100) as u32, gutter: number("snap_gap", 1, 0, 3),
             stacks: v["dock_folders"].as_array().into_iter().flatten().filter_map(pin_folder).collect(),
             pack: v["icon_pack"].as_str().unwrap_or_default().into(),
@@ -524,6 +527,7 @@ impl Config {
             player: flag("player", d.player),
             weigh: flag("files_sizes_of_folders", d.weigh),
             side: std::array::from_fn(|i| v["files_side"][i].as_bool().unwrap_or(d.side[i])),
+            side_away: v["files_side_away"].as_bool().unwrap_or(d.side_away),
             corner: std::array::from_fn(|i| v["dock_corner"][i].as_bool().unwrap_or(d.corner[i])),
             panel: std::array::from_fn(|i| v["clock_panel"][i].as_bool().unwrap_or(d.panel[i])),
             nearby: flag("wifi_nearby", d.nearby),
@@ -600,7 +604,7 @@ impl Config {
 
     pub(crate) fn json(&self) -> Value {
         json!({
-            "dock_edge": self.edge, "compact": self.compact, "glass_blur": self.blur, "glass_bend": self.bend,
+            "dock_edge": self.edge, "compact": self.compact,
             "snap_gap": self.gutter, "snap_split": self.split, "icon_pack": self.pack, "dock_icons": self.replacements,
             "dock_folders": self.stacks.iter().map(|f| json!({ "id": f.id, "name": f.name, "apps": f.apps })).collect::<Vec<_>>(),
             "dock_left": self.left, "dock_time_apart": self.apart, "dock_start_joined": self.joined, "dock_size": self.size, "dock_lift": self.lift,
@@ -612,7 +616,7 @@ impl Config {
             "desktop_size": self.icons, "desktop_arrange": self.arrange, "files_side": self.side, "dock_corner": self.corner,
             "desktop_sort": self.sort, "desktop_descending": self.descending,
             "files_list": self.list, "files_sort": self.by, "files_descending": self.down, "files_facts": self.facts,
-            "files_sizes_of_folders": self.weigh, "files_pane": self.pane, "viewer": self.viewer, "player": self.player, "files_enter_archives": self.enter, "files_start": self.first, "files_pins": self.places, "files_recent": self.recents, "default_apps": self.ours, "default_text": self.ours_text, "dialogs": self.dialogs, "message_boxes": self.boxes, "run_box": self.run_box, "emoji_panel": self.emoji, "tasks_ours": self.tasks, "tasks_columns": self.tasks_columns, "tasks_widths": self.tasks_widths, "tasks_mini": self.tasks_mini, "tasks_top": self.tasks_options.top, "tasks_start": self.tasks_options.start, "tasks_speed": self.tasks_options.speed, "tasks_tray": self.tasks_options.tray, "tasks_proc_cols": self.tasks_proc_cols, "tasks_proc_order": self.tasks_proc_order, "tasks_proc_widths": self.tasks_proc_widths, "tasks_service_cols": self.tasks_service_cols,
+            "files_sizes_of_folders": self.weigh, "files_side_away": self.side_away, "files_pane": self.pane, "viewer": self.viewer, "player": self.player, "files_enter_archives": self.enter, "files_start": self.first, "files_pins": self.places, "files_recent": self.recents, "default_apps": self.ours, "default_text": self.ours_text, "dialogs": self.dialogs, "message_boxes": self.boxes, "run_box": self.run_box, "emoji_panel": self.emoji, "tasks_ours": self.tasks, "tasks_columns": self.tasks_columns, "tasks_widths": self.tasks_widths, "tasks_mini": self.tasks_mini, "tasks_top": self.tasks_options.top, "tasks_start": self.tasks_options.start, "tasks_speed": self.tasks_options.speed, "tasks_tray": self.tasks_options.tray, "tasks_proc_cols": self.tasks_proc_cols, "tasks_proc_order": self.tasks_proc_order, "tasks_proc_widths": self.tasks_proc_widths, "tasks_service_cols": self.tasks_service_cols,
             "notepad_wrap": self.wrap, "notepad_size": self.letters, "accent": self.accent,
             "dock_recycle_bin": self.dock_bin, "dock_hides": self.hides, "dock_everywhere": self.everywhere, "launcher_main_screen": self.launcher_main, "switcher_main_screen": self.switcher_main, "dock_click_minimizes": self.shrink, "dock_middle_closes": self.closes, "dock_date": self.date, "dock_seconds": self.seconds, "in_screen_shares": self.shared, "icons_one_shape": self.shape,
             "search_files": self.find_files, "search_settings": self.find_pages, "search_web": self.web, "launcher_recent_row": self.last,
@@ -648,7 +652,6 @@ impl Config {
     }
 
     fn sync_statics(&self) {
-        render::glass::recipe::optics(self.blur, self.bend);
         ui::ink::tint(self.accent);
         DATES.store(self.dates, Relaxed);
         THOUSAND.store(self.thousand, Relaxed);
@@ -753,14 +756,14 @@ pub fn tell() {
 }
 
 /// Lets every window follow the glass while its slider is dragged, before anything is saved.
-pub fn tell_glass(percent: u32) {
-    post(percent as usize + 1);
+pub fn tell_glass(glass: Glass) {
+    post(glass.packed() as usize + 1);
 }
 
-/// Whether the message only says how clear the glass is now; then that is so from here on.
+/// Whether the message only says how the glass is now; then that is so from here on.
 pub fn only_glass(wparam: WPARAM) -> bool {
     if wparam.0 > 0 {
-        render::glass::recipe::set_clarity(wparam.0 as u32 - 1);
+        render::glass::recipe::choose(Glass::unpacked(wparam.0 as u64 - 1));
     }
     wparam.0 > 0
 }
@@ -951,7 +954,7 @@ mod tests {
         assert_eq!(mixed.tasks_proc_widths, vec![80, 0, 0]);
         assert_eq!(mixed.tasks_service_cols, 0b111);
         assert_eq!(mixed.placed, vec![Placed { key: "ok".into(), app: true, col: 2, row: 3 }]);
-        assert_eq!(mixed.side, [false, d.side[1], d.side[2], d.side[3], d.side[4], d.side[5]]);
+        assert_eq!(mixed.side, [false, d.side[1], d.side[2], d.side[3], d.side[4], d.side[5], d.side[6]]);
         assert_eq!(mixed.corner, [false, d.corner[1], d.corner[2], d.corner[3], d.corner[4], d.corner[5], d.corner[6], d.corner[7]]);
         assert_eq!(mixed.panel[0], false);
         assert_eq!(mixed.panel[1], d.panel[1]);
@@ -980,7 +983,7 @@ mod tests {
 
     #[test]
     fn what_is_saved_is_read_back_and_nonsense_is_not() {
-        let c = Config { show_icons: false, lock_bin: false, sort: 3, icons: 2, arrange: true, side: [false, true, true, false, false, true], corner: [false, true, false, true, false, false, true, true], panel: [false, true, false, true, false, true, false, true, false, true], hide_after: 3, reveal: 2, speed: 0, dates: 2, thousand: true, descending: true, left: true, joined: true, columns: 7, extent: 2, app_icons: 0, app_names: false, pin_rows: 4, start_all: true, most_used: true, foot: [true, false, true, false], learn: false, answers: false, actions: false, web_enter: false, size: 0, paste: false, pins: Some(vec!["a".into()]), placed: vec![Placed { key: "b".into(), app: true, col: 3, row: 1 }], ..Config::default() };
+        let c = Config { show_icons: false, lock_bin: false, sort: 3, icons: 2, arrange: true, side: [false, true, true, false, false, true, false], corner: [false, true, false, true, false, false, true, true], panel: [false, true, false, true, false, true, false, true, false, true], hide_after: 3, reveal: 2, speed: 0, dates: 2, thousand: true, descending: true, left: true, joined: true, columns: 7, extent: 2, app_icons: 0, app_names: false, pin_rows: 4, start_all: true, most_used: true, foot: [true, false, true, false], learn: false, answers: false, actions: false, web_enter: false, size: 0, paste: false, pins: Some(vec!["a".into()]), placed: vec![Placed { key: "b".into(), app: true, col: 3, row: 1 }], ..Config::default() };
         assert_eq!(Config::of(&c.json()), c);
         // It looks for updates unless somebody said no, also for settings from before there were any.
         assert!(Config::of(&json!({})).updates && Config::of(&json!({})).updates_alone);

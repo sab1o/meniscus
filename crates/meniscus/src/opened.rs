@@ -4,7 +4,7 @@ use std::os::windows::fs::MetadataExt;
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MOST: usize = 40;
+const MOST: usize = 80;
 
 fn place() -> Option<PathBuf> {
     Some(crate::boot::home()?.join("opened.txt"))

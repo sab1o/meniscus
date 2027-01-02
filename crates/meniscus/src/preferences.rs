@@ -147,12 +147,12 @@ mod tests {
     use super::*;
     #[test]
     fn backup_round_trip_and_local_options() {
-        let c = Config { edge: 2, replay: true, compact: true, blur: 70, ..Config::default() };
-        let l = Look { glass: 88, ..Look::default() };
+        let c = Config { edge: 2, replay: true, compact: true, ..Config::default() };
+        let l = Look { glass: render::glass::recipe::Glass::of(render::glass::recipe::Variant::Clear), ..Look::default() };
         let old = Config { replay: false, ..Config::default() };
         let (got, style) = unpack(&pack(&c, l).unwrap(), &old).unwrap();
         assert!(got.compact && !got.replay);
-        assert_eq!((got.edge, got.blur, style), (2, 70, l));
+        assert_eq!((got.edge, style), (2, l));
         assert!(unpack(b"{}", &old).is_err());
     }
 }

@@ -1328,7 +1328,9 @@ impl Page {
 
     fn header(&mut self) {
         let b = self.ui.board.bounds();
-        crate::settings::veil(&self.ui, Rect::new(0.0, 0.0, b.w, TOP + 8.0), self.ui.ink.page);
+        let top = self.tab().top;
+        let off = self.ui.length(ui::id("note-edge"), 0, if top.0 == (0, 0) { top.1.min(72.0) } else { 72.0 }, 0.18, 1.0);
+        ui::edge::above(&self.ui, Rect::new(0.0, 0.0, b.w, TOP + 30.0), TOP - 20.0, off);
         let win = Rect::new(b.right() - 14.0 - 126.0, 9.0, 126.0, 40.0);
         let icons = [Icon::Min, if self.maximized { Icon::Restore } else { Icon::Max }, Icon::Close];
         match bar(&self.ui, "window", win, &icons) {
@@ -1400,7 +1402,7 @@ impl Page {
         self.pill = r;
         let touch = self.ui.touch(id("note-pill"), r);
         let says = words.clone();
-        if !self.ui.turns(r, touch.clicked, Some(Pane::new(r, r.h / 2.0, self.ui.tone()).look), move |ui, r| ui.paint.text(r, &says, 13.0, Weight::Medium, Side::Middle, ui.ink.text)) {
+        if !self.ui.turns(id("note-pill"), r, touch.clicked, Some(Pane::new(r, r.h / 2.0, self.ui.tone()).look), move |ui, r| ui.paint.text(r, &says, 13.0, Weight::Medium, Side::Middle, ui.ink.text)) {
             let light = self.ui.light(id("note-pill").with("light"), r);
             let r = self.ui.give(id("note-pill"), &touch, r);
             let _ = self.ui.board.pane(&Pane { light, ..Pane::new(r, r.h / 2.0, self.ui.tone()) });

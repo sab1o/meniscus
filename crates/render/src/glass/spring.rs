@@ -3,6 +3,80 @@
 //! look liquid.
 
 use std::f32::consts::TAU;
+use std::sync::atomic::{AtomicU8, Ordering};
+
+/// How everything moves: its springs as they are made, without a swing, or looser.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Kind {
+    #[default]
+    Snappy,
+    Smooth,
+    Bouncy,
+}
+
+/// That, and how far things stretch on their way and in the hand, in twentieths: 20 as they are made, 30 at most.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Feel {
+    pub kind: Kind,
+    pub elasticity: u8,
+}
+
+impl Kind {
+    /// In the order they are offered in.
+    pub const ALL: [Self; 3] = [Self::Snappy, Self::Smooth, Self::Bouncy];
+
+    pub fn name(self) -> &'static str {
+        ["snappy", "smooth", "bouncy"][self as usize]
+    }
+}
+
+impl Default for Feel {
+    fn default() -> Self {
+        Self::of(Kind::Snappy)
+    }
+}
+
+impl Feel {
+    pub const MOST: u8 = 30;
+
+    /// One as it comes.
+    pub const fn of(kind: Kind) -> Self {
+        Self { kind, elasticity: [20, 12, 27][kind as usize] }
+    }
+
+    pub const fn packed(self) -> u8 {
+        self.elasticity | (self.kind as u8) << 5
+    }
+
+    pub fn unpacked(v: u8) -> Self {
+        Self { kind: Kind::ALL[(v >> 5).min(2) as usize], elasticity: (v & 31).min(Self::MOST) }
+    }
+
+    /// A spring of this damping in it. One that does not swing never does.
+    fn damped(self, damping: f32) -> f32 {
+        match self.kind {
+            _ if damping > 0.9995 => damping,
+            Kind::Snappy => damping,
+            Kind::Smooth => 1.0,
+            Kind::Bouncy => (damping - 0.15).max(damping.min(0.35)),
+        }
+    }
+}
+
+static FEEL: AtomicU8 = AtomicU8::new(Feel::of(Kind::Snappy).packed());
+
+pub fn choose(feel: Feel) {
+    FEEL.store(feel.packed(), Ordering::Relaxed);
+}
+
+pub fn chosen() -> Feel {
+    Feel::unpacked(FEEL.load(Ordering::Relaxed))
+}
+
+/// How far things stretch: 1 as they are made.
+pub fn elasticity() -> f32 {
+    f32::from(chosen().elasticity) / 20.0
+}
 
 /// How close to its target a share or a scale counts as there, and a length in DIPs: nobody sees a
 /// fortieth of a pixel, and drawing until it is gone costs a third of a motion's frames.
@@ -28,6 +102,7 @@ impl Spring {
 
     /// As [`Self::step`], at rest once within `slack` of the target.
     pub fn step_within(&mut self, slack: f32, target: f32, response: f32, damping: f32, dt: f32) -> bool {
+        let damping = chosen().damped(damping);
         let w = TAU / response;
         let d = self.x - target;
         let e = (-damping * w * dt).exp();
@@ -81,6 +156,19 @@ mod tests {
             };
             assert!((at(60.0) - at(240.0)).abs() < 0.1);
         }
+    }
+
+    #[test]
+    fn a_feel_loosens_or_calms_only_what_swings() {
+        for kind in Kind::ALL {
+            let feel = Feel::of(kind);
+            assert_eq!(Feel::unpacked(feel.packed()), feel);
+            assert_eq!(feel.damped(1.0), 1.0);
+        }
+        let of = |kind| Feel::of(kind).damped(0.75);
+        assert_eq!((of(Kind::Snappy), of(Kind::Smooth)), (0.75, 1.0));
+        assert!((of(Kind::Bouncy) - 0.6).abs() < 1e-5);
+        assert_eq!(Feel::of(Kind::Bouncy).damped(0.3), 0.3, "never looser than it was made, where that is loose");
     }
 
     #[test]

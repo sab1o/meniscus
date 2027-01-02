@@ -2,7 +2,7 @@
 
 use render::glass::Canvas;
 use render::glass::board::Pane;
-use ui::ink::faded;
+use ui::ink::{Rgba, WHITE, black, faded};
 use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 
 const SIZE: (f32, f32) = (268.0, 54.0);
@@ -20,13 +20,23 @@ pub fn draw(ui: &Ui, wall: &Canvas, foot: f32, on: bool, sound: Option<(f32, boo
     let k = 0.86 + 0.14 * size;
     let r = Rect::around(point(ui.board.bounds().w / 2.0, foot - 22.0 - SIZE.1 / 2.0 + 10.0 * (1.0 - size)), SIZE.0 * k, SIZE.1 * k);
     let _ = ui.board.pane(&Pane { opacity: seen, ..Pane::new(r, r.h / 2.0, ui.tone()) }.over(wall));
-    let ink = faded(ui.ink.text, seen);
     let icon = Icon::loud(if muted { 0.0 } else { loud });
-    ui::controls::symbol(ui, me, point(r.x + 30.0 * k, r.center().y), icon, 21.0 * k, ink, 0.0);
-    let track = Rect::new(r.x + 56.0 * k, r.center().y - 4.0, r.w - 116.0 * k, 8.0);
-    ui::controls::gauge(ui, track, 0.0, level, ui.ink.text, seen);
-    let words = Rect::new(track.right() + 4.0, r.y, 44.0 * k, r.h);
-    ui.paint.text(words, &format!("{:.0}", level * 100.0), 14.0 * k, Weight::Medium, Side::Middle, ink);
+    let words = Rect::new(r.right() - 60.0 * k, r.y, 44.0 * k, r.h);
+    // All of the drop is the level, as in the panel: what it covers is drawn in the colours that stand out from it.
+    let draw = |sign: Rgba, ink: Rgba| {
+        ui::controls::symbol(ui, me, point(r.x + 30.0 * k, r.center().y), icon, 23.0 * k, sign, 0.0, true);
+        ui.paint.text(words, &format!("{:.0}", level * 100.0), 14.0 * k, Weight::Medium, Side::Middle, ink);
+    };
+    draw(faded(ui.ink.text, seen), faded(ui.ink.text, seen));
+    let full = Rect { w: r.w * level, ..r };
+    if full.w > 0.5 {
+        ui.paint.rounded(r, r.h / 2.0, seen, || {
+            ui.paint.clipped(full, || {
+                ui.paint.plate(full, 0.0, WHITE);
+                draw(ui.ink.accent, black(0.8));
+            });
+        });
+    }
 }
 
 /// Small glass pill shown for a second when switching virtual desktops with Win+Ctrl+arrows.

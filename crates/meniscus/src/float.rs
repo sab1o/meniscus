@@ -12,7 +12,6 @@ use render::glass::{Canvas, geometry::Rect};
 use render::{Device, Surface, style};
 use std::cell::RefCell;
 use std::time::Instant;
-use ui::ink::Ink;
 use ui::panel::Panel;
 use ui::{Ui, id, point};
 use windows::Win32::Foundation::*;
@@ -237,7 +236,7 @@ impl Float {
         let x = at.x.clamp(m.left, (m.right - w).max(m.left));
         let y = at.y.clamp(m.top, (m.bottom - h).max(m.top));
         self.config = Config::load();
-        self.ui.ink = Ink::of(style::dark());
+        self.ui.set_night(style::dark());
         self.ui.still = !style::motion();
         self.ui.board.resize((w as u32, h as u32), scale)?;
         self.surface.resize(w as u32, h as u32)?;
@@ -248,6 +247,7 @@ impl Float {
             let wall = || vec![if style::dark() { 60 } else { 200 }; w as usize * h as usize * 4];
             self.under = Some(Canvas::of_screen(dev, area).or_else(|_| Canvas::of_pixels(dev, w as u32, h as u32, &wall()))?);
         }
+        self.goes_by_its_ground();
         (self.open, self.shown, self.last) = (true, true, None);
         self.ui.pointer = Default::default();
         self.lay = None;
@@ -290,6 +290,7 @@ impl Float {
             }
             if let Ok(under) = Canvas::of_screen(self.ui.board.device(), rect) {
                 self.under = Some(under);
+                self.goes_by_its_ground();
             }
             self.draw();
         }
@@ -303,7 +304,7 @@ impl Float {
         let (w, h) = ((px(size.0 + 2.0 * ROOM)).min(m.right - m.left), (px(size.1 + 2.0 * ROOM)).min(m.bottom - m.top));
         let x = m.left + (m.right - m.left - w) / 2;
         let y = m.top + ((m.bottom - m.top - h) as f32 * drop) as i32;
-        self.ui.ink = Ink::of(style::dark());
+        self.ui.set_night(style::dark());
         self.ui.still = !style::motion();
         self.ui.board.resize((w as u32, h as u32), scale)?;
         self.surface.resize(w as u32, h as u32)?;
@@ -312,6 +313,7 @@ impl Float {
             let area = RECT { left: x, top: y, right: x + w, bottom: y + h };
             self.under = Some(Canvas::of_screen(self.ui.board.device(), area)?);
         }
+        self.goes_by_its_ground();
         (self.open, self.shown, self.last) = (true, true, None);
         self.ui.pointer = Default::default();
         self.lay = matches!(self.view, View::Switcher(_)).then(cursor);
@@ -321,6 +323,14 @@ impl Float {
             let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), x, y, w, h, SWP_NOACTIVATE | SWP_SHOWWINDOW);
         }
         Ok(())
+    }
+
+    /// Its glass and its words go by what it stands over.
+    fn goes_by_its_ground(&mut self) {
+        if let Some(under) = &self.under {
+            let r = self.ui.board.bounds().grown(-ROOM);
+            self.ui.stand_on(under, r);
+        }
     }
 
     /// Swells away. What it was asked for is done by then: nobody waits for this.
@@ -421,7 +431,7 @@ impl Float {
             _ => point(full.center().x, full.bottom() - 7.0),
         };
         let home = Rect::around(drop, 14.0, 14.0);
-        let mut p = self.panel.take().unwrap_or_else(|| Panel::new((), home, full));
+        let mut p = self.panel.take().unwrap_or_else(|| Panel::apart((), home, full));
         p.retarget(full);
         p.turn(self.open, home);
         p.step(self.ui.dt(), self.ui.still);
@@ -524,6 +534,7 @@ impl Float {
         let px = |v: f32| (v + 2.0 * ROOM) as u32;
         self.ui.board.resize((px(size.0), px(size.1)), 1.0)?;
         (self.under, self.open, self.shown) = (Some(under), true, true);
+        self.goes_by_its_ground();
         Ok(())
     }
 
@@ -684,7 +695,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 with(hwnd, |f| f.refit(0.0, None));
             }
             WM_ERASEBKGND => return LRESULT(1),
-            _ if crate::config::looks_anew(msg, wparam) => drop(with(hwnd, |f| { f.ui.still = !style::motion(); if f.shown && f.ui.turn_to(Ink::of(style::dark())) { f.again() } })),
+            _ if crate::config::looks_anew(msg, wparam) => drop(with(hwnd, |f| { f.ui.still = !style::motion(); if f.shown && f.ui.set_night(style::dark()) { f.goes_by_its_ground(); f.again() } })),
             _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     }

@@ -40,6 +40,27 @@ pub fn folder() -> Option<String> {
     }
 }
 
+/// A number for what can be seen of a folder: its names, and when its pictures were written. A file that only grows,
+/// as one that is being downloaded, changes nothing.
+fn looks(folder: &str) -> u64 {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut all: Vec<_> = std::fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| {
+            let name = e.file_name();
+            let shows = name.to_string_lossy().rsplit_once('.').is_some_and(|(_, end)| crate::viewer::known(&end.to_lowercase()));
+            let written = e.metadata().ok().filter(|_| shows).and_then(|m| m.modified().ok());
+            (name, written)
+        })
+        .collect();
+    all.sort();
+    let mut h = DefaultHasher::new();
+    all.hash(&mut h);
+    h.finish()
+}
+
 /// Posts `msg` whenever something comes to or leaves the user's desktop folder.
 pub fn watch(target: &'static std::sync::atomic::AtomicIsize, msg: u32) {
     use std::sync::atomic::Ordering::Relaxed;
@@ -51,7 +72,8 @@ pub fn watch(target: &'static std::sync::atomic::AtomicIsize, msg: u32) {
         let _ = std::thread::Builder::new().name("desktop".into()).spawn(move || {
             // SAFETY: a wait on a handle of this thread, for as long as the program runs.
             unsafe {
-                let Ok(h) = FindFirstChangeNotificationW(&HSTRING::from(folder), false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME) else { return };
+                let Ok(h) = FindFirstChangeNotificationW(&HSTRING::from(&folder), false, FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME | FILE_NOTIFY_CHANGE_LAST_WRITE) else { return };
+                let mut was = looks(&folder);
                 loop {
                     WaitForSingleObject(h, INFINITE);
                     // Several changes at once are one.
@@ -59,8 +81,10 @@ pub fn watch(target: &'static std::sync::atomic::AtomicIsize, msg: u32) {
                     if FindNextChangeNotification(h).is_err() {
                         break;
                     }
+                    let new = looks(&folder);
+                    let same = std::mem::replace(&mut was, new) == new;
                     let to = target.load(Relaxed);
-                    if to != 0 {
+                    if to != 0 && !same {
                         let _ = PostMessageW(Some(HWND(to as _)), msg, WPARAM(0), LPARAM(0));
                     }
                 }

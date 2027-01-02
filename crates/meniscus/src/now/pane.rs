@@ -8,8 +8,9 @@ use std::collections::HashMap;
 use ui::controls::slider;
 use ui::ink::{faded, mixed, white};
 use ui::list::{self, Grown, List, Look, ROW, act, choice, grow, head, named};
+use ui::plate::Plate;
 use ui::panel::Panel;
-use ui::{Icon, Point, Rect, Side, Ui, Weight, apart, id, point};
+use ui::{Icon, Point, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 /// Around what stands in the pane.
@@ -54,8 +55,6 @@ pub struct More {
     pub open: Option<Which>,
     /// Where each button stands in the panel, as last drawn.
     from: [Rect; 5],
-    /// The top of what each list lies over, in the panel: its button, also where it comes out of the arrow on that.
-    over: [f32; 5],
     /// Where the corner of the panel is as its contents are drawn: on the screen, or in a picture of them.
     corner: Point,
     scroll: f32,
@@ -98,7 +97,7 @@ fn spans() -> List<'static, Quiet> {
 impl More {
     /// Nothing open and nothing read, as when the panel opens. A list still on its way back finds its button.
     pub fn renew(&mut self) {
-        *self = Self { from: self.from, over: self.over, ..Default::default() };
+        *self = Self { from: self.from, ..Default::default() };
     }
 
     /// The contents are drawn with their corner at `at`.
@@ -114,13 +113,11 @@ impl More {
     /// The button of a list stands at `at`, as the contents are drawn.
     pub(super) fn button(&mut self, which: Which, at: Rect) {
         self.from[which as usize] = self.in_panel(at);
-        self.over[which as usize] = self.from[which as usize].y;
     }
 
-    /// The arrow at `at` on the button at `on`: the list comes out of the arrow and covers the button whole.
-    pub(super) fn beside(&mut self, which: Which, at: Rect, on: Rect) {
-        self.from[which as usize] = self.in_panel(at);
-        self.over[which as usize] = self.in_panel(on).y;
+    /// Where the middle of a list's button is, in a panel at `r`: for the test pictures.
+    pub fn middle(&self, which: Which, r: Rect) -> Point {
+        self.from[which as usize].shifted(r.x, r.y).center()
     }
 
     pub fn toggle(&mut self, which: Which) {
@@ -199,7 +196,6 @@ impl Now {
     /// the picture that a moving panel carries: that has no room for glass. All their places are kept as places
     /// in the panel, so it does not matter whether it moves or where it stands. Gives what was picked.
     pub fn lists<W: Copy>(&mut self, ui: &Ui, panel: &Panel<W>) -> Option<Ask> {
-        self.arrows(ui, panel);
         let (cover, corner) = panel.outline();
         self.left(ui, cover);
         let size = panel.place();
@@ -226,9 +222,9 @@ impl Now {
                     Which::Light => (Icon::Sun, "Screens"),
                     Which::Wifi => (Icon::Wifi, "Wi-Fi"),
                     Which::Bluetooth => (Icon::Bluetooth, "Bluetooth"),
-                    Which::Quiet => (Icon::Moon, "Do not disturb"),
+                    Which::Quiet => (Icon::Moon, "Focus"),
                 };
-                if head(ui, id(("more head", which as usize)), top, Some(icon), None, name, None, g.k, open).clicked {
+                if head(ui, id(("more head", which as usize)), top, Some(icon), None, name, None, g.k, 1.0, open).clicked {
                     self.more.open = None;
                 }
                 list::line(ui, top, top.bottom() + list::LINE / 2.0, g.k);
@@ -239,18 +235,21 @@ impl Now {
                 let off = ui.spring(id("more scroll"), 0, self.more.scroll, 0.18, 1.0);
                 let asleep = ui.asleep.get();
                 ui.asleep.set(asleep || !open);
-                g.rows(ui, || ui.paint.dissolved(area.within(&g.r), off, most - off, || match which {
-                    Which::Sound => self.more.speakers(ui, area, area.y - off),
+                g.rows(ui, || ui.paint.dissolved(area.within(&g.r), off, most - off, || {
+                    let lies = Rect { y: area.y - off, ..area };
+                    let plate = || list::plate(ui, id(("more rows", which as usize)), lies);
+                    match which {
+                    Which::Sound => self.more.speakers(ui, area, lies.y, &plate()),
                     Which::Light => self.more.lights(ui, area, area.y - off),
-                    Which::Wifi => self.more.networks(ui, area, area.y - off),
-                    Which::Bluetooth => self.more.bluetooth(ui, area, area.y - off),
+                    Which::Wifi => self.more.networks(ui, area, lies.y, &plate()),
+                    Which::Bluetooth => self.more.bluetooth(ui, area, lies.y, &plate()),
                     Which::Quiet => {
                         let picked = spans().draw(ui, id("quiet"), Rect { y: area.y - off, h: spans().height(), ..area }, &Look::default()).clicked;
                         if picked.is_some() {
                             (self.more.quiet, self.more.open) = (picked, None);
                         }
                     }
-                }));
+                }}));
                 ui.asleep.set(asleep);
             });
         }
@@ -281,7 +280,7 @@ impl Now {
     /// Where an open list lies in a panel of this size.
     fn pane_in(&self, (w, h): (f32, f32), which: Which) -> Rect {
         let high = self.more.high(which).min(h - 2.0 * PAD);
-        let y = (self.more.over[which as usize] - PAD).min(h - PAD - high).max(PAD);
+        let y = (self.more.from[which as usize].y - PAD).min(h - PAD - high).max(PAD);
         Rect::new(PAD + 4.0, y, w - 2.0 * PAD - 8.0, high)
     }
 
@@ -330,17 +329,19 @@ fn track(ui: &Ui, key: ui::Id, r: Rect, area: Rect, value: f32) -> Option<f32> {
     moved
 }
 
-/// A row that can be clicked, lit under the pointer.
-fn row(ui: &Ui, key: ui::Id, r: Rect, area: Rect) -> ui::Touch {
+/// A row that can be clicked. The plate goes to it.
+fn row(ui: &Ui, key: ui::Id, r: Rect, area: Rect, plate: &Plate) -> ui::Touch {
     let t = if ui.over(area) { ui.touch(key, r) } else { Default::default() };
-    ui.paint.plate(apart(r), ROW / 2.0 - 2.0, faded(ui.ink.hover, t.wash));
+    if t.hover {
+        plate.on(list::lies(r));
+    }
     t
 }
 
 /// A row that does one thing. True when it was clicked.
-fn does(ui: &Ui, key: &str, r: Rect, area: Rect, icon: Icon, name: &str) -> bool {
+fn does(ui: &Ui, key: &str, r: Rect, area: Rect, icon: Icon, name: &str, plate: &Plate) -> bool {
     let key = id(key);
-    let t = row(ui, key, r, area);
+    let t = row(ui, key, r, area, plate);
     ui.paint.icon(point(r.x + 22.0, r.center().y), icon, 17.5, ui.ink.text, t.t);
     named(ui, key, Rect::new(r.x + WORDS, r.y, r.w - WORDS - 12.0, r.h), name, ui.ink.text, t.hover);
     t.clicked
@@ -390,32 +391,32 @@ impl More {
     }
 
     /// Before the networks nearby were wanted: the one in use, and the row that asks for the rest.
-    fn unasked(&mut self, ui: &Ui, area: Rect, mut y: f32) {
+    fn unasked(&mut self, ui: &Ui, area: Rect, mut y: f32, plate: &Plate) {
         if let Some(name) = &self.used {
             let at = Rect::new(area.x, y, area.w, ROW);
             let key = id("net used");
-            let t = row(ui, key, at, area);
+            let t = row(ui, key, at, area, plate);
             ui.paint.icon(point(at.x + 22.0, at.center().y), Icon::Wifi, 18.0, ui.ink.text, t.t);
-            ui.paint.icon(point(at.right() - 20.0, at.center().y), Icon::Check, 16.0, ui.ink.lit, 0.0);
+            ui.paint.icon(point(at.right() - 20.0, at.center().y), Icon::Check, 16.0, ui.ink.text, 0.0);
             named(ui, key, Rect::new(at.x + WORDS, at.y, at.w - WORDS - 38.0, at.h), name, ui.ink.text, t.hover);
             y += ROW;
         }
-        if does(ui, "net nearby", Rect::new(area.x, y, area.w, ROW), area, Icon::Search, "Show networks nearby") {
+        if does(ui, "net nearby", Rect::new(area.x, y, area.w, ROW), area, Icon::Search, "Show networks nearby", plate) {
             (self.nearby, self.wish) = (true, Some(Wish::Nearby));
             self.nets = wifi::Read { looking: true, ..Default::default() };
         }
         say(ui, area, y + ROW, "Windows may ask for your location first: the networks around you can tell where you are.");
     }
 
-    fn networks(&mut self, ui: &Ui, area: Rect, mut y: f32) {
+    fn networks(&mut self, ui: &Ui, area: Rect, mut y: f32, plate: &Plate) {
         if !self.nearby {
-            return self.unasked(ui, area, y);
+            return self.unasked(ui, area, y, plate);
         }
         if self.nets.nets.is_empty() {
             if self.nets.barred {
                 ui.paint.text(Rect::new(area.x + 14.0, y, area.w - 28.0, ROW), "No access to networks nearby", 15.0, Weight::Medium, Side::Left, ui.ink.text);
                 say(ui, area, y + ROW, "Location was refused or is turned off. Windows lists the networks around you only with it.");
-                if does(ui, "net location", Rect::new(area.x, y + ROW + SAY, area.w, ROW), area, Icon::Gear, "Open location settings") {
+                if does(ui, "net location", Rect::new(area.x, y + ROW + SAY, area.w, ROW), area, Icon::Gear, "Open location settings", plate) {
                     self.wish = Some(Wish::Location);
                 }
             } else if self.nets.looking {
@@ -434,7 +435,7 @@ impl More {
         for n in &self.nets.nets {
             let at = Rect::new(area.x, y, area.w, ROW);
             let key = id(("net", &n.ssid));
-            let t = row(ui, key, at, area);
+            let t = row(ui, key, at, area, plate);
             let can = n.join() != wifi::Join::No;
             let ink = if can { ui.ink.text } else { ui.ink.third };
             // Its signal, as three bars.
@@ -455,7 +456,7 @@ impl More {
             };
             let mut right = at.right() - 12.0;
             if n.used {
-                ui.paint.icon(point(right - 8.0, at.center().y), Icon::Check, 16.0, ui.ink.lit, 0.0);
+                ui.paint.icon(point(right - 8.0, at.center().y), Icon::Check, 16.0, ui.ink.text, 0.0);
                 right -= 26.0;
             }
             if n.auth != wifi::Auth::Open {
@@ -515,7 +516,7 @@ impl More {
         }
     }
 
-    fn bluetooth(&mut self, ui: &Ui, area: Rect, mut y: f32) {
+    fn bluetooth(&mut self, ui: &Ui, area: Rect, mut y: f32, plate: &Plate) {
         if self.bt.devices.is_empty() {
             let words = if self.bt.unavailable {
                 "Bluetooth is unavailable"
@@ -531,7 +532,7 @@ impl More {
         for dev in &self.bt.devices {
             let at = Rect::new(area.x, y, area.w, ROW);
             let key = id(("bt", dev.addr));
-            let t = row(ui, key, at, area);
+            let t = row(ui, key, at, area, plate);
             let icon = match dev.kind {
                 bt::Kind::Audio => Icon::Headphones,
                 bt::Kind::Keyboard => Icon::Keyboard,
@@ -587,15 +588,15 @@ impl More {
         }
     }
 
-    fn speakers(&mut self, ui: &Ui, area: Rect, mut y: f32) {
+    fn speakers(&mut self, ui: &Ui, area: Rect, mut y: f32, plate: &Plate) {
         let mut chosen = None;
         for o in &self.sounds.outputs {
             let at = Rect::new(area.x, y, area.w, ROW);
             let key = id(("output", &o.id));
-            let t = row(ui, key, at, area);
+            let t = row(ui, key, at, area, plate);
             let c = point(at.x + 22.0, at.center().y);
             if o.used {
-                ui.paint.icon(c, Icon::Check, 16.0, ui.ink.lit, 0.0);
+                ui.paint.icon(c, Icon::Check, 16.0, ui.ink.text, 0.0);
             } else {
                 ui.paint.icon(c, if o.phones { Icon::Headphones } else { Icon::Sound }, 17.5, ui.ink.second, t.t);
             }
@@ -697,12 +698,12 @@ mod tests {
         assert_eq!(more.rows(Which::Wifi), ROW);
     }
 
-    /// Its list comes out of an arrow, yet lies over all of the button under it: never across its middle.
+    /// Its list lies over all of the button it came out of: never across its middle.
     #[test]
-    fn a_list_of_an_arrow_covers_the_button_whole() {
+    fn a_list_covers_its_button_whole() {
         let mut now = screens(2);
-        let on = Rect::new(20.0, 90.0, 56.0, 56.0);
-        now.more.beside(Which::Quiet, super::super::Arrow::place(on.center()), on);
+        let on = Rect::new(22.0, 158.0, 204.0, 58.0);
+        now.more.button(Which::Quiet, on);
         let pane = now.pane_in((PLACE.w, PLACE.h), Which::Quiet);
         assert!(pane.y <= on.y && pane.bottom() >= on.bottom(), "{pane:?}");
     }

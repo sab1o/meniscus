@@ -12,6 +12,7 @@ use render::Device;
 use render::glass::board::Pane;
 use render::glass::recipe::Recipe;
 use std::collections::{HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::{Duration, Instant};
 use ui::alert::{Alert, Tone};
 use ui::controls::{bar_of, button, orb};
@@ -743,11 +744,35 @@ impl Page {
         self.held.retain(|p, h| !still || p == now || (near.contains(p.as_str()) && h.has <= most));
     }
 
+    /// What the picture looks like in this frame: another number where it is another picture, or elsewhere.
+    fn seen_now(&self) -> u64 {
+        let mut h = DefaultHasher::new();
+        let b = self.ui.board.bounds();
+        (self.path(), self.held.get(self.path()).map(|p| p.has), self.turns, self.win.full, self.marks.is_some()).hash(&mut h);
+        [self.is.0, self.is.1, self.is.2, self.push, self.turning, b.w, b.h].map(f32::to_bits).hash(&mut h);
+        h.finish()
+    }
+
+    /// What is drawn from now on stands on a pane at `r`, and goes by what of the picture is behind it: a strip of
+    /// the page beside it does not count.
+    fn stand(&mut self, who: &str, r: Rect) {
+        let b = self.ui.board.bounds();
+        let over = self.map(b).map(|m| {
+            let (w, h) = if m.turns % 2 == 0 { m.size } else { (m.size.1, m.size.0) };
+            let p = Rect::around(m.mid, w * m.z, h * m.z);
+            let (x, y) = (r.x.max(p.x), r.y.max(p.y));
+            Rect::new(x, y, r.right().min(p.right()) - x, r.bottom().min(p.bottom()) - y)
+        });
+        let most = over.filter(|o| o.w > 0.0 && o.h > 0.0 && o.w * o.h > r.w * r.h * 0.4);
+        self.ui.stand(id(who), most.unwrap_or(r));
+    }
+
     /// All that lies over the picture.
     fn controls(&mut self, b: Rect) {
         self.seen = glass::seen(&self.ui, id("view-glass"), show::Page::awake(self));
         glass::over(self, |p| &p.ui, self.seen, |p| {
             p.glass(b);
+            p.stand("view-words", layout::text_button((b.w, b.h), layout::view_bar((b.w, b.h), 9)));
             p.words_glass(b);
         });
     }
@@ -765,7 +790,10 @@ impl Page {
             }
             s
         };
+        // Every pane goes by the part of the picture it lies on.
+        self.stand("view-head", self.over[0]);
         let head = glass::head(&self.ui, name(self.path()), &place);
+        self.stand("view-win", glass::buttons(b.w));
         let (win, clicked) = glass::window(&self.ui, &self.win);
         self.act.extend(clicked.map(Do::Win));
         let tools = [
@@ -783,6 +811,7 @@ impl Page {
         let writing = self.marks.is_some();
         let t = self.ui.spring_from(id("view-edit"), 0, 0.0, if writing { 1.0 } else { 0.0 }, if writing { 0.36 } else { 0.28 }, if writing { 0.86 } else { 1.0 });
         let low = layout::view_bar((b.w, b.h), tools.len());
+        self.stand("view-bar", low);
         // No names while it turns.
         if (t - f32::from(u8::from(writing))).abs() > 0.004 {
             self.ui.hush();
@@ -854,7 +883,7 @@ impl Page {
         let mut looked = None;
         let pen = view.iter().position(|v| v.0 == Icon::Pen).unwrap_or(0);
         let mut touches: Vec<ui::Touch> = (0..view.len()).map(|i| if writing { Default::default() } else { ui.touch(id(("view-tools", i)), Rect { x: seen_at(i).x - step / 2.0, y: r.y, w: step, h: r.h }) }).collect();
-        ui::controls::mark(ui, id("view-mark"), r, (r.w - 8.0) / view.len() as f32, &mut touches);
+        let drop = ui::controls::mark(ui, id("view-mark"), r, (r.w - 8.0) / view.len() as f32, &mut touches);
         for (i, ((icon, name), touch)) in view.iter().zip(&touches).enumerate() {
             ui.hint(touch, name, cell(i));
             if i != pen && gone > 0.0 {
@@ -864,6 +893,7 @@ impl Page {
                 looked = Some(*icon);
             }
         }
+        drop.draw(ui);
         // The one that is taken: the pen of Edit runs to where it stands among the tools.
         let on = all.iter().position(|t| t.0 == pens.tool).unwrap_or(0);
         let goal = e.tools[on].x - e.bar.x;
@@ -1127,6 +1157,7 @@ impl Page {
 
     fn said(&mut self, b: Rect) {
         let y = b.bottom() - 18.0 - 54.0 - 36.0 - 60.0 * f32::from(u8::from(self.palette));
+        self.ui.stand(id("view-said"), Rect::around(point(b.center().x, y), 160.0, 42.0));
         self.note.take_if(|n| !n.draw(&self.ui, y));
     }
 
@@ -1145,6 +1176,9 @@ impl Page {
     }
 
     fn draw_menu(&mut self) {
+        if let Some(r) = self.menu.place() {
+            self.ui.stand(id("view-menu"), r);
+        }
         if let Some(p) = self.menu.draw(&self.ui, &|_| None) {
             self.menu.close();
             self.pick(p);
@@ -1376,11 +1410,14 @@ impl show::Page for Page {
         }
         let covered = asks || self.menu.is_open();
         self.ui.covered.set(covered.then_some(b));
+        let page = self.ui.ink;
+        self.ui.look_back(self.seen_now(), id("view-head"));
         self.controls(b);
         self.ui.covered.set(None);
         self.said(b);
         self.draw_menu();
         if let Some(alert) = &mut self.alert {
+            self.ui.stand(id("view-alert"), Rect::around(b.center(), 300.0, 160.0));
             let mut done = false;
             let picked = alert.draw(&self.ui, &mut done);
             if done {
@@ -1391,6 +1428,7 @@ impl show::Page for Page {
             }
         }
         self.ui.show_hint();
+        self.ui.ink = page;
         self.want();
         Ok((self.ui.end()?, std::mem::take(&mut self.act)))
     }

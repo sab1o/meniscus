@@ -42,13 +42,16 @@ impl Frame {
             boxes[i] = [c.x, c.y, r.w / 2.0, r.h / 2.0];
             forms[i] = [round.clamp(0.0, short / 2.0), bevel, bend, short];
         }
+        let [soft, wide, share, calm] = look.blurs();
+        let lens = look.lens > 0.0;
         Self {
             boxes,
             forms,
-            mood: [look.veil, look.shade, look.solid, if look.lens > 0.0 { look.lens } else { there }],
+            mood: [look.regular, look.shade, look.solid, if lens { look.lens } else { there }],
             tint: look.tint,
-            material: [look.frost, look.around(), look.shine, if look.thumb == Thumb::Mark { 0.0 } else { 1.0 }],
+            material: [if lens { look.frost } else { soft }, if lens { look.around() } else { wide }, look.shine, if look.thumb == Thumb::Mark { 0.0 } else { 1.0 }],
             around: [look.shadow, merge, scale, opacity],
+            flight: [0.0, share, if !lens { 0.0 } else if look.thumb == Thumb::Mark { look.fringe * look.lens } else { 0.25 * look.fringe }, calm],
             ..Default::default()
         }
     }
@@ -478,6 +481,16 @@ impl Canvas {
         unsafe { self.shown.view.GetResource()?.cast() }
     }
 
+    /// Which memory it is.
+    pub(super) fn id(&self) -> usize {
+        self.shown.view.as_raw() as usize
+    }
+
+    /// The row of the screen it begins with.
+    pub(super) fn top(&self) -> u32 {
+        self.top
+    }
+
     /// Whether both are the same memory.
     pub fn same(&self, other: &Self) -> bool {
         self.shown.view == other.shown.view
@@ -522,6 +535,11 @@ pub struct Low {
 }
 
 impl Low {
+    /// What it holds on the card, for `MENISCUS_HEAPS`.
+    pub fn stands(&self) -> String {
+        format!("foot {:?} all {:?} lent {}", self.foot.size(), self.all.size(), self.lent)
+    }
+
     /// The rows that are there as they are: glass that reads no others stands on them alone.
     pub fn foot(&self) -> &Canvas {
         &self.foot
@@ -611,6 +629,8 @@ pub(crate) struct Kit {
     pixel: ID3D11PixelShader,
     /// For a thumb in the hand.
     lens: ID3D11PixelShader,
+    /// For the edge a page is scrolled under.
+    edge: ID3D11PixelShader,
     constants: ID3D11Buffer,
     sampler: ID3D11SamplerState,
     /// Premultiplied glass over what the target already shows.
@@ -620,6 +640,14 @@ pub(crate) struct Kit {
 pub(super) struct Gpu {
     pub dev: Device,
     kit: Arc<Kit>,
+}
+
+/// Which of the shaders.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Made {
+    Glass,
+    Lens,
+    Edge,
 }
 
 impl Gpu {
@@ -634,7 +662,7 @@ impl Kit {
         // SAFETY: creation calls with descriptions and results that outlive them.
         dev.check(unsafe {
             (|| {
-                let (mut vertex, mut pixel, mut lens, mut constants, mut sampler, mut state) = (None, None, None, None, None, None);
+                let (mut vertex, mut pixel, mut lens, mut edge, mut constants, mut sampler, mut state) = (None, None, None, None, None, None, None);
                 let mut blend = None;
                 let mut desc = D3D11_BLEND_DESC::default();
                 desc.RenderTarget[0] = D3D11_RENDER_TARGET_BLEND_DESC {
@@ -651,6 +679,7 @@ impl Kit {
                 d3d.CreateVertexShader(include_bytes!("glass.vs.cso"), None, Some(&mut vertex))?;
                 d3d.CreatePixelShader(include_bytes!("glass.ps.cso"), None, Some(&mut pixel))?;
                 d3d.CreatePixelShader(include_bytes!("glass.lens.cso"), None, Some(&mut lens))?;
+                d3d.CreatePixelShader(include_bytes!("glass.edge.cso"), None, Some(&mut edge))?;
                 let desc = D3D11_BUFFER_DESC {
                     ByteWidth: size_of::<Frame>() as u32,
                     Usage: D3D11_USAGE_DEFAULT,
@@ -682,6 +711,7 @@ impl Kit {
                     vertex: made(vertex)?,
                     pixel: made(pixel)?,
                     lens: made(lens)?,
+                    edge: made(edge)?,
                     constants: made(constants)?,
                     sampler: made(sampler)?,
                     blend: made(blend)?,
@@ -694,7 +724,7 @@ impl Kit {
 impl Gpu {
     /// One frame of glass inside `room` (pixels of `target`), over what is there. `faces`: the picture behind, the
     /// button's face and the sheet's contents.
-    pub fn lay(&self, target: &ID3D11Texture2D, room: Rect, frame: &Frame, lens: bool, faces: [Option<&Shown>; 3]) -> Result<()> {
+    pub fn lay(&self, target: &ID3D11Texture2D, room: Rect, frame: &Frame, kind: Made, faces: [Option<&Shown>; 3]) -> Result<()> {
         let mut rtv = None;
         // SAFETY: a view of a render target of the shared device.
         self.dev.check(unsafe { self.dev.d3d().CreateRenderTargetView(target, None, Some(&mut rtv)) })?;
@@ -710,7 +740,7 @@ impl Gpu {
                 c.UpdateSubresource(&k.constants, 0, None, (&raw const *frame).cast(), 0, 0);
                 c.IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
                 c.VSSetShader(&k.vertex, None);
-                c.PSSetShader(if lens { &k.lens } else { &k.pixel }, None);
+                c.PSSetShader(match kind { Made::Glass => &k.pixel, Made::Lens => &k.lens, Made::Edge => &k.edge }, None);
                 c.PSSetConstantBuffers(0, Some(&[Some(k.constants.clone())]));
                 c.PSSetSamplers(0, Some(&[Some(k.sampler.clone())]));
                 c.PSSetShaderResources(0, Some(&views));
@@ -759,7 +789,7 @@ mod tests {
             };
             let target = texture(&dev, SIZE.0, SIZE.1, false).unwrap();
             let faces = [Some(&behind.shown), None, Some(&face.shown)];
-            gpu.lay(&target, Rect::new(0.0, 0.0, SIZE.0 as f32, SIZE.1 as f32), &frame, false, faces).unwrap();
+            gpu.lay(&target, Rect::new(0.0, 0.0, SIZE.0 as f32, SIZE.1 as f32), &frame, Made::Glass, faces).unwrap();
             // SAFETY: queries of the device, on this thread alone.
             let mut took: Vec<f64> = unsafe {
                 let ctx = dev.d3d().GetImmediateContext().unwrap();
@@ -774,7 +804,7 @@ mod tests {
                         ctx.Begin(&all);
                         ctx.End(&a);
                         for _ in 0..8 {
-                            gpu.lay(&target, Rect::new(0.0, 0.0, SIZE.0 as f32, SIZE.1 as f32), &frame, false, faces).unwrap();
+                            gpu.lay(&target, Rect::new(0.0, 0.0, SIZE.0 as f32, SIZE.1 as f32), &frame, Made::Glass, faces).unwrap();
                         }
                         ctx.End(&b);
                         ctx.End(&all);

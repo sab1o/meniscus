@@ -588,6 +588,7 @@ impl Window {
                         Some(u) => drop(u.patch(&dev, (0, 0), (w, h), &px)),
                         None => self.page.under = Canvas::of_pixels(&dev, w, h, &px).ok(),
                     }
+                    self.page.shot += 1;
                     news = true;
                     self.again();
                 }
@@ -673,7 +674,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 with(|w| w.pointer(lparam, Some(false)));
             }
             WM_ERASEBKGND => return LRESULT(1),
-            _ if crate::config::looks_anew(msg, wparam) => drop(with(|w| { w.page.ui.still = !style::motion(); if w.page.ui.turn_to(ui::ink::Ink::of(style::dark())) { w.again() } })),
+            _ if crate::config::looks_anew(msg, wparam) => drop(with(|w| { w.page.ui.still = !style::motion(); if w.page.ui.set_night(style::dark()) { w.again() } })),
             _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     }

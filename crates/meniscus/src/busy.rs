@@ -12,7 +12,7 @@ use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
-use ui::ink::{Ink, faded};
+use ui::ink::faded;
 use ui::{Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -116,8 +116,12 @@ impl Cards {
     /// One frame of all cards. True while another one is needed.
     fn frame(&mut self, ui: &mut Ui, jobs: &mut Vec<Arc<Job>>, under: Option<&Canvas>, dt: f32) -> Result<bool> {
         ui.advance(dt);
-        ui.begin();
         let b = ui.board.bounds();
+        if let Some(under) = under {
+            ui.look(under, 0, [id("cards")]);
+            ui.stand(id("cards"), Rect::new(EDGE, b.bottom() - EDGE - CARD.1, CARD.0, CARD.1));
+        }
+        ui.begin();
         let right = EDGE + CARD.0;
         let (mut stand, mut floor) = job::cards(ui, jobs, under, right, b.bottom() - EDGE, AFTER);
         let mut busy = false;
@@ -207,7 +211,6 @@ impl View {
         let under = Canvas::of_screen(&dev, area).ok();
         let surface = Surface::on(&dev, hwnd, w, h, 2)?;
         let mut ui = Ui::new(&dev, (w, h), scale, style::dark())?;
-        ui.ink = Ink::of(style::dark());
         ui.still = !style::motion();
         // SAFETY: our own window.
         let _ = unsafe { ShowWindow(hwnd, SW_SHOWNA) };
@@ -349,7 +352,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 with(|s| s.pointer(hwnd, lparam, Some(false)));
             }
             WM_ERASEBKGND => return LRESULT(1),
-            _ if crate::config::looks_anew(msg, wparam) => drop(with(|s| s.view.as_mut().is_some_and(|v| { v.ui.still = !style::motion(); v.ui.turn_to(Ink::of(style::dark())) }).then(|| s.look(hwnd)))),
+            _ if crate::config::looks_anew(msg, wparam) => drop(with(|s| s.view.as_mut().is_some_and(|v| { v.ui.still = !style::motion(); v.ui.set_night(style::dark()) }).then(|| s.look(hwnd)))),
             _ => return DefWindowProcW(hwnd, msg, wparam, lparam),
         }
     }

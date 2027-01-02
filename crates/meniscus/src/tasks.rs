@@ -46,7 +46,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{BOOL, Result, w};
 
-const MIN: (f32, f32) = (760.0, 500.0);
+const MIN: (f32, f32) = (940.0, 560.0);
 /// The small window.
 const MINI: (f32, f32) = (300.0, 170.0);
 const WM_MOUSELEAVE: u32 = 0x02A3;
@@ -399,14 +399,14 @@ pub fn run(forced: Option<bool>, dev: Option<Device>) -> Result<()> {
         let class = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: instance.into(), lpszClassName: w!("meniscus.Tasks"), hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
         RegisterClassW(&class);
         let (m, scale) = crate::float::monitor();
-        let (w, h) = (((960.0 * scale) as i32).min(m.right - m.left), ((700.0 * scale) as i32).min(m.bottom - m.top));
+        let (w, h) = (((1180.0 * scale) as i32).min(m.right - m.left), ((760.0 * scale) as i32).min(m.bottom - m.top));
         let (x, y) = (m.left + (m.right - m.left - w) / 2, m.top + (m.bottom - m.top - h) / 2);
         let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED, class.lpszClassName, w!("Task Manager"), WS_OVERLAPPEDWINDOW, x, y, w, h, None, None, Some(instance.into()), None)?;
         let dark = forced.unwrap_or_else(style::dark);
         crate::frame::dress(hwnd, dark);
         let dev = dev.map_or_else(Device::new, Ok)?;
         let size = (w.max(1) as u32, h.max(1) as u32);
-        let surface = Surface::on(&dev, hwnd, size.0, size.1, 2)?;
+        let surface = crate::frame::surface(&dev, hwnd, size, dark)?;
         let config = Config::load();
         // Reading starts while the window is being made ready.
         let (asks, asked) = channel();
@@ -485,7 +485,8 @@ impl Window {
         if self.page.ui.turn_to(Ink::page(dark)) {
             self.again();
         }
-        crate::frame::rim(self.hwnd, self.page.ui.dark());
+        crate::ground::lay(&self.page.ui);
+        crate::frame::rim(&self.surface, self.hwnd, self.page.ui.dark());
         self.page.ui.still = !style::motion();
     }
 
@@ -687,6 +688,10 @@ fn settle(hwnd: HWND) {
                         }
                     });
                 }
+                continue;
+            }
+            Do::Settings => {
+                crate::config::open_settings_at("Task Manager");
                 continue;
             }
             Do::Mini(on) => {
@@ -901,7 +906,10 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 });
                 return LRESULT(if drags == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
             }
-            WM_NCACTIVATE => return crate::frame::activate(hwnd, wparam),
+            WM_NCACTIVATE => {
+                with(|w| w.surface.awake(wparam.0 != 0));
+                return crate::frame::activate(hwnd, wparam);
+            }
             WM_ACTIVATE => {
                 with(|w| {
                     let _ = w.asks.send(Ask::Now);
@@ -1100,6 +1108,7 @@ fn made_up() -> (Vec<Proc>, Perf) {
         l
     };
     perf.cpu = wave(0.0, 34.0, 16.0);
+    perf.kernel = wave(0.6, 11.0, 5.0);
     perf.cores = (0..16).map(|i| wave(i as f32 * 1.7, 30.0, 18.0)).collect();
     perf.memory = wave(2.0, 44.0, 1.5);
     perf.disks = vec![perf::Part { id: 0, name: "Disk 0".into(), line: wave(4.0, 12.0, 10.0), read: 4.2e6, out: 9.0e5, ..Default::default() }];
@@ -1193,7 +1202,7 @@ fn changes(dev: &Device, dark: bool, save: &dyn Fn(&str, (u32, u32), &[u8]) -> R
     page.ui.pointer = Default::default();
     page.choose(page::Item::Memory);
     shot(&mut page, "c-item")?;
-    click(&mut page, point(100.0, 664.0));
+    click(&mut page, point(642.0, 40.0));
     for _ in 0..2 {
         for act in page.frame(1.0 / 120.0)?.1 {
             if let Do::NewTask(from) = act {
@@ -1246,6 +1255,16 @@ pub fn first_frame(dev: &Device, surface: &Surface, dark: bool, step: &mut dyn F
     page.ui.board.show(surface)
 }
 
+/// The charts of a made-up PC.
+#[cfg(test)]
+pub fn demo(dev: &Device, size: (u32, u32)) -> Result<Page> {
+    let mut page = Page::new(dev, size, 1.0, true)?;
+    let (all, perf) = made_up();
+    page.read(all, perf);
+    page.show(Tab::Performance);
+    Ok(page)
+}
+
 /// The window's moments as pictures. `save` writes what was drawn.
 pub fn film(dev: &Device, dark: bool, write: &dyn Fn(&str, (u32, u32), &[u8]) -> Result<()>) -> Result<()> {
     let save = |name: &str, ui: &ui::Ui| -> Result<()> { write(name, ui.board.size(), &ui.board.read()?) };
@@ -1266,6 +1285,7 @@ pub fn film(dev: &Device, dark: bool, write: &dyn Fn(&str, (u32, u32), &[u8]) ->
     {
         let mut early = perf.clone();
         early.cpu = perf::Line([18.0, 26.0, 42.0, 34.0].into());
+        early.kernel = perf::Line([6.0, 9.0, 12.0, 10.0].into());
         early.memory = perf::Line([41.0, 42.0, 43.0, 44.0].into());
         page.read(all.clone(), early);
         page.show(Tab::Performance);
@@ -1304,6 +1324,16 @@ pub fn film(dev: &Device, dark: bool, write: &dyn Fn(&str, (u32, u32), &[u8]) ->
     run(&mut page, 0.5)?;
     page.sort_by(procs::By::Cpu);
     run(&mut page, 0.5)?;
+    // The pointer stays on the field, as after the click.
+    page.ui.pointer.at = Some(point(430.0, 40.0));
+    for (way, on) in [("in", true), ("out", false)] {
+        page.asks = on;
+        for n in 0..20 {
+            run(&mut page, 0.035)?;
+            save(&format!("t-find-{way}-{n}"), &page.ui)?;
+        }
+    }
+    page.ui.pointer.at = None;
     for c in "an".chars() {
         page.typed(c);
     }
@@ -1322,17 +1352,28 @@ pub fn film(dev: &Device, dark: bool, write: &dyn Fn(&str, (u32, u32), &[u8]) ->
     page.show(Tab::Performance);
     run(&mut page, 4.0)?;
     save("t-performance", &page.ui)?;
+    // As it opens.
+    {
+        let mut wide = Page::new(dev, (1180, 760), 1.0, dark)?;
+        let (all, perf) = made_up();
+        wide.read(all, perf);
+        for (tab, name) in [(Tab::Performance, "t-wide"), (Tab::Processes, "t-wide-processes"), (Tab::Services, "t-wide-services")] {
+            wide.show(tab);
+            run(&mut wide, 1.0)?;
+            save(name, &wide.ui)?;
+        }
+    }
     page.wheel(-4.0);
     run(&mut page, 0.8)?;
     save("t-performance-low", &page.ui)?;
     for (item, name) in [(page::Item::Memory, "t-memory"), (page::Item::Disk(0), "t-disk"), (page::Item::Net(1), "t-network"), (page::Item::Card(0), "t-graphics")] {
         page.choose(item);
-        // Half way out of its place in the list.
-        run(&mut page, 0.1)?;
-        if name == "t-memory" {
-            save("t-growing", &page.ui)?;
+        // On its way from the one before.
+        for n in 0..8 {
+            run(&mut page, 0.035)?;
+            save(&format!("{name}-{n}"), &page.ui)?;
         }
-        run(&mut page, 0.9)?;
+        run(&mut page, 0.7)?;
         save(name, &page.ui)?;
     }
     {
@@ -1515,7 +1556,7 @@ pub fn film(dev: &Device, dark: bool, write: &dyn Fn(&str, (u32, u32), &[u8]) ->
 const TOP_ROW: f32 = 112.0 + 36.0 + 17.0;
 
 /// Where "Performance" stands in the sidebar.
-const TAB_TWO: f32 = 142.0;
+const TAB_TWO: f32 = 181.0;
 
 
 #[cfg(test)]

@@ -23,9 +23,9 @@ use std::sync::Arc;
 use std::time::Instant;
 use ui::alert::Alert;
 use ui::controls::{bar, button, switch};
-use ui::ink::{Ink, faded, mixed};
+use ui::ink::{Ink, faded};
 use ui::list::{List, act, choice};
-use ui::{Icon, Point, Rect, Side, Ui, Weight, apart, id, point};
+use ui::{Icon, Point, Rect, Side, Ui, Weight, apart, edge, id, point, side};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_core::Result;
@@ -38,10 +38,14 @@ use menu::{Affinity, Asked, Menu, Of, Said};
 use ui::popup::Popup;
 
 pub const SIDE: f32 = 208.0;
-const ITEM: f32 = 40.0;
+const ITEM: f32 = 43.0;
 const NAV: f32 = 44.0;
 /// Where the lists begin, under the title and the headings.
 const TOP: f32 = 112.0;
+/// From this width on there is room for words at the top.
+const ROOMY: f32 = 1080.0;
+/// How large the name of a page is.
+const NAME: f32 = 20.0;
 const ROW: f32 = 34.0;
 const HEAD: f32 = 36.0;
 const ENTRY: f32 = 56.0;
@@ -109,16 +113,17 @@ pub enum Tab {
 }
 
 pub const TABS: [(Icon, &str, Tab); 6] = [
-    (Icon::List, "Processes", Tab::Processes),
+    (Icon::Layers, "Processes", Tab::Processes),
     (Icon::Table, "Details", Tab::Details),
     (Icon::Activity, "Performance", Tab::Performance),
-    (Icon::Gear, "Services", Tab::Services),
+    (Icon::Cog, "Services", Tab::Services),
     (Icon::Power, "Startup", Tab::Startup),
     (Icon::People, "Users", Tab::Users),
 ];
 
 /// How often it reads, by name; None between the readings where it is paused.
 pub const SPEEDS: [(&str, Option<u64>); 4] = [("High", Some(500)), ("Normal", Some(1000)), ("Low", Some(4000)), ("Paused", None)];
+const PAUSED: usize = SPEEDS.len() - 1;
 
 /// What the user chose in the menu at the window's buttons.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -171,6 +176,8 @@ pub enum Do {
     Dump(Proc),
     /// Into the small window, or back.
     Mini(bool),
+    /// Our settings, where the task manager's are.
+    Settings,
     /// Ask for "Run new task": the lines typed before are read first.
     NewTask(Rect),
     Browse,
@@ -234,12 +241,14 @@ pub struct Page {
     users_open: HashSet<u32>,
     affinity: Option<Affinity>,
     panel: Option<run::Panel>,
-    /// What Performance shows large, and where its graph grew from.
+    /// What Performance shows large, its graph as it stands there and where, and as it was before this one.
     pub item: Item,
-    grew: Rect,
-    /// What was on screen a frame ago, by tab and measured thing, and the picture of what is going.
+    curve: performance::Curve,
+    before: performance::Curve,
+    card: Rect,
+    /// What was on screen a frame ago, by tab and measured thing, and the pictures of what is going.
     drawn: Option<(Tab, Item)>,
-    going: Option<Print>,
+    going: Vec<Print>,
     /// It is the small window now.
     pub mini: bool,
     pub options: Options,
@@ -254,6 +263,8 @@ pub struct Page {
     tap: Option<Point>,
     /// Since when rows may glide: something the user did moved them.
     glide: Option<Instant>,
+    /// How quickly it reads again once it goes on.
+    speed: usize,
     /// Where the buttons at the top begin: left of them the window is dragged.
     buttons: f32,
     /// How high the page is, and the room it has.
@@ -305,6 +316,7 @@ impl Page {
     pub fn new(dev: &Device, size: (u32, u32), scale: f32, dark: bool) -> Result<Self> {
         let mut ui = Ui::new(dev, size, scale, dark)?;
         ui.ink = Ink::page(dark);
+        crate::ground::lay(&ui);
         Ok(Self {
             ui,
             maximized: false,
@@ -338,13 +350,16 @@ impl Page {
             sessions: None,
             users_open: HashSet::new(),
             affinity: None,
+            speed: 1,
             buttons: 0.0,
             glide: None,
             panel: None,
             item: Item::Cpu,
-            grew: Rect::default(),
+            curve: Default::default(),
+            before: Default::default(),
+            card: Rect::default(),
             drawn: None,
-            going: None,
+            going: Vec::new(),
             mini: false,
             options: Options::default(),
             picked: HashSet::new(),
@@ -719,7 +734,9 @@ impl Page {
         if self.mini {
             return !(p.x > w - 40.0 && p.y < 38.0);
         }
-        self.alert.is_none() && p.y < NAV + 24.0 && p.x < buttons && !(p.x >= self.field.x && p.x < self.field.right() && p.y >= self.field.y) && !self.popup.covers(p)
+        let button = side::button(&self.ui, SIDE, 40.0);
+        let on_it = p.x >= button.x && p.x < button.right() && p.y >= button.y && p.y < button.bottom();
+        !on_it && self.alert.is_none() && p.y < NAV + 24.0 && p.x < buttons && !(p.x >= self.field.x && p.x < self.field.right() && p.y >= self.field.y) && !self.popup.covers(p)
     }
 
     // ---- drawing
@@ -744,7 +761,7 @@ impl Page {
         let ink = self.ui.ink;
         self.ui.paint.plate(b, 0.0, ink.page);
         if self.mini {
-            (self.drawn, self.going) = (None, None);
+            (self.drawn, self.going) = (None, Vec::new());
             self.small(b);
             return Ok((self.ui.end()?, std::mem::take(&mut self.act)));
         }
@@ -752,7 +769,9 @@ impl Page {
         let menu = self.popup.is_open() && !(self.ui.pointer.menu && self.ui.pointer.at.is_some_and(|p| !self.popup.covers(p)));
         let covered = self.alert.is_some() || menu || self.affinity.as_ref().is_some_and(|a| a.open) || self.running();
         self.ui.covered.set(covered.then_some(b));
-        let page = Rect::new(SIDE, 0.0, b.w - SIDE, b.h);
+        side::step(&self.ui);
+        let left = side::beside(&self.ui, SIDE);
+        let page = Rect::new(left, 0.0, b.w - left, b.h);
         match self.tab {
             Tab::Processes => self.processes(page),
             Tab::Details => self.details(page),
@@ -763,19 +782,55 @@ impl Page {
         }
         self.sidebar(Rect::new(0.0, 0.0, SIDE, b.h));
         let r = Rect::new(b.right() - 16.0 - 176.0, 18.0, 176.0, 44.0);
-        let icons = [Icon::Gear, Icon::Min, if self.maximized { Icon::Restore } else { Icon::Max }, Icon::Close];
+        let icons = [Icon::Dots, Icon::Min, if self.maximized { Icon::Restore } else { Icon::Max }, Icon::Close];
         match bar(&self.ui, "window", r, &icons) {
-            Some(Icon::Gear) => self.open_menu(Of::Options, Rect::new(r.x + 4.0, r.y + 4.0, 36.0, 36.0)),
+            Some(Icon::Dots) => self.open_menu(Of::Options, Rect::new(r.x + 4.0, r.y + 4.0, 36.0, 36.0)),
             Some(Icon::Min) => self.act.push(Do::Min),
             Some(Icon::Close) => self.act.push(Do::Close),
             Some(_) => self.act.push(Do::Max),
             None => {}
         }
-        let mut left = r.x - 4.0;
+        // What can be done on every page, and on this one.
+        let paused = self.options.speed == PAUSED;
+        let mut tools = vec![if paused { (Icon::Play, "Go on") } else { (Icon::Pause, "Pause") }];
+        if self.tab == Tab::Performance {
+            tools.push((Icon::Windowed, "Small view"));
+        }
+        let wide = 8.0 + 40.0 * tools.len() as f32;
+        let at = Rect::new(r.x - 8.0 - wide, r.y, wide, r.h);
+        let cell = |i: usize| Rect::new(at.x + 4.0 + 40.0 * i as f32, at.y + 4.0, 40.0, 36.0);
+        self.stops.extend((0..tools.len()).map(cell));
+        match ui::controls::bar_of(&self.ui, "tools", at, &tools) {
+            Some(Icon::Windowed) => self.act.push(Do::Mini(true)),
+            Some(_) => {
+                if !paused {
+                    self.speed = self.options.speed;
+                }
+                self.options.speed = if paused { self.speed } else { PAUSED };
+                self.act.push(Do::Options(self.options));
+            }
+            None => {}
+        }
+        // With its name where there is room for it.
+        let words = ui::say::say("Run new task");
+        let named = 50.0 + self.ui.paint.width(&words, 14.5, Weight::Medium);
+        let new = if b.w > ROOMY { named } else { 44.0 };
+        let new = Rect::new(at.x - 8.0 - new, r.y, new, r.h);
+        self.stops.push(new);
+        if b.w > ROOMY {
+            if ui::controls::glass(&self.ui, id("run-new"), new, "", 1.0) {
+                self.act.push(Do::NewTask(new));
+            }
+            self.ui.paint.icon(point(new.x + 23.0, new.center().y), Icon::Add, 17.0, self.ui.ink.text, 0.0);
+            self.ui.paint.text(Rect::new(new.x + 37.0, new.y, new.w - 40.0, new.h), &words, 14.5, Weight::Medium, Side::Left, self.ui.ink.text);
+        } else if ui::controls::bar_of(&self.ui, "run-new", new, &[(Icon::Add, "Run new task")]).is_some() {
+            self.act.push(Do::NewTask(new));
+        }
+        let mut left = new.x;
         match self.tab {
             Tab::Processes | Tab::Details => {
                 let chosen = self.chosen.filter(|c| !self.of(*c).is_empty());
-                let at = Rect::new(r.x - 112.0, 22.0, 100.0, 36.0);
+                let at = Rect::new(left - 108.0, 18.0, 100.0, 44.0);
                 // It comes with something chosen and goes with it.
                 let there = self.ui.spring(id("end-there"), 0, if chosen.is_some() { 1.0 } else { 0.0 }, 0.18, 1.0).clamp(0.0, 1.0);
                 let mut ends = false;
@@ -784,7 +839,7 @@ impl Page {
                     // While it fades away, it takes no press and shows no hover.
                     let asleep = ui.asleep.get();
                     ui.asleep.set(asleep || chosen.is_none());
-                    ui.paint.rounded(at, 18.0, there, || ends = button(ui, id("end-task"), at, "End task", false));
+                    ends = ui::controls::glass(ui, id("end-task"), at, "End task", there);
                     ui.asleep.set(asleep);
                 }
                 if let Some(chosen) = chosen {
@@ -795,18 +850,10 @@ impl Page {
                     }
                 }
             }
-            Tab::Services => left = self.service_buttons(r.x - 4.0),
+            Tab::Services => left = self.service_buttons(left),
             _ => {}
         }
         self.stops.push(Rect::new(r.x + 4.0, r.y + 4.0, 36.0, 36.0));
-        if self.tab == Tab::Performance {
-            let at = Rect::new(left - 112.0, 22.0, 100.0, 36.0);
-            self.stops.push(at);
-            if button(&self.ui, id("small-view"), at, "Small view", false) {
-                self.act.push(Do::Mini(true));
-            }
-            left = at.x;
-        }
         self.buttons = left - 8.0;
         self.search_bar(b, left);
         self.leaving();
@@ -841,21 +888,30 @@ impl Page {
         let now = (self.tab, if self.tab == Tab::Performance { self.item } else { Item::Cpu });
         let Some(was) = self.drawn.replace(now).filter(|d| *d != now && !self.ui.still && !self.mini) else { return };
         let b = self.ui.board.bounds();
-        // The whole page, or only the large graph and its figures beside the list, which glides.
-        let area = if was.0 == now.0 { self.room } else { Rect::new(SIDE, 0.0, b.w - SIDE, b.h) };
-        if let Ok(picture) = self.ui.board.before(area) {
-            self.going = Some(picture);
-            self.ui.put(id("tasks-turn"), 0, 0.0);
-        }
+        let (room, card) = (self.room, self.card);
+        // The whole page, or only what stands beside the list, which glides, without the graph, which bends.
+        let areas = if was.0 != now.0 {
+            let left = side::beside(&self.ui, SIDE);
+            vec![Rect::new(left, 0.0, b.w - left, b.h)]
+        } else if (card.y - room.y - performance::HEAD).abs() < 0.5 {
+            vec![Rect { h: performance::HEAD, ..room }, Rect { y: card.bottom(), h: room.bottom() - card.bottom(), ..room }]
+        } else {
+            vec![room]
+        };
+        self.going = areas.into_iter().filter_map(|a| self.ui.board.before(a).ok()).collect();
+        self.ui.put(id("tasks-turn"), 0, 0.0);
     }
 
     fn leaving(&mut self) {
-        let Some(picture) = &self.going else { return };
+        if self.going.is_empty() {
+            return;
+        }
         let k = self.ui.spring(id("tasks-turn"), 0, 1.0, 0.22, 1.0);
         if k < 0.99 {
-            self.ui.board.again_at(picture, 1.0 - k.clamp(0.0, 1.0));
+            // It is gone before what comes stands there: words never lie over other words.
+            self.going.iter().for_each(|p| self.ui.board.again_at(p, (1.0 - 1.9 * k).clamp(0.0, 1.0)));
         } else {
-            self.going = None;
+            self.going.clear();
         }
     }
 
@@ -863,26 +919,21 @@ impl Page {
     /// the window's buttons.
     fn search_bar(&mut self, b: Rect, left: f32) {
         // What comes and goes there does not move it.
-        let right = left.min(b.right() - if matches!(self.tab, Tab::Processes | Tab::Details) { 316.0 } else { 204.0 });
+        let right = left.min(b.right() - if b.w > ROOMY { 508.0 } else { 400.0 });
         // Clear of the longest name of a page, and on every page the same.
-        let from = SIDE + 30.0 + self.ui.paint.width("Performance", 17.0, Weight::Bold);
-        let w = (right - 8.0 - from).clamp(96.0, 320.0);
-        let at = Rect::new((b.center().x - w / 2.0).clamp(from, (right - 8.0 - w).max(from)), 20.0, w, 40.0);
+        let from = side::beside(&self.ui, SIDE) + side::head(&self.ui) + 30.0 + self.ui.paint.width("Performance", NAME, Weight::Bold);
+        let w = (right - 8.0 - from).clamp(84.0, 300.0);
+        let at = Rect::new(((from + right - w) / 2.0).clamp(from, (right - 8.0 - w).max(from)), 20.0, w, 40.0);
         let ui = &self.ui;
         let field = Rect { x: ui.spring(id("find"), 8, at.x, 0.3, 1.0), w: ui.spring(id("find"), 9, at.w, 0.3, 1.0), ..at };
         self.field = field;
         self.stops.push(field);
         let looks = !self.search.words().is_empty();
-        let find = ui::controls::finder(ui, id("find"), field, looks, true);
-        let (field, words) = (find.field, find.words);
-        if self.asks {
-            self.search.mouse(ui, field, words, 15.0, Side::Left);
-        }
-        if self.asks || looks {
-            self.search.draw(ui, words, 15.0, Side::Left, "Name or PID");
-        } else {
-            ui.paint.text(words, "Search", 15.0, Weight::Regular, Side::Left, ui.ink.second);
-        }
+        // What it says while it is open is never cut off.
+        let none = if field.w - 110.0 > ui.paint.width("Name or PID", 15.0, Weight::Regular) { "Name or PID" } else { "Search" };
+        let find = ui::controls::finder(ui, id("find"), field, looks || self.asks, true);
+        let field = find.field;
+        self.search.seek(ui, id("find"), &find, 15.0, self.asks, none);
         if !looks && ui.pointer.pressed {
             self.asks = ui.over(field);
         }
@@ -896,44 +947,53 @@ impl Page {
     fn sidebar(&mut self, r: Rect) {
         let ui = &self.ui;
         let stops = &mut self.stops;
-        ui.paint.plate(r, 0.0, ui.ink.side);
-        if !ui.dark() {
-            ui.paint.plate(Rect::new(r.right() - 1.0, 0.0, 1.0, r.h), 0.0, ui.ink.line);
-        }
-        ui.paint.text(Rect::new(r.x + 28.0, NAV - 18.0, r.w - 40.0, 36.0), "Tasks", 28.0, Weight::Bold, Side::Left, ui.ink.text);
-        let top = NAV + 38.0;
-        let now = TABS.iter().position(|t| t.2 == self.tab).unwrap_or(0);
-        let spot = |i: usize| Rect::new(r.x + 16.0, top + ITEM * i as f32, r.w - 32.0, ITEM);
-        let at = ui.length(id("side-pick"), 0, spot(now).y, 0.34, 0.82);
-        ui.paint.plate(apart(Rect { y: at, ..spot(now) }), ITEM / 2.0 - 2.0, ui.ink.pick);
-        let mut go = None;
-        for (i, (icon, name, tab)) in TABS.iter().enumerate() {
-            let a = spot(i);
-            stops.push(a);
-            let t = ui.touch(id(("side", i)), a);
-            if i != now {
-                ui.paint.plate(apart(a), ITEM / 2.0 - 2.0, faded(ui.ink.hover, t.wash));
+        let (mut go, mut settings) = (None, false);
+        side::draw(ui, r.w, 40.0, "Tasks", || {
+            let top = NAV + 30.0;
+            let now = TABS.iter().position(|t| t.2 == self.tab).unwrap_or(0);
+            let spot = |i: usize| Rect::new(r.x + 14.0, top + ITEM * i as f32, r.w - 28.0, ITEM);
+            let at = ui.length(id("side-pick"), 0, spot(now).y, 0.34, 0.82);
+            side::chosen(ui, apart(Rect { y: at, ..spot(now) }), 1.0);
+            let plate = side::plate(ui, 0.0);
+            for (i, (icon, name, tab)) in TABS.iter().enumerate() {
+                let a = spot(i);
+                stops.push(a);
+                let t = ui.touch(id(("side", i)), a);
+                if t.hover && i != now {
+                    plate.on(apart(a));
+                }
+                ui.paint.icon(point(a.x + 23.0, a.center().y), *icon, 19.0 - t.flex(), side::ink(ui, id(("side", i)), i == now), t.t);
+                ui.paint.text(Rect::new(a.x + 45.0, a.y, a.w - 49.0, a.h), name, 14.5, if i == now { Weight::Bold } else { Weight::Medium }, Side::Left, ui.ink.text);
+                if t.clicked {
+                    go = Some(*tab);
+                }
             }
-            let color = if i == now { ui.ink.text } else { mixed(ui.ink.second, ui.ink.text, 0.45) };
-            ui.paint.icon(point(a.x + 22.0, a.center().y), *icon, 21.0 - t.flex(), color, t.t);
-            ui.paint.text(Rect::new(a.x + 44.0, a.y, a.w - 48.0, a.h), name, 16.0, if i == now { Weight::Bold } else { Weight::Regular }, Side::Left, ui.ink.text);
-            if t.clicked {
-                go = Some(*tab);
+            // At the foot, from every page.
+            let foot = Rect::new(r.x + 14.0, r.bottom() - ITEM - side::GAP - 8.0, r.w - 28.0, ITEM);
+            stops.push(foot);
+            let t = ui.touch(id("side-settings"), foot);
+            if t.hover {
+                plate.on(apart(foot));
             }
-        }
-        // At the foot, from every page.
-        let foot = Rect::new(r.x + 16.0, r.bottom() - ITEM - 14.0, r.w - 32.0, ITEM);
-        stops.push(foot);
-        let t = ui.touch(id("side-run"), foot);
-        ui.paint.plate(apart(foot), ITEM / 2.0 - 2.0, faded(ui.ink.hover, t.wash));
-        ui.paint.icon(point(foot.x + 24.0, foot.center().y), Icon::Play, 16.0 - t.flex(), ui.ink.second, t.t);
-        ui.paint.text(Rect::new(foot.x + 46.0, foot.y, foot.w - 50.0, foot.h), "Run new task", 15.0, Weight::Regular, Side::Left, ui.ink.text);
-        if t.clicked {
-            self.act.push(Do::NewTask(foot));
-        }
+            ui.paint.icon(point(foot.x + 23.0, foot.center().y), Icon::Gear, 19.0 - t.flex(), ui.ink.second, t.t);
+            ui.paint.text(Rect::new(foot.x + 45.0, foot.y, foot.w - 49.0, foot.h), "Settings", 14.5, Weight::Medium, Side::Left, ui.ink.text);
+            settings = t.clicked;
+        });
+        self.act.extend(settings.then_some(Do::Settings));
         if let Some(tab) = go.filter(|t| *t != self.tab) {
             self.show(tab);
         }
+    }
+
+    /// The name of the page, beside the button of the sidebar while that is put away.
+    fn title_at(&self, r: Rect) -> Rect {
+        Rect::new(r.x + 20.0 + side::head(&self.ui), NAV - 22.0, 200.0, 36.0)
+    }
+
+    /// What is scrolled in `r` dissolves at its ends.
+    fn edges(&self, r: Rect, off: f32) {
+        edge::above(&self.ui, Rect { h: 34.0, ..r }, 0.0, off);
+        edge::below(&self.ui, Rect::new(r.x, r.bottom() - 56.0, r.w, 56.0), 0.0, self.tall - r.h - off);
     }
 
     /// Keeps the wheel within the page; gives how far it is scrolled.
@@ -1056,6 +1116,7 @@ impl Page {
         }
         // The headings cover the rows that left under them.
         self.ui.paint.plate(Rect::new(r.x, 0.0, r.w, TOP), 0.0, self.ui.ink.page);
+        self.edges(list, off);
         let head_band = Rect::new(list.x, TOP - 48.0, list.w, 48.0);
         let mut open_cols = None;
         if self.ui.over(head_band) && self.ui.pointer.menu {
@@ -1163,7 +1224,7 @@ impl Page {
             open_cols = self.ui.pointer.at;
         }
         self.ui.paint.hairline(list.x + 8.0, list.right() - 8.0, TOP - 1.0, self.ui.ink.line);
-        self.ui.paint.text(Rect::new(r.x + 20.0, NAV - 22.0, 200.0, 36.0), "Processes", 17.0, Weight::Bold, Side::Left, self.ui.ink.text);
+        self.ui.paint.text(self.title_at(r), "Processes", NAME, Weight::Bold, Side::Left, self.ui.ink.text);
         if let Some(at) = open_cols {
             self.ask_menu(Of::ProcColumns, at);
         }
@@ -1375,7 +1436,7 @@ impl Page {
         if let Some(all) = &entries {
             let shown: Vec<&startup::Entry> = all.iter().filter(|e| e.name.to_lowercase().contains(words.trim())).collect();
             if !shown.is_empty() {
-                self.ui.paint.plate(Rect::new(page.x, y, page.w, ENTRY * shown.len() as f32), 22.0, self.ui.ink.card);
+                ui::controls::tile(&self.ui, Rect::new(page.x, y, page.w, ENTRY * shown.len() as f32), 22.0, self.ui.ink.card, 1.0);
             }
             for (i, e) in shown.iter().enumerate() {
                 let at = Rect::new(page.x, y, page.w, ENTRY);
@@ -1414,8 +1475,9 @@ impl Page {
         self.tall = y + off - page.y + 12.0;
         self.entries = entries;
         let ui = &self.ui;
-        ui.paint.plate(Rect::new(r.x, 0.0, r.w, NAV + 32.0), 0.0, ui.ink.page);
-        ui.paint.text(Rect::new(r.x + 20.0, NAV - 22.0, 200.0, 36.0), "Startup", 17.0, Weight::Bold, Side::Left, ui.ink.text);
+        ui.paint.plate(Rect::new(r.x, 0.0, r.w, page.y), 0.0, ui.ink.page);
+        self.edges(page, off);
+        ui.paint.text(self.title_at(r), "Startup", NAME, Weight::Bold, Side::Left, ui.ink.text);
         if let Some((e, on)) = flip {
             let what = Admin::Startup(e.from, on, e.value.clone());
             if !e.free {
@@ -1484,7 +1546,7 @@ pub(super) fn placeholders(ui: &Ui, area: Rect, row_h: f32, count: usize, card: 
         return;
     }
     if card {
-        ui.paint.plate(Rect::new(area.x, area.y, area.w, row_h * shown as f32), 22.0, ui.ink.card);
+        ui::controls::tile(ui, Rect::new(area.x, area.y, area.w, row_h * shown as f32), 22.0, ui.ink.card, 1.0);
     }
     let widths = [0.36, 0.28, 0.42, 0.24, 0.34, 0.30, 0.40, 0.26, 0.38, 0.32];
     for i in 0..shown {

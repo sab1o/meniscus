@@ -12,7 +12,7 @@ mod preview;
 mod inside;
 mod subs;
 mod transport;
-mod words;
+pub mod words;
 
 use crate::fileops::{self, File};
 use crate::show::{self, Host, Page as _, READY, Show, aside, tell, whole};
@@ -89,8 +89,8 @@ pub struct Film {
 }
 
 impl Film {
-    pub fn new(dev: &Device, size: (u32, u32), scale: f32, dark: bool, film: (u32, u32), bgra: &[u8]) -> Result<Self> {
-        let mut page = Page::new(dev, size, scale, dark, r"C:\Films\Summer by the sea.mp4")?;
+    pub fn new(dev: &Device, size: (u32, u32), scale: f32, film: (u32, u32), bgra: &[u8]) -> Result<Self> {
+        let mut page = Page::new(dev, size, scale, r"C:\Films\Summer by the sea.mp4")?;
         let sounds = ["English, Stereo", "German, Surround"].iter().enumerate().map(|(n, s)| engine::Track { at: n as u32 + 1, name: (*s).into(), on: n == 0 }).collect();
         page.opened(Facts { size: film, long: 754.0, sounds, heard: true });
         page.pretend(film, bgra)?;
@@ -213,7 +213,7 @@ fn make(forced: Option<bool>, path: &str) -> Result<HWND> {
     };
     let (_, scale) = show::room();
     let (hwnd, size) = show::make(w!("meniscus.Play"), "Player", Some(proc), forced, size)?;
-    let mut page = Page::new(&dev, size, scale, show::dark(forced), &path)?;
+    let mut page = Page::new(&dev, size, scale, &path)?;
     page.ui.still = !render::style::motion();
     page.loud = loud;
     page.begins(left);

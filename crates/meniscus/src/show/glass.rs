@@ -137,7 +137,7 @@ impl Note {
         // The tick of both is one and stays.
         let tick = ticked(before) + (ticked(self.done) - ticked(before)) * turned;
         if tick > 0.0 {
-            ui.paint.icon(point(r.x + 27.0, r.center().y), Icon::Check, 16.0, faded(ui.ink.accent, k * tick), 0.0);
+            ui.paint.icon(point(r.x + 27.0, r.center().y), Icon::Check, 16.0, faded(if ui.dark() { ui.ink.text } else { ui.ink.accent }, k * tick), 0.0);
         }
         // The glass is on its way to its new width: nothing stands out of it meanwhile.
         ui.paint.clipped(Rect { x: r.x + 10.0, w: r.w - 20.0, ..r }, || {

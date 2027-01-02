@@ -129,6 +129,10 @@ const SHED: usize = 42;
 /// long it waits where nothing does.
 const LIVELY: u32 = 50;
 const CALM: u32 = 250;
+/// How often a dock looks behind itself while a window is dragged past it.
+const DRAGGED: u32 = 33;
+/// And once it came to rest: Windows still lets it glide into place, which it does not tell.
+const SETTLES: [u32; 2] = [140, 350];
 /// The same for a menu or a panel that is open: the glass of those is large, and a page is scrolled behind it.
 const SCROLLED: u32 = 10;
 const NOTICED: u32 = 120;
@@ -208,6 +212,8 @@ struct Window {
     pointed: Option<(i32, i32)>,
     /// It rests at the edge, and the hidden dock is due.
     resting: bool,
+    /// Nobody needs the dock, and after so many milliseconds from when that began it goes.
+    unused: Option<u32>,
     /// What the last look behind saw, and when the next one is due.
     /// What the last photo showed, with all its pieces, in a number.
     sight: u64,
@@ -800,8 +806,18 @@ fn screen_area(m: RECT, r: ui::Rect, scale: f32) -> RECT {
     }
 }
 
+/// The strip of a screen along the edge the dock stands at.
+fn foot(m: RECT, deep: i32, edge: usize) -> RECT {
+    match edge {
+        1 => RECT { right: (m.left + deep).min(m.right), ..m },
+        2 => RECT { left: (m.right - deep).max(m.left), ..m },
+        crate::dock::TOP => RECT { bottom: (m.top + deep).min(m.bottom), ..m },
+        _ => RECT { top: (m.bottom - deep).max(m.top), ..m },
+    }
+}
+
 fn reserved(mut r: RECT, gap: i32, edge: usize) -> RECT {
-    match edge { 1 => r.left += gap, 2 => r.right -= gap, _ => r.bottom -= gap }
+    match edge { 1 => r.left += gap, 2 => r.right -= gap, crate::dock::TOP => r.top += gap, _ => r.bottom -= gap }
     r
 }
 
@@ -870,6 +886,7 @@ fn add_desktop_window(
                 live: false,
                 pointed: None,
                 resting: false,
+                unused: None,
                 sight: 0,
                 wait: LIVELY,
                 hz: hz(r),
@@ -971,6 +988,7 @@ fn add_dock_window(
                 live: false,
                 pointed: None,
                 resting: false,
+                unused: None,
                 sight: 0,
                 wait: LIVELY,
                 hz: hz(r),
@@ -1485,6 +1503,7 @@ fn stand(forced: Option<bool>, dock_only: bool) -> Result<()> {
             *WALL_MARK.lock().unwrap_or_else(|e| e.into_inner()) = Some(shelldata::wallpaper::mark());
             let mut walls = walls_now();
             let wallpaper = walls.main.take();
+            crate::ground::keep(wallpaper.as_ref());
             // Those of the other displays come right after the first picture.
             if !walls.others.is_empty() {
                 *WALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(walls);
@@ -1707,7 +1726,9 @@ fn filled_by(front: HWND) -> Option<RECT> {
         let mut class = [0u16; 64];
         let n = GetClassNameW(front, &mut class).max(0) as usize;
         let class = String::from_utf16_lossy(&class[..n]);
-        if class.starts_with("meniscus.") || ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"].contains(&class.as_str()) {
+        let framed = GetWindowLongW(front, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+        // A picture or a film of ours fills it as any other. The dock, a screenshot and the like have no frame.
+        if class.starts_with("meniscus.") && !framed || ["Progman", "WorkerW", "Shell_TrayWnd", "Windows.UI.Core.CoreWindow", "XamlExplorerHostIslandWindow"].contains(&class.as_str()) {
             return None;
         }
         let mut info = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
@@ -1716,8 +1737,17 @@ fn filled_by(front: HWND) -> Option<RECT> {
             return None;
         }
         let m = info.rcMonitor;
-        let framed = GetWindowLongW(front, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
         fills(r, m, IsZoomed(front).as_bool() && framed).then_some(m)
+    }
+}
+
+/// A window of this program that can be moved about: Files, a picture, a film.
+fn framed_of_ours(h: HWND) -> bool {
+    let mut owner = 0u32;
+    // SAFETY: plain queries.
+    unsafe {
+        GetWindowThreadProcessId(h, Some(&mut owner));
+        owner == std::process::id() && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0
     }
 }
 
@@ -1771,6 +1801,8 @@ fn stands(h: HWND, front: bool, monitor: RECT) -> Stands {
         let floats = WS_EX_TRANSPARENT | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | WS_EX_LAYERED;
         let mut cloaked = 0u32;
         let _ = DwmGetWindowAttribute(h, DWMWA_CLOAKED, (&raw mut cloaked).cast(), 4);
+        // Those of ours with a frame are layered as well, to come and go in one piece.
+        let floats = if framed_of_ours(h) { floats & !WS_EX_LAYERED } else { floats };
         if cloaked != 0 || !front && (style & floats).0 != 0 {
             Stands::Beside
         } else if filled_by(h) == Some(monitor) {
@@ -1819,6 +1851,68 @@ pub fn look_again() {
     }
 }
 
+/// The window in front as the docks last looked: where it was, how many looks ago it came to rest, and whether
+/// another one is due.
+#[derive(Clone, Copy, Default)]
+struct Placed {
+    at: (isize, RECT),
+    rested: usize,
+    due: bool,
+}
+
+thread_local!(static PLACED: std::cell::Cell<Placed> = const { std::cell::Cell::new(Placed { at: (0, RECT { left: 0, top: 0, right: 0, bottom: 0 }), rested: 0, due: false }) });
+
+fn front_at() -> (isize, RECT) {
+    let mut at = RECT::default();
+    // SAFETY: queries into a local.
+    unsafe {
+        let front = GetForegroundWindow();
+        let _ = GetWindowRect(front, &mut at);
+        (front.0 as isize, at)
+    }
+}
+
+/// The window in front moved, or may have. A look that is due soon is not put off: a window that is dragged
+/// tells of it all the time.
+fn placed(hwnd: HWND) {
+    let mut p = PLACED.get();
+    // Some tell of it again and again and stay where they are.
+    if !p.due || p.rested > 0 && p.at != front_at() {
+        (p.due, p.rested) = (true, 0);
+        PLACED.set(p);
+        // SAFETY: a timer of our own window.
+        unsafe { SetTimer(Some(hwnd), PLACE, DRAGGED, None) };
+    }
+}
+
+/// The docks look at what the window in front left behind them, until it has come to rest.
+fn look_at_placed(hwnd: HWND) {
+    let mut p = PLACED.get();
+    let now = front_at();
+    let was = std::mem::replace(&mut p.at, now);
+    let moves = was != p.at;
+    let wait = if moves { Some(DRAGGED) } else { SETTLES.get(p.rested).copied() };
+    p.rested = if moves { 0 } else { p.rested + 1 };
+    p.due = wait.is_some();
+    PLACED.set(p);
+    // SAFETY: a timer of our own window.
+    unsafe {
+        match wait {
+            Some(wait) => drop(SetTimer(Some(hwnd), PLACE, wait, None)),
+            None => drop(KillTimer(Some(hwnd), PLACE)),
+        }
+    }
+    shelter(HWND(now.0 as _));
+    each(|w| {
+        // On its way, it concerns only the dock it is behind.
+        if w.dock_only && (!moves || w.stands() || was.0 != now.0 || w.at_foot(was.1) || w.at_foot(now.1)) {
+            let whole = w.stands();
+            w.look_behind(whole);
+            w.wake();
+        }
+    });
+}
+
 /// Listens to the window in front alone: when it moves, the glass has something else behind it.
 fn follow(front: HWND) {
     unsafe extern "system" fn moved(_: HWINEVENTHOOK, _: u32, h: HWND, what: i32, _: i32, _: u32, _: u32) {
@@ -1835,7 +1929,7 @@ fn follow(front: HWND) {
         let mut process = 0;
         let thread = GetWindowThreadProcessId(front, Some(&mut process));
         let (was, hook) = ON.get();
-        if thread == was || process == std::process::id() {
+        if thread == was {
             return;
         }
         if !hook.is_invalid() {
@@ -2174,6 +2268,16 @@ impl Window {
         self.scene.fine(((b.left - m.left).max(0) as u32, (b.top - m.top).max(0) as u32), ((b.right - b.left).max(0) as u32, (b.bottom - b.top).max(0) as u32))
     }
 
+    /// What of the screen the dock at rest looks at.
+    fn foot(&self) -> RECT {
+        foot(self.monitor, (FOOT * self.scale) as i32, self.scene.config.edge)
+    }
+
+    fn at_foot(&self, r: RECT) -> bool {
+        let f = self.foot();
+        r.left < f.right && f.left < r.right && r.top < f.bottom && f.top < r.bottom
+    }
+
     /// Has the screen behind the glass photographed on a thread of its own: what is stood on for a panel,
     /// the foot of the screen for the dock at rest. The glass itself is left out of the photo.
     fn look_behind(&mut self, whole: bool) {
@@ -2188,8 +2292,7 @@ impl Window {
         }
         let m = self.monitor;
         if !whole {
-            let top = m.bottom - ((FOOT * self.scale) as i32).min(m.bottom - m.top);
-            return self.photograph(vec![RECT { top, ..m }]);
+            return self.photograph(vec![self.foot()]);
         }
         // The first one is of all of the screen: later ones are written over it.
         let boxes = if self.scene.has_behind() { self.stood_on() } else { vec![m] };
@@ -2330,6 +2433,7 @@ impl Window {
         self.pointed = None;
         self.unrest();
         self.scene.ui.pointer.at = None;
+        self.idles();
         self.again();
     }
 
@@ -2726,10 +2830,7 @@ fn input_lang() -> Option<[char; 2]> {
         if moving {
             self.again();
         }
-        if self.dock_only && self.scene.config.hides && !self.scene.away && self.scene.idle() {
-            // SAFETY: a timer of our own window; each frame puts it off.
-            unsafe { SetTimer(Some(self.hwnd), TUCK, self.scene.config.hide_after_ms(), None) };
-        }
+        self.idles();
         // Once it stands: opening it has a photo of its own.
         if self.dock_only && was_open.is_none() && let Some(eye) = &self.eye {
             eye.again();
@@ -2865,6 +2966,22 @@ fn input_lang() -> Option<[char; 2]> {
             lang: Self::input_lang(),
         };
         self.again();
+    }
+
+    /// The time until the dock goes runs from the moment nobody needs it any more, whatever moves on it meanwhile.
+    fn idles(&mut self) {
+        let idle = self.dock_only && self.scene.config.hides && !self.scene.away && self.scene.idle();
+        let wait = idle.then(|| self.scene.config.hide_after_ms());
+        if std::mem::replace(&mut self.unused, wait) == wait {
+            return;
+        }
+        // SAFETY: a timer of our own window.
+        unsafe {
+            match wait {
+                Some(ms) => _ = SetTimer(Some(self.hwnd), TUCK, ms, None),
+                None => _ = KillTimer(Some(self.hwnd), TUCK),
+            }
+        }
     }
 
     /// The pointer left the edge before the dock was due.
@@ -3012,6 +3129,7 @@ fn input_lang() -> Option<[char; 2]> {
                 }
             }
         }
+        self.idles();
         if self.desktop_only && self.scene.icons.holding() {
             let mut p = POINT::default();
             // SAFETY: plain queries.
@@ -3633,7 +3751,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 if !front.is_invalid() {
                     shelter(front);
                 }
-                SetTimer(Some(hwnd), PLACE, 90, None);
+                placed(hwnd);
             }
             WM_TIMER if wparam.0 == REFITTED => {
                 match REFITS.fetch_add(1, Ordering::Relaxed) {
@@ -3645,17 +3763,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     w.look_behind(whole);
                 });
             }
-            WM_TIMER if wparam.0 == PLACE => {
-                let _ = KillTimer(Some(hwnd), PLACE);
-                shelter(GetForegroundWindow());
-                each(|w| {
-                    if w.dock_only {
-                        let whole = w.stands();
-                        w.look_behind(whole);
-                        w.wake();
-                    }
-                });
-            }
+            WM_TIMER if wparam.0 == PLACE => look_at_placed(hwnd),
             WM_PAINT => {
                 let mut ps = PAINTSTRUCT::default();
                 BeginPaint(hwnd, &mut ps);
@@ -3823,6 +3931,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             WM_TIMER if wparam.0 == TUCK => {
                 let _ = KillTimer(Some(hwnd), TUCK);
                 with(hwnd, |w| {
+                    w.unused = None;
                     if w.scene.config.hides && !w.scene.away && w.scene.idle() {
                         w.scene.away = true;
                         w.again();
@@ -3862,7 +3971,13 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                             w.sheds = 4;
                             SetTimer(Some(hwnd), SHED, 300, None);
                         }
+                        if crate::heaps::reports() {
+                            crate::heaps::line(&format!("quiet: {} | still {} low {:?} {}", w.surface.holds(), w.scene.still().is_some(), w.scene.low(), w.scene.holds()));
+                        }
                         w.scene.rest();
+                        if crate::heaps::reports() {
+                            crate::heaps::line(&format!("  rests: {}", w.scene.holds()));
+                        }
                         // What is opened next has a photo of its own, however soon.
                         w.looked = None;
                     }
@@ -3872,6 +3987,9 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 let _ = KillTimer(Some(hwnd), SHED);
                 with(hwnd, |w| {
                     w.surface.let_go();
+                    if crate::heaps::reports() {
+                        crate::heaps::line(&format!("  shed: {}", w.surface.holds()));
+                    }
                     // What a desktop showed before comes back a step at a time.
                     w.sheds = w.sheds.saturating_sub(1);
                     if w.sheds > 0 && w.last.is_none() {
@@ -4191,7 +4309,9 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                     let new = shelldata::wallpaper::mark();
                     let was = WALL_MARK.lock().unwrap_or_else(|e| e.into_inner()).replace(new.clone());
                     if was != Some(new) {
-                        *WALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(walls_now());
+                        let walls = walls_now();
+                        crate::ground::keep(walls.main.as_ref());
+                        *WALL.lock().unwrap_or_else(|e| e.into_inner()) = Some(walls);
                         WALLS.fetch_add(1, Ordering::Relaxed);
                         let _ = PostMessageW(Some(HWND(to as _)), WM_WALL, WPARAM(0), LPARAM(0));
                     }
@@ -4242,16 +4362,14 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                         })
                     })
                     .unwrap_or((false, false));
-                let fg_mon = if !ours && fg != HWND::default() {
-                    let mut fr = RECT::default();
-                    GetWindowRect(fg, &mut fr).ok().map(|_| fr)
-                } else {
-                    None
-                };
                 let is_primary = hwnd.0 as isize == PRIMARY.load(Ordering::Relaxed);
                 if is_primary {
                     FRONT.store(fg.0 as isize, Ordering::Relaxed);
-                    follow(fg);
+                    if !ours {
+                        follow(fg);
+                        // What was closed or put away fades for a while yet.
+                        placed(hwnd);
+                    }
                     // Once it has drawn itself, how it looks is kept for Alt+Tab.
                     SetTimer(Some(hwnd), LOOKS, 900, None);
                 }
@@ -4259,15 +4377,6 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 with(hwnd, |w| {
                     if fg != w.hwnd {
                         w.passed();
-                    }
-                    if w.looks() && !ours {
-                        if fg_mon.is_some_and(|fr| {
-                            fr.left < w.monitor.right && w.monitor.left < fr.right && fr.top < w.monitor.bottom && w.monitor.top < fr.bottom
-                        }) {
-                            // Debounce screen capture so minimizing/focus changes never block
-                            // an immediate desktop right-click on the shared UI thread.
-                            SetTimer(Some(w.hwnd), BACKDROP, 120, None);
-                        }
                     }
                     if !w.desktop_only && !is_dock_fg && w.scene.relight() {
                         w.again();
@@ -4439,6 +4548,20 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a window leaves free for the dock is what the glass at rest looks at, at every edge.
+    #[test]
+    fn the_dock_looks_at_the_edge_it_stands_at() {
+        let m = RECT { left: -1920, top: 40, right: 0, bottom: 1120 };
+        for edge in 0..4 {
+            let (work, seen) = (reserved(m, 76, edge), foot(m, 170, edge));
+            let free = [RECT { top: work.bottom, ..m }, RECT { right: work.left, ..m }, RECT { left: work.right, ..m }, RECT { bottom: work.top, ..m }][edge];
+            assert!(seen.left <= free.left && seen.top <= free.top && seen.right >= free.right && seen.bottom >= free.bottom, "{edge}");
+            assert!(free.right > free.left && free.bottom > free.top);
+            // No more than there is of a small screen.
+            assert_eq!(foot(m, 5000, edge), m);
+        }
+    }
 
     #[test]
     fn a_screen_is_filled_by_a_game_and_not_by_a_maximized_window() {

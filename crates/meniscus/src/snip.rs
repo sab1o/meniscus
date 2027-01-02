@@ -404,18 +404,24 @@ fn tell(to: isize) {
     let _ = unsafe { PostMessageW(Some(HWND(to as _)), READY, WPARAM(0), LPARAM(0)) };
 }
 
-/// What was taken is only a small picture now, which is on no other picture of the screen: neither the next
-/// one nor those that our glass shows. The one before it goes.
+/// From here on it is on no picture of the screen, neither the next one nor those that our glass shows, and the next one
+/// can be taken.
+fn unseen(hwnd: HWND) {
+    // SAFETY: a plain value of our own window.
+    let _ = unsafe { SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE) };
+    free();
+}
+
+/// What was taken is only a small picture now. The one before it goes.
 fn leave_room(hwnd: HWND) {
     // SAFETY: a plain value of our own window, and a post to one that may be gone.
     unsafe {
-        let _ = SetWindowDisplayAffinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
         let last = CARD.swap(hwnd.0 as isize, Relaxed);
         if last != 0 {
             let _ = PostMessageW(Some(HWND(last as _)), GO, WPARAM(0), LPARAM(0));
         }
     }
-    free();
+    unseen(hwnd);
 }
 
 /// The window that was in front has the keys again.
@@ -441,10 +447,13 @@ fn settle(hwnd: HWND) {
     for act in with(|w| std::mem::take(&mut w.todo)).unwrap_or_default() {
         match act {
             Do::Close => {
+                with(|w| {
+                    w.page.close();
+                    w.through(true);
+                    w.again();
+                });
+                unseen(hwnd);
                 give_back(hwnd);
-                // SAFETY: our own window.
-                let _ = unsafe { DestroyWindow(hwnd) };
-                return;
             }
             Do::Take(r, path) => {
                 with(|w| w.take(r, &path));
@@ -649,6 +658,18 @@ pub fn film(dev: &Device, dark: bool, (px, w, h): (Vec<u8>, u32, u32), save: &dy
     save("1-gathers", &p.ui)?;
     run(&mut p, 24)?;
     save("1-area", &p.ui)?;
+    // Given up, and drawn anew.
+    p.key(VK_ESCAPE, false);
+    for i in 0..4 {
+        run(&mut p, 4)?;
+        save(&format!("1-back-{i}"), &p.ui)?;
+    }
+    p.film_to(point(760.0, 520.0), Some(false));
+    run(&mut p, 30)?;
+    p.film_to(point(300.0, 260.0), Some(true));
+    run(&mut p, 2)?;
+    p.film_to(point(760.0, 520.0), None);
+    run(&mut p, 30)?;
     p.film_to(point(760.0, 520.0), Some(false));
     let act = run(&mut p, 1)?;
     let Some(Do::Take(r, _)) = act.first() else { panic!("a frame that was drawn is taken") };
@@ -676,6 +697,38 @@ pub fn film(dev: &Device, dark: bool, (px, w, h): (Vec<u8>, u32, u32), save: &dy
     p.film_to(bin, Some(false));
     let act = run(&mut p, 2)?;
     assert!(matches!(act[..], [Do::Delete]), "only thrown away");
+    for i in 0..12 {
+        save(&format!("4-goes-{i:02}"), &p.ui)?;
+        run(&mut p, 3)?;
+    }
+    run(&mut p, 30)?;
+    assert!(p.gone);
+    // The drop goes over to another way of taking it, and the bar goes as it came.
+    let mut p = make(Mode::Area)?;
+    run(&mut p, 90)?;
+    let way = |i: usize| point(p.ui.board.bounds().center().x - 31.0 - 123.0 + 46.0 * i as f32 + 23.0, 45.0);
+    let (to, away) = (way(2), point(200.0, 600.0));
+    p.film_to(to, None);
+    run(&mut p, 20)?;
+    p.film_to(to, Some(true));
+    run(&mut p, 2)?;
+    p.film_to(to, Some(false));
+    for i in 0..8 {
+        run(&mut p, 3)?;
+        save(&format!("4-way-{i}"), &p.ui)?;
+    }
+    assert!(p.mode == Mode::Window);
+    p.film_to(away, None);
+    run(&mut p, 40)?;
+    p.key(VK_ESCAPE, false);
+    assert!(matches!(run(&mut p, 1)?[..], [Do::Close]));
+    p.close();
+    for i in 0..8 {
+        run(&mut p, 3)?;
+        save(&format!("4-shut-{i}"), &p.ui)?;
+    }
+    run(&mut p, 60)?;
+    assert!(p.gone);
     let mut p = make(Mode::Free)?;
     run(&mut p, 60)?;
     for i in 0..40 {
@@ -699,6 +752,14 @@ pub fn film(dev: &Device, dark: bool, (px, w, h): (Vec<u8>, u32, u32), save: &dy
     p.words(crate::ocr::screens(&px, (w, h), &[Rect::new(0.0, 0.0, w as f32, h as f32)]));
     run(&mut p, 60)?;
     save("7-words", &p.ui)?;
+    // Back to another way, and here again.
+    p.film_mode(Mode::Area);
+    for i in 0..12 {
+        run(&mut p, 2)?;
+        save(&format!("7-back-{i:02}"), &p.ui)?;
+    }
+    p.film_mode(Mode::Words);
+    run(&mut p, 60)?;
     p.key(VK_A, true);
     run(&mut p, 60)?;
     save("8-all", &p.ui)?;
@@ -707,7 +768,11 @@ pub fn film(dev: &Device, dark: bool, (px, w, h): (Vec<u8>, u32, u32), save: &dy
     let Some(Do::Words(text)) = act.first() else { panic!("words that are marked are copied") };
     println!("{} words read", text.split_whitespace().count());
     p.said("Copied 62 words".into());
-    run(&mut p, 40)?;
+    for i in 0..4 {
+        save(&format!("8-said-{i}"), &p.ui)?;
+        run(&mut p, 4)?;
+    }
+    run(&mut p, 24)?;
     save("9-said", &p.ui)
 }
 

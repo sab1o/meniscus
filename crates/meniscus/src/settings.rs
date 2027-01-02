@@ -1,6 +1,7 @@
 //! The settings: a plain page with a sidebar, as UIKit's gallery has it. Glass is kept for what
 //! floats over the page. Every row changes something at once, in every window of ours.
 
+mod dock;
 mod find;
 
 use crate::config::{self, Config};
@@ -9,16 +10,19 @@ use crate::mic::Mic;
 use crate::tidy;
 use crate::update::{self, Found};
 use find::Spot;
+use render::glass::recipe::{Glass, Variant};
+use render::glass::spring::{Feel, Kind};
 use render::style::{self, Document, Theme};
 use render::{Device, Surface};
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 use ui::controls::{bar, button, button_if, segmented, switch};
-use ui::ink::{Ink, Rgba, faded};
+use ui::ink::{Ink, faded};
 use ui::list::{List, choice};
 use ui::popup::Popup;
-use ui::{Icon, Rect, Side, Ui, Weight, apart, id, point};
+use ui::{Icon, Rect, Side, Ui, Weight, apart, edge, id, point, side};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx};
@@ -29,6 +33,9 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows_core::{HSTRING, Result, w};
+
+/// The colours glass can be tinted with: the dark and the light one it is made for, and those of what stands out.
+const TINTS: [[u8; 3]; 8] = [[14, 18, 28], [248, 250, 255], [0, 122, 255], [142, 82, 222], [255, 55, 95], [255, 141, 40], [52, 199, 89], [0, 195, 208]];
 
 const SIDE: f32 = 264.0;
 const ITEM: f32 = 40.0;
@@ -64,36 +71,42 @@ const WM_MOUSELEAVE: u32 = 0x02A3;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Tab {
-    Setup,
+    General,
     Look,
     Dock,
+    Controls,
     Launcher,
-    Switcher,
+    Windows,
+    Desktop,
+    Toasts,
     Clipboard,
     Snip,
     Replay,
-    Toasts,
     Files,
     Notepad,
     Tasks,
+    Tidy,
     About,
 }
 
 /// Title of its group, icon, name.
-const TABS: [(&str, Icon, &str, Tab); 13] = [
-    ("Everywhere", Icon::Gear, "Setup", Tab::Setup),
-    ("", Icon::Sun, "Look", Tab::Look),
+const TABS: [(&str, Icon, &str, Tab); 16] = [
+    ("", Icon::Gear, "General", Tab::General),
+    ("", Icon::Sun, "Appearance", Tab::Look),
     ("Desktop", Icon::Dock, "Dock", Tab::Dock),
-    ("", Icon::Windows, "Launcher", Tab::Launcher),
-    ("", Icon::Windowed, "Alt+Tab", Tab::Switcher),
-    ("", Icon::Clipboard, "Clipboard", Tab::Clipboard),
+    ("", Icon::Recent, "Control Center", Tab::Controls),
+    ("", Icon::Windows, "Start menu", Tab::Launcher),
+    ("", Icon::Windowed, "Multitasking", Tab::Windows),
+    ("", Icon::Grid, "Desktop icons", Tab::Desktop),
+    ("", Icon::Bell, "Notifications", Tab::Toasts),
+    ("Tools", Icon::Clipboard, "Clipboard", Tab::Clipboard),
     ("", Icon::Marquee, "Screenshots", Tab::Snip),
     ("", Icon::Video, "Instant Replay", Tab::Replay),
-    ("", Icon::Bell, "Notifications", Tab::Toasts),
-    ("Windows", Icon::Folder, "Files", Tab::Files),
+    ("Apps", Icon::Folder, "Files", Tab::Files),
     ("", Icon::Pen, "Notepad", Tab::Notepad),
     ("", Icon::List, "Task Manager", Tab::Tasks),
-    ("More", Icon::Heart, "About", Tab::About),
+    ("More", Icon::Eraser, "Clean up Windows", Tab::Tidy),
+    ("", Icon::Heart, "About", Tab::About),
 ];
 
 pub(crate) const ADVANCED: &str = r"Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced";
@@ -132,6 +145,8 @@ pub struct Settings {
     pc: Pc,
     /// The list a row opened: the microphones. 0 is Windows' own choice.
     menu: Popup<usize>,
+    /// What is sought in a long one.
+    sought: Rc<RefCell<Field>>,
     search: Field,
     /// The user is typing there.
     asks: bool,
@@ -183,6 +198,8 @@ struct Pc {
     starts: bool,
     /// Whether Windows animates the windows of every app.
     apps_move: bool,
+    /// The dock in small, over the page that sets it.
+    small: dock::Small,
     /// It runs on a battery at times.
     battery: bool,
     demo: bool,
@@ -193,7 +210,7 @@ struct Pc {
     guarded: [Vec<&'static str>; 2],
     /// Why Files could not be made the window to open and save, if it was just tried.
     refused: &'static str,
-    /// Whether "Reset" on About is waiting for its second click, and whether it was clicked.
+    /// Whether "Reset" on General is waiting for its second click, and whether it was clicked.
     sure_all: bool,
     clicked_all: bool,
     /// The next keys are the ones that save a replay, and why the last ones could not be.
@@ -398,7 +415,7 @@ impl<'a> Form<'a> {
         // Its height goes to what its rows need.
         let high = ROW * rows as f32;
         let high = if matches!(self.how, How::Draw) { self.ui.spring(id(("card", self.tab as u8, &self.card)), 0, high, 0.3, 1.0) } else { high };
-        self.ui.paint.plate(Rect::new(self.x, self.y, self.w, high), 26.0_f32.min(high / 2.0), self.ui.ink.card);
+        ui::controls::tile(&self.ui, Rect::new(self.x, self.y, self.w, high), 26.0_f32.min(high / 2.0), self.ui.ink.card, 1.0);
         if glow > 0.01 {
             self.ui.paint.plate(Rect::new(self.x, self.y, self.w, high), 26.0_f32.min(high / 2.0), faded(self.ui.ink.accent, 0.3 * glow));
         }
@@ -613,21 +630,6 @@ impl<'a> Form<'a> {
         t.clicked
     }
 
-    /// 0 to 100.
-    /// A slider with what its two ends mean.
-    fn slide(&mut self, name: &str, ends: [&str; 2], at: &mut u32) {
-        let Some(r) = self.row(name, "") else { return };
-        let (small, far) = (13.0, 58.0);
-        let wide = 240.0_f32.min(r.w * 0.5) - 2.0 * far;
-        let bar = Rect::new(r.right() - far - wide, r.center().y - 16.0, wide, 32.0);
-        let ink = self.ui.ink.second;
-        self.ui.paint.text(Rect::new(bar.x - far, bar.y, far - 8.0, 32.0), ends[0], small, Weight::Medium, Side::Right, ink);
-        self.ui.paint.text(Rect::new(bar.right() + 8.0, bar.y, far - 8.0, 32.0), ends[1], small, Weight::Medium, Side::Left, ink);
-        if let Some(v) = ui::controls::slider(self.ui, self.id(name), bar, *at as f32 / 100.0, Some(0.5)) {
-            *at = (v * 100.0).round() as u32;
-        }
-    }
-
     /// Any amount between two ends, `at` from 0 to 1, with what it comes to beside the slider. `usual`: what it is
     /// at first, which is marked.
     fn amount(&mut self, name: &str, says: &str, at: f32, usual: f32) -> Option<f32> {
@@ -637,19 +639,63 @@ impl<'a> Form<'a> {
         ui::controls::slider(self.ui, self.id(name), bar, at, Some(usual))
     }
 
-    /// One dot for each colour.
+    /// A whole number between two ends. `usual`: what it is at first, and `says` what it comes to.
+    fn steps(&mut self, name: &str, at: &mut u8, (least, most): (u8, u8), usual: u8, says: impl Fn(u8) -> String) {
+        let of = |v: u8| f32::from(v - least) / f32::from(most - least);
+        if let Some(v) = self.amount(name, &says(*at), of(*at), of(usual)) {
+            *at = least + (v * f32::from(most - least)).round() as u8;
+        }
+    }
+
+    /// All there is to choose about the glass.
+    fn glass(&mut self, glass: &mut Glass) {
+        self.card("Glass", 7);
+        let mut at = glass.variant as usize;
+        if self.choice("Variant", &["Regular", &ui::say::with("Clear", "glass"), "Tinted"], &mut at) {
+            *glass = glass.turned(Variant::ALL[at]);
+        }
+        let usual = Glass::of(glass.variant);
+        let [frost, refraction, dispersion, bezel, amount] = Glass::ENDS;
+        self.steps("Frost", &mut glass.frost, frost, usual.frost, |v| format!("{:.1}", f32::from(v) / 2.0));
+        self.steps("Refraction", &mut glass.refraction, refraction, usual.refraction, |v| format!("{:.2}", f32::from(v) / 50.0));
+        self.steps("Dispersion", &mut glass.dispersion, dispersion, usual.dispersion, |v| format!("{:.2}", f32::from(v) / 50.0));
+        self.steps("Bezel", &mut glass.bezel, bezel, usual.bezel, |v| v.to_string());
+        let mut tint = TINTS.iter().position(|t| *t == glass.tint).unwrap_or(TINTS.len());
+        self.dots("Tint", &TINTS.map(|[r, g, b]| ui::ink::rgb(r, g, b)), &mut tint);
+        glass.tint = TINTS.get(tint).copied().unwrap_or(glass.tint);
+        self.steps("Tint amount", &mut glass.amount, amount, usual.amount, |v| format!("{:.2}", f32::from(v) / 100.0));
+        self.note("Frost blurs what is behind the glass, refraction bends it at the edge, and dispersion splits its colors in a droplet you hold.");
+    }
+
+    /// How everything moves.
+    fn feel(&mut self, feel: &mut Feel) {
+        let mut at = feel.kind as usize;
+        if self.choice("Feel", &["Snappy", "Smooth", "Bouncy"], &mut at) {
+            *feel = Feel::of(Kind::ALL[at]);
+        }
+        self.steps("Elasticity", &mut feel.elasticity, (0, Feel::MOST), Feel::of(feel.kind).elasticity, |v| format!("{:.2}", f32::from(v) / 20.0));
+    }
+
+    /// What stands out is in this colour.
     fn colours(&mut self, name: &str, at: &mut usize) {
+        let dark = self.ui.dark();
+        self.dots(name, &ui::ink::ACCENTS.map(|(_, night, day)| if dark { night } else { day }), at);
+    }
+
+    /// One dot for each colour.
+    fn dots(&mut self, name: &str, all: &[ui::ink::Rgba], at: &mut usize) {
         let Some(r) = self.row(name, "") else { return };
-        let (ui, dark) = (self.ui, self.ui.dark());
-        for (i, (_, night, day)) in ui::ink::ACCENTS.iter().enumerate() {
-            let c = point(r.right() - 14.0 - 34.0 * (ui::ink::ACCENTS.len() - 1 - i) as f32, r.center().y);
-            let key = id(("accent", i));
+        let (ui, me) = (self.ui, self.id(name));
+        for (i, &colour) in all.iter().enumerate() {
+            let c = point(r.right() - 14.0 - 34.0 * (all.len() - 1 - i) as f32, r.center().y);
+            let key = me.with(i);
             let t = ui.touch(key, Rect::around(c, 34.0, 40.0));
             let on = ui.spring(key, 5, if *at == i { 1.0 } else { 0.0 }, 0.26, 0.8);
-            let colour = if dark { *night } else { *day };
             let around = ui.give(key, &t, Rect::around(c, 26.0, 26.0));
             let dot = around.grown(-1.0 - 4.0 * on);
             ui.paint.plate(dot, dot.h / 2.0, colour);
+            // One that is like the card shows by its edge.
+            ui.paint.ring(dot, dot.h / 2.0, 1.0, faded(ui.ink.text, 0.16));
             ui.shine(key.with("shine"), dot, dot.h / 2.0);
             ui.paint.ring(around, around.h / 2.0, 2.0, faded(colour, on));
             if t.clicked {
@@ -715,12 +761,13 @@ impl Settings {
     pub fn new(dev: &Device, size: (u32, u32), scale: f32, dark: bool, demo: bool) -> Result<Self> {
         let mut ui = Ui::new(dev, size, scale, dark)?;
         ui.ink = Ink::page(dark);
+        crate::ground::lay(&ui);
         let look = if demo { Default::default() } else { style::look() };
         let config = if demo { Config::default() } else { Config::load() };
         Ok(Self {
             unsaved: false,
             ui,
-            tab: Tab::Dock,
+            tab: Tab::General,
             config,
             look,
             scroll: 0.0,
@@ -729,6 +776,7 @@ impl Settings {
             pc: Pc {
                 starts: !demo && crate::stay::starts(),
                 apps_move: crate::appear::windows_does(),
+                small: Default::default(),
                 battery: demo || crate::window::battery().is_some(),
                 demo,
                 guarded: if demo { Default::default() } else { guarded() },
@@ -751,6 +799,7 @@ impl Settings {
                 waits: false,
             },
             menu: Popup::default(),
+            sought: Rc::default(),
             search: Field::default(),
             asks: false,
             spots: Vec::new(),
@@ -775,7 +824,7 @@ impl Settings {
         if self.menu.wheel(notches) {
             return;
         }
-        if self.ui.pointer.at.is_some_and(|p| p.x < SIDE) {
+        if self.ui.pointer.at.is_some_and(|p| p.x < side::beside(&self.ui, SIDE)) {
             self.side_scroll -= notches * 90.0;
             return;
         }
@@ -814,9 +863,11 @@ impl Settings {
         if self.tab == Tab::Replay && self.pc.mics.is_none() {
             self.pc.listen();
         }
-        let header = Rect::new(SIDE, 0.0, whole.w - SIDE, NAV + 28.0);
+        side::step(&self.ui);
+        let side = side::beside(&self.ui, SIDE);
+        let header = Rect::new(side, 0.0, whole.w - side, NAV + 28.0);
         self.ui.covered.set(Some(if self.menu.is_open() { whole } else { header }));
-        self.page(Rect::new(SIDE, 0.0, whole.w - SIDE, whole.h));
+        self.page(Rect::new(side, 0.0, whole.w - side, whole.h));
         self.ui.covered.set(self.menu.is_open().then_some(whole));
         self.sidebar(Rect::new(0.0, 0.0, SIDE, whole.h));
         let r = Rect::new(whole.right() - 16.0 - 132.0, 18.0, 132.0, 44.0);
@@ -853,10 +904,21 @@ impl Settings {
         if let Some(from) = self.pc.tongues_from.take() {
             let now = self.look.language as usize;
             // By their names, as one looks for them.
-            let mut all: Vec<_> = style::LANGUAGES.iter().enumerate().map(|(i, l)| (l.1, i + 1)).collect();
-            all.sort_by_key(|l| l.0.to_lowercase());
-            let rows = std::iter::once((USUAL, 0)).chain(all).map(|(name, i)| choice(name, i == now, TONGUES + i));
-            self.menu.open(&self.ui, from, List::default().and(rows), 260.0);
+            let mut all: Vec<_> = style::LANGUAGES.iter().enumerate().map(|(i, l)| (l, i + 1)).collect();
+            all.sort_by_key(|(l, _)| l.1.to_lowercase());
+            // Who cannot read its own name finds it by the English one.
+            let rows = all.into_iter().map(|(l, i)| choice(l.1, i == now, TONGUES + i).also(crate::player::words::language(l.0).unwrap_or_default()));
+            let usual = List::default().and([choice(USUAL, now == 0, TONGUES)]);
+            *self.sought.borrow_mut() = Field::default();
+            let sought = self.sought.clone();
+            let says = move |ui: &Ui, key, find: &ui::controls::Finder| {
+                let mut field = sought.borrow_mut();
+                if find.stop {
+                    *field = Field::default();
+                }
+                field.seek(ui, key, find, 14.0, !ui.asleep.get(), "Search");
+            };
+            self.menu.open_long(&self.ui, from, usual, List::default().and(rows), TONGUES + now, Rc::new(says));
         }
         let Some(n) = self.menu.draw(&self.ui, &|_| None) else { return };
         self.menu.close();
@@ -882,21 +944,22 @@ impl Settings {
 
     /// Whether the pointer at this height drags the window: beside the buttons, over nothing else.
     fn handle(&self, x: f32, y: f32) -> bool {
-        !self.menu.is_open() && y < NAV + 28.0 && x < self.ui.board.bounds().w - 156.0
+        let b = side::button(&self.ui, SIDE, 40.0);
+        let on_it = x >= b.x && x < b.right() && y >= b.y && y < b.bottom();
+        !on_it && !self.menu.is_open() && y < NAV + 28.0 && x < self.ui.board.bounds().w - 156.0
     }
 
     fn sidebar(&mut self, r: Rect) {
         let ui = &self.ui;
-        ui.paint.plate(r, 0.0, ui.ink.side);
-        let field = Rect::new(r.x + 16.0, NAV + 32.0, r.w - 32.0, 40.0);
-        let (top, end) = (field.bottom() + 20.0, r.h - 16.0);
+        let field = Rect::new(r.x + 14.0, NAV + 26.0, r.w - 28.0, 40.0);
+        let (top, end) = (field.bottom() + 14.0, r.h - 16.0);
         let now = TABS.iter().position(|t| t.3 == self.tab).unwrap_or(0);
         let looks = !self.found.0.is_empty();
         let section = self.section(r.h);
         // The sections of a page stand under its tab while it is open; a single one needs no name.
         let needs = |i: usize| if i == now && !looks && self.unfolded { under_tab(&self.parts[i], usize::MAX) + 6.0 * self.parts[i].first().map_or(0.0, |p| p.2) } else { 0.0 };
         // Where the tabs come to stand, for the list to show the one that is open.
-        let titled = |i: usize| if TABS[i].0.is_empty() { 0.0 } else { 28.0 + if i == 0 { 0.0 } else { 18.0 } };
+        let titled = |i: usize| if TABS[i].0.is_empty() { 0.0 } else { 26.0 + if i == 0 { 0.0 } else { 12.0 } };
         let start = top;
         let place = start + (0..=now).map(titled).sum::<f32>() + ITEM * now as f32;
         let tall = start + (0..TABS.len()).map(|i| titled(i) + ITEM + needs(i)).sum::<f32>();
@@ -916,11 +979,9 @@ impl Settings {
         let spots: Vec<(Rect, f32)> = (0..TABS.len())
             .map(|i| {
                 if titled(i) > 0.0 {
-                    y += titled(i) - 28.0;
-                    ui.paint.text(Rect::new(r.x + 32.0, y, r.w - 60.0, 22.0), TABS[i].0, 15.0, Weight::Bold, Side::Left, ui.ink.second);
-                    y += 28.0;
+                    y += titled(i);
                 }
-                let a = Rect::new(r.x + 16.0, y, r.w - 32.0, ITEM);
+                let a = Rect::new(r.x + 14.0, y, r.w - 28.0, ITEM);
                 let open = ui.length(id(("subs", i)), 0, needs(i), 0.3, 1.0).max(0.0);
                 y += ITEM + open;
                 (a, open)
@@ -932,83 +993,84 @@ impl Settings {
             Rect { y, h: (a.bottom() - y).max(0.0), ..a }
         };
         // The selection glides from row to row, and with them where they move.
-        let at = ui.spring(id("side-pick"), 0, now as f32, 0.34, 0.82).clamp(0.0, TABS.len() as f32 - 1.0);
-        let (above, below) = (spots[at.floor() as usize].0, spots[at.ceil() as usize].0);
-        let on = ui.spring(id("side-pick"), 1, if looks { 0.0 } else { 1.0 }, 0.2, 1.0);
-        // Two of them next to each other must not run together.
-        ui.paint.plate(apart(Rect { y: above.y + (below.y - above.y) * at.fract(), ..above }), ITEM / 2.0 - 2.0, faded(ui.ink.pick, on));
-        let (mut go, mut to, mut folds) = (None, None, false);
-        for (i, ((_, icon, name, tab), (a, open))) in TABS.iter().zip(&spots).enumerate() {
-            // The arrow that brings its sections out, where it has any.
-            let has = ui.spring(id(("side-more", i)), 1, if i == now && !looks { self.parts[i].first().map_or(0.0, |p| p.2) } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0);
-            let arrow = Rect::new(a.right() - 44.0, a.y, 44.0, a.h);
-            if has > 0.01 {
-                let t = ui.touch(id(("side-more", i)), if has > 0.5 { free(arrow) } else { Rect::default() });
-                let out = ui.spring(id(("side-more", i)), 2, if self.unfolded { 1.0 } else { 0.0 }, 0.24, 1.0).clamp(0.0, 1.0);
-                let ink = faded(ui::ink::mixed(ui.ink.second, ui.ink.text, t.wash), has);
-                let at = point(a.right() - 24.0, a.center().y);
-                ui.paint.icon(at, Icon::Right, 12.0, faded(ink, 1.0 - out), 0.0);
-                ui.paint.icon(at, Icon::Down, 12.0, faded(ink, out), 0.0);
-                folds |= t.clicked;
-            }
-            let touch = ui.touch(id(("side", i)), free(if has > 0.5 { Rect { w: a.w - 44.0, ..*a } } else { *a }));
-            if i != now || on < 0.5 {
-                ui.paint.plate(apart(*a), ITEM / 2.0 - 2.0, faded(ui.ink.hover, touch.wash));
-            }
-            ui.paint.icon(point(a.x + 29.0, a.center().y), *icon, 20.0 - touch.flex(), ui.ink.accent, touch.t);
-            ui.paint.text(Rect::new(a.x + 52.0, a.y, a.w - 60.0, a.h), name, 17.0, Weight::Regular, Side::Left, ui.ink.text);
-            if touch.clicked {
-                go = Some(*tab);
-            }
-            if *open < 1.0 {
-                continue;
-            }
-            // They come out from under the tab one after the other, along a line that shows where the page is.
-            let under = a.bottom() + 2.0;
-            let there = |y: f32| ((*open - (y - under)) / 12.0).clamp(0.0, 1.0);
-            let line = Rect::new(a.x + 28.0, under + 5.0, 2.0, (*open - 14.0).max(0.0));
-            ui.paint.plate(line, 1.0, ui.ink.fill);
-            let mark = ui.length(id(("sub-mark", i)), 0, if i == now { under_tab(&self.parts[i], section) } else { ui.spring_now(id(("sub-mark", i)), 0) }, 0.3, 0.86);
-            let bar = under + mark + 7.0;
-            ui.paint.plate(Rect::new(line.x - 0.5, bar, 3.0, SUB - 14.0), 1.5, faded(ui.ink.accent, there(bar + SUB - 14.0) * self.parts[i].first().map_or(0.0, |p| p.2)));
-            for (j, (name, _, part)) in self.parts[i].iter().enumerate() {
-                let s = Rect::new(a.x + 40.0, under + under_tab(&self.parts[i], j), a.w - 40.0, SUB);
-                let there = there(s.y + SUB * 0.8 * part) * part;
-                if there <= 0.0 {
-                    break;
+        let (mut go, mut to, mut folds, mut stops) = (None, None, false, false);
+        let list = Rect::new(r.x, field.bottom() + 4.0, r.w, (r.h - side::GAP - 2.0 - field.bottom() - 4.0).max(0.0));
+        let rows = || {
+            let at = ui.spring(id("side-pick"), 0, now as f32, 0.34, 0.82).clamp(0.0, TABS.len() as f32 - 1.0);
+            let (above, below) = (spots[at.floor() as usize].0, spots[at.ceil() as usize].0);
+            let on = ui.spring(id("side-pick"), 1, if looks { 0.0 } else { 1.0 }, 0.2, 1.0);
+            // Two of them next to each other must not run together.
+            side::chosen(ui, apart(Rect { y: above.y + (below.y - above.y) * at.fract(), ..above }), on);
+            let plate = side::plate(ui, off);
+            for (i, ((_, icon, name, tab), (a, open))) in TABS.iter().zip(&spots).enumerate() {
+                if titled(i) > 0.0 {
+                    side::title(ui, Rect::new(a.x + 12.0, a.y - 24.0, a.w - 24.0, 20.0), TABS[i].0);
                 }
-                let key = id(("sub", i, j));
-                let touch = ui.touch(key, if i == now { free(s) } else { Rect::new(s.x, s.y, 0.0, 0.0) });
-                let lit = ui.spring(key, 5, if i == now && j == section { 1.0 } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0);
-                ui.paint.plate(apart(s), SUB / 2.0 - 2.0, faded(ui.ink.hover, touch.wash * there));
-                let ink = ui::ink::mixed(ui.ink.second, ui.ink.text, lit.max(touch.wash));
-                ui.paint.text(Rect::new(a.x + 52.0, s.y, s.right() - a.x - 60.0, SUB), name, 15.0, Weight::Regular, Side::Left, faded(ink, there));
+                // The arrow that brings its sections out, where it has any.
+                let has = ui.spring(id(("side-more", i)), 1, if i == now && !looks { self.parts[i].first().map_or(0.0, |p| p.2) } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0);
+                let arrow = Rect::new(a.right() - 44.0, a.y, 44.0, a.h);
+                if has > 0.01 {
+                    let t = ui.touch(id(("side-more", i)), if has > 0.5 { free(arrow) } else { Rect::default() });
+                    let out = ui.spring(id(("side-more", i)), 2, if self.unfolded { 1.0 } else { 0.0 }, 0.24, 1.0).clamp(0.0, 1.0);
+                    let ink = faded(ui::ink::mixed(ui.ink.second, ui.ink.text, t.wash), has);
+                    let at = point(a.right() - 24.0, a.center().y);
+                    ui.paint.icon(at, Icon::Right, 12.0, faded(ink, 1.0 - out), 0.0);
+                    ui.paint.icon(at, Icon::Down, 12.0, faded(ink, out), 0.0);
+                    folds |= t.clicked;
+                }
+                let touch = ui.touch(id(("side", i)), free(if has > 0.5 { Rect { w: a.w - 44.0, ..*a } } else { *a }));
+                let here = i == now && on > 0.5;
+                if touch.hover && !here {
+                    plate.on(apart(*a));
+                }
+                ui.paint.icon(point(a.x + 24.0, a.center().y), *icon, 19.0 - touch.flex(), side::ink(ui, id(("side", i)), here), touch.t);
+                ui.paint.text(Rect::new(a.x + 46.0, a.y, a.w - 54.0, a.h), name, 15.0, if here { Weight::Bold } else { Weight::Medium }, Side::Left, ui.ink.text);
                 if touch.clicked {
-                    to = Some(j);
+                    go = Some(*tab);
+                }
+                if *open < 1.0 {
+                    continue;
+                }
+                // They come out from under the tab one after the other, along a line that shows where the page is.
+                let under = a.bottom() + 2.0;
+                let there = |y: f32| ((*open - (y - under)) / 12.0).clamp(0.0, 1.0);
+                let line = Rect::new(a.x + 23.0, under + 5.0, 2.0, (*open - 14.0).max(0.0));
+                ui.paint.plate(line, 1.0, ui.ink.fill);
+                let mark = ui.length(id(("sub-mark", i)), 0, if i == now { under_tab(&self.parts[i], section) } else { ui.spring_now(id(("sub-mark", i)), 0) }, 0.3, 0.86);
+                let bar = under + mark + 7.0;
+                ui.paint.plate(Rect::new(line.x - 0.5, bar, 3.0, SUB - 14.0), 1.5, faded(ui.ink.accent, there(bar + SUB - 14.0) * self.parts[i].first().map_or(0.0, |p| p.2)));
+                for (j, (name, _, part)) in self.parts[i].iter().enumerate() {
+                    let s = Rect::new(a.x + 34.0, under + under_tab(&self.parts[i], j), a.w - 34.0, SUB);
+                    let there = there(s.y + SUB * 0.8 * part) * part;
+                    if there <= 0.0 {
+                        break;
+                    }
+                    let key = id(("sub", i, j));
+                    let touch = ui.touch(key, if i == now { free(s) } else { Rect::new(s.x, s.y, 0.0, 0.0) });
+                    let lit = ui.spring(key, 5, if i == now && j == section { 1.0 } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0);
+                    if touch.hover && there > 0.5 {
+                        plate.on(apart(s));
+                    }
+                    let ink = ui::ink::mixed(ui.ink.second, ui.ink.text, lit.max(touch.wash));
+                    ui.paint.text(Rect::new(a.x + 46.0, s.y, s.right() - a.x - 54.0, SUB), name, 15.0, Weight::Regular, Side::Left, faded(ink, there));
+                    if touch.clicked {
+                        to = Some(j);
+                    }
                 }
             }
-        }
-        // The head stays; what scrolls dissolves under it.
-        let lift = (off / 24.0).clamp(0.0, 1.0);
-        if lift > 0.0 {
-            veil(ui, Rect::new(r.x, 0.0, r.w, field.bottom() + 24.0), faded(ui.ink.side, lift));
-        }
-        if !ui.dark() {
-            ui.paint.plate(Rect::new(r.right() - 1.0, 0.0, 1.0, r.h), 0.0, ui.ink.line);
-        }
-        ui.paint.text(Rect::new(r.x + 28.0, NAV - 18.0, r.w - 50.0, 36.0), "Settings", 28.0, Weight::Bold, Side::Left, ui.ink.text);
-        let find = ui::controls::finder(ui, id("find"), field, looks, true);
-        let (field, words) = (find.field, find.words);
-        if self.asks {
-            self.search.mouse(ui, field, words, 16.0, Side::Left);
-            self.search.draw(ui, words, 16.0, Side::Left, "Search");
-        } else {
-            ui.paint.text(words, "Search", 16.0, Weight::Regular, Side::Left, ui.ink.second);
-        }
-        if !looks && ui.pointer.pressed {
-            self.asks = ui.over(field);
-        }
-        if find.stop {
+        };
+        side::draw(ui, r.w, 40.0, "Settings", || {
+            // The head stays; what scrolls dissolves under it.
+            ui.paint.dissolved(list, off, tall - end - off, rows);
+            let find = ui::controls::finder(ui, id("find"), field, looks || self.asks, false);
+            let field = find.field;
+            self.search.seek(ui, id("find"), &find, 16.0, self.asks, "Search");
+            if !looks && ui.pointer.pressed {
+                self.asks = ui.over(field);
+            }
+            stops = find.stop;
+        });
+        if stops {
             self.stop();
         }
         if folds {
@@ -1054,15 +1116,15 @@ impl Settings {
                 ui.paint.text(Rect::new(x, r.h * 0.36 + 34.0, w, 24.0), "Try another word, like taskbar, dark or folder.", 15.0, Weight::Regular, Side::Middle, ui.ink.second);
             }
         } else {
-            self.pc.sure_all = self.sure.is_some_and(|(t, at)| t == Tab::About && at.elapsed() < SURE);
+            self.pc.sure_all = self.sure.is_some_and(|(t, at)| t == Tab::General && at.elapsed() < SURE);
             self.pc.clicked_all = false;
             self.tab.rows(&mut self.pc, &mut f, &mut c, &mut look);
             if self.pc.clicked_all {
-                self.sure = (!self.pc.sure_all).then(|| (Tab::About, Instant::now()));
+                self.sure = (!self.pc.sure_all).then(|| (Tab::General, Instant::now()));
                 ui.go_on(true);
             }
-            // About holds no settings of its own.
-            if !matches!(self.tab, Tab::About | Tab::Setup) {
+            // These hold no settings of their own.
+            if !matches!(self.tab, Tab::General | Tab::Tidy | Tab::About) {
                 f.card("", 1);
                 let sure = self.sure.is_some_and(|(t, at)| t == self.tab && at.elapsed() < SURE);
                 if f.button("Reset this page", if sure { "Sure?" } else { "Reset" }) {
@@ -1091,10 +1153,8 @@ impl Settings {
             ui.paint.plate(r, 0.0, faded(ui.ink.page, 1.0 - come));
         }
         // The title stays; what scrolls dissolves under it.
-        let lift = (off / 24.0).clamp(0.0, 1.0);
-        if lift > 0.0 {
-            veil(ui, Rect::new(r.x, 0.0, r.w, NAV + 34.0), faded(ui.ink.page, lift));
-        }
+        edge::above(ui, Rect::new(r.x, 0.0, r.w, 118.0), 34.0, off);
+        edge::below(ui, Rect::new(r.x, r.h - 76.0, r.w, 76.0), 0.0, self.tall - r.h - off);
         ui.paint.text(Rect::new(r.x + 160.0, NAV - 18.0, r.w - 320.0, 30.0), title, 17.0, Weight::Bold, Side::Middle, ui.ink.text);
         if c != before {
             self.config = c;
@@ -1117,14 +1177,15 @@ impl Settings {
             self.show(to);
         }
         // In the hand the glass changes everywhere at once, and is saved when it is let go.
-        if look.glass != looked.glass && !self.pc.demo {
-            render::glass::recipe::set_clarity(look.glass);
+        if (look.glass, look.feel) != (looked.glass, looked.feel) && !self.pc.demo {
+            render::glass::spring::choose(look.feel);
+            render::glass::recipe::choose(look.glass);
             config::tell_glass(look.glass);
             self.unsaved = true;
         }
         self.look = look;
         let settled = self.unsaved && !self.ui.pointer.down;
-        if look != (style::Look { glass: look.glass, ..looked }) || settled {
+        if look != (style::Look { glass: look.glass, feel: look.feel, ..looked }) || settled {
             self.unsaved = false;
             if !self.pc.demo {
                 if let Some(p) = config::path() { crate::preferences::before_change(&p); }
@@ -1155,12 +1216,22 @@ impl Settings {
 
     /// Letters: whatever is typed is looked for.
     pub fn typed(&mut self, c: char) {
+        if self.menu.seeks() {
+            self.sought.borrow_mut().typed(c);
+            return self.seek();
+        }
         if c.is_control() && !self.asks {
             return;
         }
         self.asks = true;
         self.search.typed(c);
         self.look_for();
+    }
+
+    /// What is typed in the field of the open menu.
+    fn seek(&mut self) {
+        let words = self.sought.borrow().words();
+        self.menu.sought(&self.ui, &words);
     }
 
     fn look_for(&mut self) {
@@ -1184,6 +1255,15 @@ impl Settings {
 
     /// True when it was meant for the search.
     fn key(&mut self, k: VIRTUAL_KEY) -> bool {
+        if self.menu.seeks() && !matches!(k, VK_UP | VK_DOWN | VK_RETURN) && (k != VK_ESCAPE || !self.sought.borrow().words().is_empty()) {
+            if k == VK_ESCAPE {
+                *self.sought.borrow_mut() = Field::default();
+            } else {
+                self.sought.borrow_mut().key(k, crate::field::ctrl(), held(VK_SHIFT));
+            }
+            self.seek();
+            return true;
+        }
         if self.menu.key(&self.ui, k, &|_| None) {
             return true;
         }
@@ -1249,7 +1329,7 @@ impl Settings {
 /// All rows of all pages.
 fn spots(ui: &Ui, battery: bool, updates: bool) -> Vec<Spot> {
     let mut f = Form::new(ui, (0.0, 0.0, 0.0), Tab::Look, How::Note(Vec::new()));
-    let mut pc = Pc { starts: false, apps_move: false, battery, demo: true, films: Some(crate::replay::Screen { size: (1920, 1080), rate: 165 }), tidy: Tidy::default(), guarded: Default::default(), refused: "", sure_all: false, clicked_all: false, catching: false, no_keys: "", pressed: 0, settled: None, mics: None, mic_blocked: false, mics_from: None, tongues_from: None, updates, found: Found::Unknown, asks: None, waits: false };
+    let mut pc = Pc { small: Default::default(), starts: false, apps_move: false, battery, demo: true, films: Some(crate::replay::Screen { size: (1920, 1080), rate: 165 }), tidy: Tidy::default(), guarded: Default::default(), refused: "", sure_all: false, clicked_all: false, catching: false, no_keys: "", pressed: 0, settled: None, mics: None, mic_blocked: false, mics_from: None, tongues_from: None, updates, found: Found::Unknown, asks: None, waits: false };
     for t in &TABS {
         f.tab = t.3;
         // With the dock hiding, so that the rows about that are there to be found.
@@ -1272,59 +1352,91 @@ impl Tab {
         }
         match self {
             Tab::Look => {
-                back!(accent, shape, shared, compact, blur, bend, pack, replacements);
-                *look = Default::default();
+                back!(accent, shape, shared, compact, pack, replacements);
+                *look = style::Look { language: look.language, ..Default::default() };
             }
-            Tab::Dock => back!(edge, split, gutter, left, apart, everywhere, hides, hide_after, reveal, speed, size, shrink, closes, lift, names, peek, date, corner, panel, dock_bin),
-            Tab::Launcher => back!(extent, columns, app_icons, app_names, launcher_main, start_all, pin_rows, last, most_used, find_files, find_pages, answers, actions, web, learn, web_enter, run_box, emoji, person, foot),
-            Tab::Switcher => back!(previews, titles, switcher_main, here, minimized),
-            Tab::Clipboard => back!(paste, plain, lines, pictures),
+            Tab::Dock => back!(edge, left, joined, apart, everywhere, hides, hide_after, reveal, speed, size, shrink, closes, lift, names, peek, dock_bin),
+            Tab::Controls => back!(seconds, date, corner, panel),
+            Tab::Launcher => back!(extent, columns, app_icons, app_names, launcher_main, start_all, pin_rows, last, most_used, find_files, find_pages, answers, actions, web, learn, web_enter, run_box, person, foot),
+            Tab::Windows => back!(previews, titles, switcher_main, here, minimized, split, gutter),
+            Tab::Desktop => back!(icons, arrange, show_icons, lock_bin),
+            Tab::Toasts => back!(toasts, toast_stay, usb_cards),
+            Tab::Clipboard => back!(paste, plain, lines, pictures, emoji),
             Tab::Snip => back!(snip, print, shots),
             Tab::Replay => back!(replay, replay_seconds, replay_keys, replay_lines, replay_rate, replay_bits, replay_small, replay_chime, replay_sound, replay_mic, replay_ear),
-            Tab::Toasts => back!(toasts, toast_stay, usb_cards),
-            Tab::Files => back!(list, rows, folders_first, single, facts, weigh, pane, enter, viewer, recents, dates, thousand, side, first, resume, icons, arrange, show_icons, lock_bin),
+            Tab::Files => back!(list, rows, folders_first, single, facts, weigh, pane, enter, viewer, player, recents, dates, thousand, side, first, resume),
             Tab::Notepad => back!(wrap, letters),
             Tab::Tasks => back!(tasks, tasks_options),
-            Tab::About | Tab::Setup => {}
+            Tab::General | Tab::Tidy | Tab::About => {}
         }
     }
 
     fn rows(self, pc: &mut Pc, f: &mut Form, c: &mut Config, look: &mut style::Look) {
         match self {
-            Tab::Setup => {
-                // The search knows these from their own pages.
-                if f.whole() && !matches!(f.how, How::Note(_)) {
-                    takes_over(pc, f, c);
-                }
-                windows_extras(pc, f);
-            }
-            Tab::Look => {
-                f.card("Theme", 6);
-                let mut at = Theme::ALL.iter().position(|t| *t == look.theme).unwrap_or(2);
-                if f.choice("Appearance", &["Light", "Dark", "System"], &mut at) {
-                    look.theme = Theme::ALL[at];
-                }
-                f.colours("Color", &mut c.accent);
-                f.slide("Glass transparency", ["Frosted", &ui::say::with("Clear", "glass")], &mut look.glass);
-                f.slide("Glass blur", ["Sharp", "Soft"], &mut c.blur);
-                f.slide("Refraction", ["Flat", "Strong"], &mut c.bend);
-                f.switch("Compact", &mut c.compact);
-                f.note("System follows the light or dark mode of this PC.");
-                f.card("Language", 1);
+            Tab::General => {
+                f.card("System", 2);
                 let says = look.language.checked_sub(1).map_or(USUAL, |n| style::LANGUAGES[n as usize].1);
                 if let Some(at) = f.fold("Language", says) {
                     pc.tongues_from = Some(at);
                 }
-                f.card("Icons", 3);
-                if f.button("Dock icon pack", "Choose") && !pc.demo { crate::preferences::ask("pack", ""); }
-                if f.button("Custom dock icons", "Reset") { c.pack.clear(); c.replacements.clear(); }
-                f.switch("Same shape for all apps", &mut c.shape);
-                f.note("A pack is a folder of PNG or ICO files named after the apps. For a single one, right-click it in the dock.");
-                f.card("Motion", 4);
+                let mut starts = pc.starts;
+                if f.switch("Start when you sign in", &mut starts) && !pc.demo {
+                    let _ = crate::stay::start_with_windows(starts);
+                    pc.starts = crate::stay::starts();
+                }
+                f.note("It starts again by itself after a crash. If that does not help, Windows' taskbar comes back.");
+                // The search knows these from their own pages.
+                if f.whole() && !matches!(f.how, How::Note(_)) {
+                    takes_over(pc, f, c);
+                }
+                f.card("Settings backups", 3);
+                if f.button("Export settings", "Save as") && !pc.demo { crate::preferences::ask("export", ""); }
+                if f.button("Import settings", "Choose") && !pc.demo { crate::preferences::ask("import", ""); }
+                if f.button("Automatic backups", "Open") && !pc.demo { crate::preferences::show(); }
+                f.note("A backup is made on every day you change something. The last seven stay.");
+                f.card("Start over", 1);
+                if f.button("All settings", if pc.sure_all { "Sure?" } else { "Reset" }) {
+                    pc.clicked_all = true;
+                    if pc.sure_all {
+                        let kept = Config {
+                            pins: c.pins.clone(),
+                            recent: c.recent.clone(),
+                            kept: c.kept.clone(),
+                            stacks: c.stacks.clone(),
+                            dropped: c.dropped.clone(),
+                            order: c.order.clone(),
+                            placed: c.placed.clone(),
+                            places: c.places.clone(),
+                            ours: c.ours,
+                            ours_text: c.ours_text,
+                            dialogs: c.dialogs,
+                            boxes: c.boxes,
+                            ..Config::default()
+                        };
+                        (*c, *look) = (kept, Default::default());
+                    }
+                }
+            }
+            Tab::Look => {
+                f.card("Theme", 4);
+                let mut at = Theme::ALL.iter().position(|t| *t == look.theme).unwrap_or(2);
+                if f.choice("Mode", &["Light", "Dark", "System"], &mut at) {
+                    look.theme = Theme::ALL[at];
+                }
+                f.colours("Accent color", &mut c.accent);
+                let mut colours = !look.plain_sides;
+                if f.switch("Wallpaper colors in sidebars", &mut colours) {
+                    look.plain_sides = !colours;
+                }
+                f.switch("Smaller controls everywhere", &mut c.compact);
+                f.note("System follows the light or dark mode of this PC.");
+                f.glass(&mut look.glass);
+                f.card("Motion", 6);
                 let mut moves = !look.reduce_motion;
                 if f.switch("Animations in Meniscus", &mut moves) {
                     look.reduce_motion = !moves;
                 }
+                f.feel(&mut look.feel);
                 let mut pace = usize::from(look.quick);
                 if f.choice("Animation speed", &["Regular", "Faster"], &mut pace) {
                     look.quick = pace == 1;
@@ -1339,20 +1451,29 @@ impl Tab {
                     pc.apps_move = crate::appear::windows_does();
                 }
                 f.note("The last switch changes how Windows animates all apps when you open, close or minimize a window.");
+                f.card("Icons", 3);
+                if f.button("Dock icon pack", "Choose") && !pc.demo { crate::preferences::ask("pack", ""); }
+                if f.button("Custom dock icons", "Reset") { c.pack.clear(); c.replacements.clear(); }
+                f.switch("Same shape for all apps", &mut c.shape);
+                f.note("A pack is a folder of PNG or ICO files named after the apps. For a single one, right-click it in the dock.");
             }
             Tab::Dock => {
                 if f.whole() {
                     // The dock itself is not mirrored.
-                    let r = Rect::new(f.x, f.y, f.w, 132.0);
-                    f.ui.paint.upright(r, || preview(f.ui, r, c, pc.battery));
-                    f.y += 132.0 + 26.0;
+                    let r = Rect::new(f.x, f.y, f.w, dock::tall(f.ui, c));
+                    f.ui.paint.upright(r, || pc.small.draw(f.ui, r, c, pc.demo));
+                    f.y += r.h + 26.0;
                 }
                 // Not shown while the dock stays, yet the search knows of them.
                 let stays = c.hides || !f.whole();
-                let bottom = c.edge == 0 || !f.whole();
-                f.card("Place", if stays { 6 } else { 3 } + if bottom { 3 } else { 0 });
-                f.choice("Screen edge", &["Bottom", "Left", "Right"], &mut c.edge);
-                if bottom {
+                let along = crate::dock::lies(c.edge) || !f.whole();
+                f.card("Position", if along { 4 } else { 2 });
+                const EDGES: [usize; 4] = [0, crate::dock::TOP, 1, 2];
+                let mut at = EDGES.iter().position(|e| *e == c.edge).unwrap_or(0);
+                if f.choice("Screen edge", &["Bottom", "Top", "Left", "Right"], &mut at) {
+                    c.edge = EDGES[at];
+                }
+                if along {
                     let mut at = usize::from(!c.left);
                     if f.choice("Alignment", &["Left", "Middle"], &mut at) {
                         c.left = at == 0;
@@ -1364,58 +1485,54 @@ impl Tab {
                 if f.switch("Only on the main screen", &mut only) {
                     c.everywhere = !only;
                 }
+                f.card("Hiding", if stays { 4 } else { 1 });
                 f.switch("Hide when not in use", &mut c.hides);
                 if f.out("hides", stays) {
-                    f.choice("Hides after", &["At once", "1 s", "2 s", "5 s"], &mut c.hide_after);
-                    f.choice("Comes back", &["At once", "After a moment", "Slower"], &mut c.reveal);
-                    f.choice("Speed", &["Slow", "Normal", "Fast"], &mut c.speed);
+                    f.choice("Hide after", &["At once", "1 s", "2 s", "5 s"], &mut c.hide_after);
+                    f.choice("Show again", &["At once", "After a moment", "Slower"], &mut c.reveal);
+                    f.choice("Sliding speed", &["Slow", "Normal", "Fast"], &mut c.speed);
                     f.note("Move the pointer to that edge of the screen and it comes back.");
                     f.full();
                 }
                 f.card("Size", 1);
                 f.choice("Icons", &["Small", "Medium", "Large"], &mut c.size);
-                f.card("Clicks", 2);
-                f.switch("Clicking the app in front minimizes it", &mut c.shrink);
-                let mut at = usize::from(c.closes);
-                if f.choice("Middle mouse button", &["New window", "Close"], &mut at) {
-                    c.closes = at == 1;
-                }
                 f.card("Apps", 4);
                 f.switch("Glass rises under the pointer", &mut c.lift);
                 f.switch("Names above the apps", &mut c.names);
                 f.switch("Previews of open windows", &mut c.peek);
                 f.switch("Recycle Bin in the dock", &mut c.dock_bin);
                 f.note("Hold Shift and drag one app onto another to group them.");
-                f.card("Clock", if c.edge == 0 || !f.whole() { 2 } else { 1 });
-                if c.edge == 0 || !f.whole() {
+                f.card("Clicks", 2);
+                f.switch("Clicking the app in front minimizes it", &mut c.shrink);
+                let mut at = usize::from(c.closes);
+                if f.choice("Middle mouse button", &["New window", "Close"], &mut at) {
+                    c.closes = at == 1;
+                }
+            }
+            Tab::Controls => {
+                let along = crate::dock::lies(c.edge) || !f.whole();
+                f.card("Clock", if along { 2 } else { 1 });
+                if along {
                     f.switch("Seconds in the time", &mut c.seconds);
                 }
                 f.switch("Date below the time", &mut c.date);
                 // As they stand there.
                 let row = config::CORNER_ROW.iter().filter(|i| pc.battery || **i != config::BATTERY);
-                f.card("Corner", row.clone().count());
+                f.card("Beside the clock", row.clone().count());
                 for i in row {
                     f.switch(config::CORNER[*i], &mut c.corner[*i]);
                 }
                 f.note("Turn everything off and the corner goes away. Windows + A still opens what is behind it. Keyboard language appears only when you have more than one keyboard layout.");
-                f.card("Clock panel", config::PANEL.len());
+                f.card("Control Center", config::PANEL.len());
                 // As they stand in the panel: the brightness, kept last, below the loudness.
                 for i in [0, 1, 2, 3, 4, 9, 5, 6, 7, 8] {
                     f.switch(config::PANEL[i], &mut c.panel[i]);
                 }
                 f.note("What you see when you click the clock. The date is always shown. The appearance buttons switch between light and dark.");
-                f.card("Window snapping", 2);
-                // Kept from a quarter to three quarters, as 0 to 100.
-                let mut at = [8, 33, 67, 92].iter().filter(|v| c.split >= **v).count();
-                if f.choice("Width of the left window", &["25%", "33%", "50%", "67%", "75%"], &mut at) {
-                    c.split = [0, 17, 50, 83, 100][at];
-                }
-                f.choice("Space between windows", &["None", "4", "8", "16"], &mut c.gutter);
-                f.note("Right-click a running app in the dock and choose Snap window.");
             }
             Tab::Launcher => {
-                f.card("Look", 5);
-                f.choice("Launcher size", &["Compact", "Regular", "Large"], &mut c.extent);
+                f.card("Layout", 5);
+                f.choice("Size", &["Compact", "Regular", "Large"], &mut c.extent);
                 let mut at = c.columns.clamp(5, 7) - 5;
                 if f.choice("Apps in a row", &["5", "6", "7"], &mut at) {
                     c.columns = at + 5;
@@ -1437,42 +1554,56 @@ impl Tab {
                 if f.choice("Order of all apps", &["A to Z", "Most used"], &mut at) {
                     c.most_used = at == 1;
                 }
-                f.note("Most used counts what you open from the launcher while \"Learn from what I pick\" is on. A small screen shows fewer rows.");
-                f.card("Search finds", 5);
+                f.note("A small screen shows fewer rows.");
+                f.card("Search results", 6);
                 f.switch("Files", &mut c.find_files);
                 f.switch("Windows settings", &mut c.find_pages);
                 f.switch("Answers to sums, units and currencies", &mut c.answers);
                 f.switch("Actions", &mut c.actions);
-                f.choice("The web", &["Off", "Google", "Bing", "DuckDuckGo"], &mut c.web);
+                f.choice("Web search", &["Off", "Google", "Bing", "DuckDuckGo"], &mut c.web);
+                f.switch("Enter searches the web if nothing is found", &mut c.web_enter);
                 f.note("Apps are always found. Actions are things like connect VPN, Wi-Fi off, dark mode or restart. What you type goes to the web only when you pick that row. Currency rates come from exchangerate-api.com once a day, when you ask for one.");
-                f.card("Search habits", 3);
+                f.card("Search history", 2);
                 f.switch("Learn from what I pick", &mut c.learn);
                 if f.button("Forget what it learned", "Forget") && !pc.demo {
                     crate::learned::forget();
                 }
-                f.switch("Enter searches the web if nothing is found", &mut c.web_enter);
                 f.note("What you pick for a word comes first the next time you type it. It stays on this PC.");
-                f.card("Run box", 3);
-                f.switch("Run box on Windows + R", &mut c.run_box);
-                f.switch("Emoji picker on Windows + .", &mut c.emoji);
+                f.card("Run box", 2);
+                f.switch("Use Meniscus for Win+R", &mut c.run_box);
                 if f.button("Clear run history", "Clear") && !pc.demo {
                     crate::runline::History::default().save();
                 }
                 f.note("Off opens Windows\u{2019} own Run box instead. History is kept on this PC.");
-                f.card("At the bottom", 5);
+                f.card("Bottom bar", 5);
                 f.switch("Your name", &mut c.person);
                 for (name, on) in ["Settings button", "Sleep button", "Restart button", "Shut down button"].into_iter().zip(&mut c.foot) {
                     f.switch(name, on);
                 }
             }
-            Tab::Switcher => {
-                f.card("Windows", 5);
+            Tab::Windows => {
+                f.card("Alt+Tab", 5);
                 f.choice("Size", &["Small", "Medium", "Large"], &mut c.previews);
                 f.switch("Titles under the windows", &mut c.titles);
                 f.switch("Only on the main screen", &mut c.switcher_main);
-                f.switch("Only from the screen you are on", &mut c.here);
-                f.switch("Minimized windows too", &mut c.minimized);
+                f.switch("Only windows on this screen", &mut c.here);
+                f.switch("Include minimized windows", &mut c.minimized);
                 f.note("Hold Alt and press Tab. A quick tap goes straight to the last window.");
+                f.card("Window snapping", 2);
+                // Kept from a quarter to three quarters, as 0 to 100.
+                let mut at = [8, 33, 67, 92].iter().filter(|v| c.split >= **v).count();
+                if f.choice("Width of the left window", &["25%", "33%", "50%", "67%", "75%"], &mut at) {
+                    c.split = [0, 17, 50, 83, 100][at];
+                }
+                f.choice("Space between windows", &["None", "4", "8", "16"], &mut c.gutter);
+                f.note("Right-click a running app in the dock and choose Snap window.");
+            }
+            Tab::Desktop => {
+                f.card("Icons", 4);
+                f.switch("Show desktop icons", &mut c.show_icons);
+                f.choice("Size", &["Small", "Medium", "Large"], &mut c.icons);
+                f.switch("Align to a grid", &mut c.arrange);
+                f.switch("Keep the Recycle Bin at the top left", &mut c.lock_bin);
             }
             Tab::Snip => {
                 f.card("Snipping tool", if c.snip { 2 } else { 1 });
@@ -1481,7 +1612,7 @@ impl Tab {
                     f.switch("Print Screen opens it too", &mut c.print);
                     f.note("The screen freezes when you press the keys. Then pick a part of it, a window, all of it, or text to copy.");
                     f.card("After a screenshot", 1);
-                    f.switch("Keep it in Pictures > Screenshots", &mut c.shots);
+                    f.switch("Keep in Pictures > Screenshots", &mut c.shots);
                     f.note("Every screenshot is copied. It also stays in the corner for a few seconds: click it to edit it, or drag it into another app.");
                     f.full();
                 }
@@ -1492,7 +1623,7 @@ impl Tab {
             }
             Tab::Replay => {
                 f.card("Instant Replay", 1);
-                f.switch("Keep the last moments of my screen", &mut c.replay);
+                f.switch("Record in the background", &mut c.replay);
                 f.note("Replays stay in memory until you press your shortcut. Videos > Replays groups clips by app or game. Desktop clips stay in Replays.");
                 if f.out("replay", c.replay) {
                     f.card("Clip", 2);
@@ -1529,14 +1660,14 @@ impl Tab {
                     let (picks, wrong) = (c.replay_mic && !none || all, c.replay_mic && (none || blocked));
                     f.card("Sound", 3 + usize::from(picks) + usize::from(wrong));
                     f.switch("Chime when a clip is saved", &mut c.replay_chime);
-                    f.switch("Sound of the PC", &mut c.replay_sound);
+                    f.switch("PC sound", &mut c.replay_sound);
                     if f.switch("My microphone", &mut c.replay_mic) {
                         // Plugged in or allowed meanwhile.
                         pc.mics = None;
                     }
                     if f.out("mic", picks) {
                         let name = pc.mics.iter().flatten().find(|m| m.id == c.replay_ear).map_or(USUAL, |m| &m.name).to_string();
-                        if let Some(at) = f.fold("Which one", &name) {
+                        if let Some(at) = f.fold("Microphone", &name) {
                             pc.mics_from = Some(at);
                         }
                         f.full();
@@ -1557,7 +1688,7 @@ impl Tab {
                 f.card("New notifications", if c.toasts { 2 } else { 1 });
                 f.switch("Show notifications in Meniscus", &mut c.toasts);
                 if f.out("toasts", c.toasts) {
-                    f.choice("They stay for", &crate::toast::TIMES, &mut c.toast_stay);
+                    f.choice("Show them for", &crate::toast::TIMES, &mut c.toast_stay);
                     f.note("They wait while the pointer is on them. Click one to open it, or flick it to the right to dismiss it. Calls and reminders stay until you answer. Do Not Disturb and full-screen games keep them quiet.");
                     f.full();
                 }
@@ -1570,10 +1701,16 @@ impl Tab {
                 f.note("Shows a quiet card with Open and Eject when a removable drive connects.");
             }
             Tab::Clipboard => {
-                f.card("Picking something", if c.paste { 2 } else { 1 });
-                f.switch("Paste it right away", &mut c.paste);
+                f.card("History", 1);
+                let mut on = pc.demo || number(CLIPBOARD, "EnableClipboardHistory") == Some(1);
+                if f.switch("Remember what you copy", &mut on) && !pc.demo {
+                    put(CLIPBOARD, "EnableClipboardHistory", u32::from(on));
+                }
+                f.note("Open it with Win and V. Windows keeps the last 25 things, and forgets them when the PC restarts.");
+                f.card("Pasting", if c.paste { 2 } else { 1 });
+                f.switch("Paste what you pick right away", &mut c.paste);
                 if f.out("paste", c.paste) {
-                    f.switch("As plain text", &mut c.plain);
+                    f.switch("Paste as plain text", &mut c.plain);
                     f.note("Plain text takes on the look of where you paste it: no fonts, colors or links come along.");
                     f.full();
                 }
@@ -1582,14 +1719,10 @@ impl Tab {
                     f.full();
                 }
                 f.card("In the list", 2);
-                f.choice("Text shown", &["1 line", "3 lines", "5 lines"], &mut c.lines);
+                f.choice("Lines of text", &["1 line", "3 lines", "5 lines"], &mut c.lines);
                 f.switch("Pictures", &mut c.pictures);
-                f.card("History", 1);
-                let mut on = pc.demo || number(CLIPBOARD, "EnableClipboardHistory") == Some(1);
-                if f.switch("Remember what you copy", &mut on) && !pc.demo {
-                    put(CLIPBOARD, "EnableClipboardHistory", u32::from(on));
-                }
-                f.note("Open it with Win and V. Windows keeps the last 25 things, and forgets them when the PC restarts.");
+                f.card("Emoji", 1);
+                f.switch("Use Meniscus for Win+.", &mut c.emoji);
             }
             Tab::Files => {
                 default_switch(pc, f, &mut c.ours, crate::defaults::Side::Files);
@@ -1604,28 +1737,26 @@ impl Tab {
                 }
                 f.note(if pc.refused.is_empty() { "Apps that add their own options to the window keep Windows\u{2019} one." } else { pc.refused });
                 let changed = pc.demo || crate::files::views::any();
-                f.card("Folders", 11 + usize::from(changed));
+                f.card("View", 6 + usize::from(changed));
                 let mut at = usize::from(!c.list);
                 if f.choice("Show files as", &["Details", "Tiles"], &mut at) {
                     c.list = at == 0;
                 }
-                f.choice("Rows", &["Compact", "Regular", "Roomy"], &mut c.rows);
+                f.choice("Row height", &["Compact", "Regular", "Roomy"], &mut c.rows);
                 f.switch("Folders before files", &mut c.folders_first);
-                f.switch("Open with one click", &mut c.single);
                 f.switch("Size and date under tiles", &mut c.facts);
-                f.switch("Sizes of folders", &mut c.weigh);
+                f.switch("Folder sizes", &mut c.weigh);
                 f.switch("Preview pane", &mut c.pane);
-                f.switch("Open archives like folders", &mut c.enter);
-                f.switch("Open pictures in Meniscus", &mut c.viewer);
-                f.switch("Open videos in Meniscus", &mut c.player);
-                if f.switch("Recent files on Home", &mut c.recents) && !c.recents && !pc.demo {
-                    crate::opened::forget();
-                }
                 if changed && f.button("Folders with their own view", "Reset all") && !pc.demo {
                     crate::files::views::forget();
                     config::tell();
                 }
                 f.note("Switch a folder to details or tiles, or sort it, and only that folder stays that way. Sizes of folders are counted in the background while you look at them.");
+                f.card("Opening files", 4);
+                f.switch("Open with one click", &mut c.single);
+                f.switch("Open archives like folders", &mut c.enter);
+                f.switch("Open pictures in Meniscus", &mut c.viewer);
+                f.switch("Open videos in Meniscus", &mut c.player);
                 f.card("Dates and sizes", 2);
                 f.choice("Dates", &["Short", "Windows", "Universal"], &mut c.dates);
                 let mut at = usize::from(c.thousand);
@@ -1633,30 +1764,28 @@ impl Tab {
                     c.thousand = at == 1;
                 }
                 f.note("Short says how long ago for a week. Universal is as 2026-11-05 13:45.");
-                f.card("Sidebar", config::SIDE.len());
-                for (name, on) in config::SIDE.iter().zip(&mut c.side) {
-                    f.switch(name, on);
+                f.card("Sidebar", config::SIDE.len() + 1);
+                for k in config::SIDE_ROW {
+                    f.switch(config::SIDE[k], &mut c.side[k]);
+                }
+                if f.switch("Remember recent files", &mut c.recents) && !c.recents && !pc.demo {
+                    crate::opened::forget();
                 }
                 f.note("Cloud folders are those of OneDrive, Dropbox and others on this PC. Your pinned folders always show: drag a folder in to add it, right-click one to take it out.");
                 f.card("Tabs", 2);
                 // Without Home there is no starting there.
                 if c.side[0] {
-                    f.choice("New ones start at", &["Home", "Desktop", "Downloads", "Documents"], &mut c.first);
+                    f.choice("New tabs open", &["Home", "Desktop", "Downloads", "Documents"], &mut c.first);
                 } else {
                     c.first = c.first.max(1);
                     let mut at = c.first - 1;
-                    f.choice("New ones start at", &["Desktop", "Downloads", "Documents"], &mut at);
+                    f.choice("New tabs open", &["Desktop", "Downloads", "Documents"], &mut at);
                     c.first = at + 1;
                 }
-                f.switch("Open where I left off", &mut c.resume);
-                f.card("Desktop", 4);
-                f.choice("Icon size", &["Small", "Medium", "Large"], &mut c.icons);
-                f.switch("Keep icons in rows", &mut c.arrange);
-                f.switch("Show desktop icons", &mut c.show_icons);
-                f.switch("Lock Recycle Bin in top left", &mut c.lock_bin);
-                f.card("Everywhere", 2);
+                f.switch("Reopen the last folders", &mut c.resume);
+                f.card("Shared with Windows", 2);
                 let mut endings = pc.demo || number(ADVANCED, "HideFileExt") == Some(0);
-                if f.switch("Show file endings", &mut endings) && !pc.demo {
+                if f.switch("Show file extensions", &mut endings) && !pc.demo {
                     put(ADVANCED, "HideFileExt", u32::from(!endings));
                 }
                 let mut hidden = !pc.demo && number(ADVANCED, "Hidden") == Some(1);
@@ -1667,7 +1796,7 @@ impl Tab {
             }
             Tab::Notepad => {
                 default_switch(pc, f, &mut c.ours_text, crate::defaults::Side::Notepad);
-                f.card("Font and lines", 2);
+                f.card("Text", 2);
                 let mut size = usize::from(c.letters > 14) + usize::from(c.letters > 17);
                 if f.choice("Text size", &["Small", "Medium", "Large"], &mut size) {
                     c.letters = [13, 15, 19][size];
@@ -1676,7 +1805,7 @@ impl Tab {
                 f.note("What you have not saved is still there when you open Notepad again.");
             }
             Tab::Tasks => {
-                f.card("Default", 1);
+                f.card("Default app", 1);
                 f.switch("Use Meniscus Task Manager", &mut c.tasks);
                 if f.out("tasks", c.tasks) {
                     f.note("Opens with Ctrl+Shift+Esc. Windows\u{2019} own is still there with Ctrl+Alt+Delete.");
@@ -1701,45 +1830,12 @@ impl Tab {
                     f.full();
                 }
             }
+            Tab::Tidy => windows_extras(pc, f),
             Tab::About => {
-                f.card("General", 1);
-                let mut starts = pc.starts;
-                if f.switch("Start when you sign in", &mut starts) && !pc.demo {
-                    let _ = crate::stay::start_with_windows(starts);
-                    pc.starts = crate::stay::starts();
-                }
-                f.note("It starts again by itself after a crash. If that does not help, Windows' taskbar comes back.");
                 f.card("Meniscus", 1);
                 f.fact("Version", env!("CARGO_PKG_VERSION"));
                 if pc.updates {
                     updates(pc, f, c);
-                }
-                f.card("Settings backups", 3);
-                if f.button("Export settings", "Save as") && !pc.demo { crate::preferences::ask("export", ""); }
-                if f.button("Import settings", "Choose") && !pc.demo { crate::preferences::ask("import", ""); }
-                if f.button("Automatic backups", "Open") && !pc.demo { crate::preferences::show(); }
-                f.note("A backup is made on every day you change something. The last seven stay.");
-                f.card("Start over", 1);
-                if f.button("All settings", if pc.sure_all { "Sure?" } else { "Reset" }) {
-                    pc.clicked_all = true;
-                    if pc.sure_all {
-                        let kept = Config {
-                            pins: c.pins.clone(),
-                            recent: c.recent.clone(),
-                            kept: c.kept.clone(),
-                            stacks: c.stacks.clone(),
-                            dropped: c.dropped.clone(),
-                            order: c.order.clone(),
-                            placed: c.placed.clone(),
-                            places: c.places.clone(),
-                            ours: c.ours,
-                            ours_text: c.ours_text,
-                            dialogs: c.dialogs,
-                            boxes: c.boxes,
-                            ..Config::default()
-                        };
-                        (*c, *look) = (kept, Default::default());
-                    }
                 }
             }
         }
@@ -1749,12 +1845,7 @@ impl Tab {
 /// The parts of Meniscus that stand in for one of Windows, each to be had or not.
 fn takes_over(pc: &mut Pc, f: &mut Form, c: &mut Config) {
     use crate::defaults::{self, Side};
-    f.card("Meniscus instead of Windows", 11);
-    let mut starts = pc.starts;
-    if f.switch("Start when you sign in", &mut starts) && !pc.demo {
-        let _ = crate::stay::start_with_windows(starts);
-        pc.starts = crate::stay::starts();
-    }
+    f.card("Meniscus instead of Windows", 9);
     for (name, side) in [("Files for folders and archives", Side::Files), ("Notepad for text files", Side::Notepad)] {
         let on = match side {
             Side::Files => &mut c.ours,
@@ -1779,7 +1870,6 @@ fn takes_over(pc: &mut Pc, f: &mut Form, c: &mut Config) {
     f.switch("Notifications", &mut c.toasts);
     f.switch("Run with Win+R", &mut c.run_box);
     f.switch("Emoji with Win and the period key", &mut c.emoji);
-    f.switch("Instant Replay", &mut c.replay);
     f.note(if pc.refused.is_empty() { "What is off, Windows does as before. The other pages have more about each." } else { pc.refused });
 }
 
@@ -1833,7 +1923,7 @@ fn windows_extras(pc: &mut Pc, f: &mut Form) {
 /// What there is to do about updates, and what came of it, in a row that stays where it is.
 fn updates(pc: &mut Pc, f: &mut Form, c: &mut Config) {
     f.card("Updates", if c.updates { 3 } else { 2 });
-    f.switch("Tell me when there is an update", &mut c.updates);
+    f.switch("Check for updates automatically", &mut c.updates);
     let (says, does) = match &pc.found {
         Found::Unknown => ("Check for updates".to_string(), "Check now"),
         Found::Newest => ("Meniscus is up to date".into(), "Check now"),
@@ -1845,7 +1935,7 @@ fn updates(pc: &mut Pc, f: &mut Form, c: &mut Config) {
         (pc.asks, pc.waits) = (Some(news), true);
     }
     if f.out("updates", c.updates) {
-        f.switch("Install them while I'm away", &mut c.updates_alone);
+        f.switch("Install updates while I'm away", &mut c.updates_alone);
         f.full();
     }
     f.note(match &pc.found {
@@ -1879,67 +1969,6 @@ fn default_switch(pc: &mut Pc, f: &mut Form, on: &mut bool, side: crate::default
 /// What Windows still opens elsewhere, for each switch.
 fn guarded() -> [Vec<&'static str>; 2] {
     crate::defaults::Side::ALL.map(crate::defaults::guarded)
-}
-
-/// `c` at the top, nothing at the bottom.
-pub(crate) fn veil(ui: &Ui, r: Rect, c: Rgba) {
-    let solid = r.h - 26.0;
-    ui.paint.plate(Rect { h: solid, ..r }, 0.0, c);
-    for i in 0..13 {
-        ui.paint.plate(Rect::new(r.x, r.y + solid + 2.0 * i as f32, r.w, 2.0), 0.0, faded(c, 1.0 - (i as f32 + 0.5) / 13.0));
-    }
-}
-
-/// A small screen with the dock as it is set.
-fn preview(ui: &Ui, r: Rect, c: &Config, battery: bool) {
-    let ground = if ui.dark() { [0.07, 0.2, 0.33, 1.0] } else { [0.55, 0.77, 0.93, 1.0] };
-    ui.paint.rounded(r, 26.0, 1.0, || {
-        ui.paint.plate(r, 0.0, ground);
-        ui.paint.glow(point(r.x + r.w * 0.2, r.y), r.w * 0.5, r.h * 1.1, [0.35, 0.62, 1.0, 0.7]);
-        ui.paint.glow(point(r.x + r.w * 0.85, r.bottom()), r.w * 0.45, r.h, [0.9, 0.45, 0.7, 0.55]);
-    });
-    let k = ui.spring(id("mini"), 0, if c.compact { 0.74 } else { [0.86, 1.0, 1.16][c.size.min(2)] }, 0.4, 0.75);
-    if c.edge != 0 {
-        let x = if c.edge == 1 { r.x + 24.0 } else { r.right() - 24.0 };
-        let width = 19.0 * k;
-        let bar = Rect::around(point(x, r.center().y), width, 66.0);
-        let start = Rect::around(point(x, bar.y - width / 2.0 - 3.0), width, width);
-        let now = Rect::around(point(x, bar.bottom() + width / 2.0 + 3.0), width, width);
-        for d in [start, bar, now] {
-            let _ = ui.board.pane(&render::glass::board::Pane::new(d, width / 2.0, ui.tone()));
-        }
-        ui.paint.icon(start.center(), Icon::Windows, 9.0, ui.ink.text, 0.0);
-        ui.paint.icon(now.center(), Icon::Dots, 10.0, ui.ink.text, 0.0);
-        for (i, color) in [ui.ink.accent, ui.ink.yellow, ui.ink.green, ui.ink.pink, ui.ink.red].into_iter().enumerate() {
-            ui.paint.plate(Rect::around(point(x, bar.y + 9.0 + 12.0 * i as f32), 10.0, 10.0), 3.0, color);
-        }
-        return;
-    }
-    let h = 34.0 * k;
-    let y = r.bottom() - 14.0 - h;
-    let (apps, gap) = (150.0 * k, 6.0);
-    // With all of it off the corner is gone.
-    let some = c.corner.iter().enumerate().any(|(i, on)| *on && (battery || i != config::BATTERY));
-    let there = ui.spring(id("mini"), 3, if some { 1.0 } else { 0.0 }, 0.3, 1.0).clamp(0.0, 1.0);
-    let time = 78.0 * k;
-    // The button of the launcher on its own, or before the apps on their glass.
-    let joined = ui.spring(id("mini"), 4, if c.joined { 1.0 } else { 0.0 }, 0.45, 0.78);
-    let (own, head) = ((h + gap) * (1.0 - joined), 26.0 * k * joined);
-    let total = own + head + apps + if c.apart { 0.0 } else { (gap + time) * there };
-    let x = ui.spring(id("mini"), 1, if c.left { 14.0 } else { (r.w - total) / 2.0 }, 0.45, 0.78) + r.x;
-    let tx = if c.apart { r.w - 14.0 - time } else { x - r.x + total - time };
-    let tx = ui.spring(id("mini"), 2, tx, 0.45, 0.78) + r.x;
-    let drops = [Rect::new(x, y, h, h), Rect::new(x + own, y, head + apps, h), Rect::new(tx, y, time, h)];
-    for (d, seen) in drops.into_iter().zip([1.0 - joined.clamp(0.0, 1.0), 1.0, there]).filter(|d| d.1 > 0.01) {
-        let _ = ui.board.pane(&render::glass::board::Pane { opacity: seen, ..render::glass::board::Pane::new(d, h / 2.0, ui.tone()) });
-    }
-    ui.paint.icon(drops[0].center(), Icon::Windows, h * 0.44, ui.ink.text, 0.0);
-    let colors = [ui.ink.accent, ui.ink.yellow, ui.ink.green, ui.ink.pink, ui.ink.red];
-    for (i, color) in colors.into_iter().enumerate() {
-        let at = point(drops[1].x + head + apps * (i as f32 + 0.75) / 5.5, drops[1].center().y);
-        ui.paint.plate(Rect::around(at, h * 0.6, h * 0.6), h * 0.17, color);
-    }
-    ui.paint.text(drops[2], "9:41", 13.0 * k, Weight::Bold, Side::Middle, faded(ui.ink.text, there));
 }
 
 struct Window {
@@ -1995,7 +2024,7 @@ pub fn run(forced: Option<bool>, page: Option<String>, dev: Option<Device>) -> R
         crate::frame::dress(hwnd, forced.unwrap_or_else(style::dark));
         let dev = dev.map_or_else(Device::new, Ok)?;
         let size = (w.max(1) as u32, h.max(1) as u32);
-        let surface = Surface::on(&dev, hwnd, size.0, size.1, 2)?;
+        let surface = crate::frame::surface(&dev, hwnd, size, forced.unwrap_or_else(style::dark))?;
         let mut settings = Settings::new(&dev, size, scale, forced.unwrap_or_else(style::dark), false)?;
         settings.ui.still = !style::motion();
         if let Some(n) = page.and_then(|p| page_of(&p)) {
@@ -2093,7 +2122,8 @@ impl Window {
         if self.settings.ui.turn_to(Ink::page(dark)) {
             self.again();
         }
-        crate::frame::rim(self.hwnd, self.settings.ui.dark());
+        crate::ground::lay(&self.settings.ui);
+        crate::frame::rim(&self.surface, self.hwnd, self.settings.ui.dark());
         self.settings.ui.still = !style::motion();
     }
 
@@ -2144,6 +2174,7 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
             config::SHOW => {
                 with(|w| {
                     if let Some(t) = TABS.get(wparam.0) {
+                        w.settings.menu.close();
                         w.settings.stop();
                         w.settings.tab = t.3;
                         (w.settings.goal, w.settings.scroll) = (None, 0.0);
@@ -2190,7 +2221,10 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 });
                 return LRESULT(if drags == Some(true) { HTCAPTION } else { HTCLIENT } as isize);
             }
-            WM_NCACTIVATE => return crate::frame::activate(hwnd, wparam),
+            WM_NCACTIVATE => {
+                with(|w| w.surface.awake(wparam.0 != 0));
+                return crate::frame::activate(hwnd, wparam);
+            }
             WM_GETMINMAXINFO => {
                 let info = &mut *(lparam.0 as *mut MINMAXINFO);
                 let s = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
@@ -2417,9 +2451,9 @@ mod tests {
     fn the_window_buttons_are_not_stolen_by_a_scrolled_row() {
         let mut s = Settings::new(&Device::new().unwrap(), (980, 720), 1.0, true, true).unwrap();
         s.ui.still = true;
-        s.tab = Tab::Dock;
+        s.tab = Tab::Controls;
         s.frame(1.0 / 60.0).unwrap();
-        let corner = s.parts[Tab::Dock as usize].iter().find(|p| p.0 == "Corner").unwrap().1;
+        let corner = s.parts[Tab::Controls as usize].iter().find(|p| p.0 == "Beside the clock").unwrap().1;
         s.scroll = corner + 30.0 + ROW * 3.0;
         s.frame(1.0 / 60.0).unwrap();
         let before = s.config.corner;
@@ -2431,5 +2465,123 @@ mod tests {
         assert!(act1.is_none());
         assert!(act2 == Some(Do::Close));
         assert_eq!(s.config.corner, before, "nothing behind the button may flip");
+    }
+
+    /// Opening the Language dropdown, closing it, and scrolling right away leaves no ghost button pill at the old Y.
+    #[test]
+    fn scrolling_while_a_dropdown_closes_leaves_no_ghost_button() {
+        let dev = Device::new().unwrap();
+        let mut s = Settings::new(&dev, (980, 720), 1.0, true, true).unwrap();
+        s.ui.still = false;
+        s.tab = Tab::General;
+        let settle = |s: &mut Settings| {
+            for _ in 0..180 {
+                if !s.frame(1.0 / 60.0).unwrap().0 {
+                    break;
+                }
+            }
+        };
+        settle(&mut s);
+        let lang_id = id(("set", Tab::General as u8, "Language"));
+        let lang_y = s.parts[Tab::General as usize].iter().find(|p| p.0 == "System").unwrap().1 + (NAV + 48.0) - s.scroll + 30.0 + ROW / 2.0;
+        let lang = point(850.0, lang_y);
+        // Open the Language dropdown.
+        s.ui.pointer = ui::touch::Pointer { at: Some(lang), down: true, pressed: true, ..Default::default() };
+        s.frame(1.0 / 60.0).unwrap();
+        s.ui.pointer = ui::touch::Pointer { at: Some(lang), down: false, released: true, ..Default::default() };
+        s.frame(1.0 / 60.0).unwrap();
+        assert!(s.menu.is_open(), "Language dropdown should open");
+        let old_button = s.ui.stands(Some(lang_id), Rect::default()).unwrap();
+        settle(&mut s);
+        // Dismiss it by clicking outside, then immediately scroll down so Language moves to the top.
+        let outside = point(340.0, 200.0);
+        s.ui.pointer = ui::touch::Pointer { at: Some(outside), down: true, pressed: true, ..Default::default() };
+        s.frame(1.0 / 60.0).unwrap();
+        s.ui.pointer = ui::touch::Pointer { at: Some(outside), down: false, released: true, ..Default::default() };
+        assert!(!s.menu.is_open() && s.menu.shown());
+        s.wheel(-0.8);
+        let mut saw_moved = false;
+        let mut late_frame_pixels = None;
+        for n in 0..120 {
+            s.frame(1.0 / 60.0).unwrap();
+            if n == 28 {
+                // Late in the closing morph, after Language has scrolled far above old_button.
+                assert!(s.menu.shown(), "dropdown should still be finishing its closing animation at frame 28");
+                late_frame_pixels = Some(s.ui.board.read().unwrap());
+            }
+            if let Some((at, visible)) = s.ui.stands_now(Some(lang_id), old_button)
+                && visible
+                && (at.y - old_button.y).abs() > 60.0
+            {
+                saw_moved = true;
+            }
+            if !s.menu.shown() {
+                break;
+            }
+        }
+        assert!(saw_moved, "closing dropdown must stay bound to the scrolled Language button");
+        assert!(!s.menu.shown());
+        settle(&mut s);
+        // Compare the old button region at frame 28 against the settled scrolled page: no ghost pill may appear there.
+        let settled = s.ui.board.read().unwrap();
+        let late = late_frame_pixels.unwrap();
+        let max_bright_diff = |r: Rect| {
+            let mut worst = 0i32;
+            for y in (r.y as usize)..(r.bottom() as usize) {
+                for x in (r.x as usize)..(r.right() as usize) {
+                    let i = (y * 980 + x) * 4;
+                    let luma = |buf: &[u8]| (i32::from(buf[i]) + i32::from(buf[i + 1]) + i32::from(buf[i + 2])) / 3;
+                    worst = worst.max((luma(&late) - luma(&settled)).abs());
+                }
+            }
+            worst
+        };
+        let diff = max_bright_diff(old_button);
+        assert!(diff < 24, "stale ghost pill pixels detected at old button rect {old_button:?}: max luma diff {diff}");
+
+        // Now scroll all the way down while closing so Language slides behind the Look header and window buttons.
+        s.scroll = 0.0;
+        settle(&mut s);
+        s.ui.pointer = ui::touch::Pointer { at: Some(lang), down: true, pressed: true, ..Default::default() };
+        s.frame(1.0 / 60.0).unwrap();
+        s.ui.pointer = ui::touch::Pointer { at: Some(lang), down: false, released: true, ..Default::default() };
+        s.frame(1.0 / 60.0).unwrap();
+        assert!(s.menu.is_open());
+        settle(&mut s);
+        s.ui.pointer = ui::touch::Pointer { at: Some(outside), down: true, pressed: true, ..Default::default() };
+        s.frame(1.0 / 60.0).unwrap();
+        s.ui.pointer = ui::touch::Pointer { at: Some(outside), down: false, released: true, ..Default::default() };
+        assert!(!s.menu.is_open() && s.menu.shown());
+        s.wheel(-6.0);
+        let mut late_header = None;
+        for n in 0..120 {
+            s.frame(1.0 / 60.0).unwrap();
+            if n == 28 && s.menu.shown() {
+                late_header = Some(s.ui.board.read().unwrap());
+            }
+            if !s.menu.shown() {
+                break;
+            }
+        }
+        assert!(!s.menu.shown());
+        settle(&mut s);
+        if let Some(late) = late_header {
+            let settled = s.ui.board.read().unwrap();
+            let diff_in = |r: Rect| {
+                let mut worst = 0i32;
+                for y in (r.y as usize)..(r.bottom() as usize) {
+                    for x in (r.x as usize)..(r.right() as usize) {
+                        let i = (y * 980 + x) * 4;
+                        let luma = |buf: &[u8]| (i32::from(buf[i]) + i32::from(buf[i + 1]) + i32::from(buf[i + 2])) / 3;
+                        worst = worst.max((luma(&late) - luma(&settled)).abs());
+                    }
+                }
+                worst
+            };
+            let old_diff = diff_in(old_button);
+            let win_btns = Rect::new(980.0 - 16.0 - 132.0, 18.0, 132.0, 44.0);
+            let btn_diff = diff_in(win_btns);
+            assert!(old_diff < 24 && btn_diff < 24, "ghost pill over old spot ({old_diff}) or window buttons ({btn_diff})");
+        }
     }
 }

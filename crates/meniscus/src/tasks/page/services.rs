@@ -5,7 +5,6 @@ use crate::tasks::services::Verb;
 
 const LINE: f32 = 48.0;
 const PID: f32 = 60.0;
-const STATE: f32 = 84.0;
 const START: f32 = 106.0;
 
 impl Page {
@@ -25,13 +24,15 @@ impl Page {
         let mut y = list.y - off;
         let mut menu = None;
         let right = list.right() - 12.0;
+        // As wide as the longest of its words, which differ by language.
+        let state_wide = ["Running", "Stopped", "Starting", "Stopping"].iter().map(|s| self.ui.paint.width(s, 13.0, Weight::Regular)).fold(0.0, f32::max).clamp(56.0, 130.0) + 27.0;
         let show_status = self.service_cols & 1 != 0;
         let show_pid = self.service_cols & 2 != 0;
         let show_start = self.service_cols & 4 != 0;
         let mut cx = right;
         let start_x = if show_start { cx -= START; cx } else { cx };
         let pid_x = if show_pid { cx -= PID; cx } else { cx };
-        let state_x = if show_status { cx -= STATE; cx } else { cx };
+        let state_x = if show_status { cx -= state_wide; cx } else { cx };
         let name_right = cx;
         for &i in &found {
             let at = Rect::new(list.x, y, list.w, LINE);
@@ -57,7 +58,7 @@ impl Page {
             ui.paint.text(Rect::new(at.x + 12.0, at.y + 26.0, w, 16.0), &below, 11.5, Weight::Regular, Side::Left, ui.ink.second);
             let cell = |x: f32, w: f32| Rect::new(x, at.y, w - 8.0, at.h);
             if show_status {
-                let sc = cell(state_x, STATE);
+                let sc = cell(state_x, state_wide);
                 let dot = if s.running() {
                     metric_color(Metric::Disk, ui.dark())
                 } else if matches!(s.state, "Starting" | "Stopping" | "Changing") {
@@ -86,12 +87,13 @@ impl Page {
             }
         }
         ui.paint.plate(Rect::new(r.x, 0.0, r.w, list.y), 0.0, ui.ink.page);
-        ui.paint.text(Rect::new(r.x + 20.0, NAV - 22.0, 200.0, 36.0), "Services", 17.0, Weight::Bold, Side::Left, ui.ink.text);
+        self.edges(list, off);
+        ui.paint.text(self.title_at(r), "Services", NAME, Weight::Bold, Side::Left, ui.ink.text);
         let head_band = Rect::new(list.x, list.y - 30.0, list.w, 30.0);
         let open_cols = (ui.over(head_band) && ui.pointer.menu).then_some(ui.pointer.at).flatten();
         ui.paint.text(Rect::new(list.x + 12.0, list.y - 28.0, 80.0, 24.0), "Name", 12.5, Weight::Bold, Side::Left, ui.ink.second);
         if show_status {
-            ui.paint.text(Rect::new(state_x, list.y - 28.0, STATE - 8.0, 24.0), "Status", 12.5, Weight::Bold, Side::Left, ui.ink.second);
+            ui.paint.text(Rect::new(state_x, list.y - 28.0, state_wide - 8.0, 24.0), "Status", 12.5, Weight::Bold, Side::Left, ui.ink.second);
         }
         if show_pid {
             ui.paint.text(Rect::new(pid_x, list.y - 28.0, PID - 8.0, 24.0), "PID", 12.5, Weight::Bold, Side::Right, ui.ink.second);
@@ -115,9 +117,10 @@ impl Page {
         let mut x = right;
         let verbs: &[(Verb, &str)] = if running { &[(Verb::Restart, "Restart"), (Verb::Stop, "Stop")] } else { &[(Verb::Start, "Start")] };
         for &(verb, words) in verbs {
-            x -= 100.0;
-            let at = Rect::new(x, 22.0, 90.0, 36.0);
-            if button(&self.ui, id(("service-do", words)), at, words, false) {
+            let wide = (self.ui.paint.width(words, 15.0, Weight::Medium) + 36.0).max(80.0);
+            x -= wide + 8.0;
+            let at = Rect::new(x, 18.0, wide, 44.0);
+            if ui::controls::glass(&self.ui, id(("service-do", words)), at, words, 1.0) {
                 self.service(verb, name.clone(), at);
             }
         }

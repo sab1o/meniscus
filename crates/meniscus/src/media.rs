@@ -309,6 +309,60 @@ fn keys(s: &Session) -> windows_core::Result<Option<Keys>> {
     Ok((can && state != Status::Closed).then_some(Keys { on: state == Status::Playing, prev: c.IsPreviousEnabled()?, next: c.IsNextEnabled()? }))
 }
 
+/// The colours of a cover, run into one another until nothing of it can be told: the ground it stands on. None is so
+/// bright or so dark that words on it would be hard to read.
+pub fn wash(cover: &Image) -> Image {
+    melted(cover, [0.24, 0.56], 1.35)
+}
+
+/// The same of any picture. `range`: how dark and how bright what comes out may be; `strong`: how much
+/// stronger its colours are.
+pub fn melted(cover: &Image, range: [f32; 2], strong: f32) -> Image {
+    /// Fields across the cover, and pixels across what comes out.
+    const FIELDS: usize = 3;
+    const SIDE: usize = 24;
+    let (w, h) = (cover.width as usize, cover.height as usize);
+    let mut sums = [[0f32; 4]; FIELDS * FIELDS];
+    // Of a large one only some: a prime number apart, so that they do not all stand in a few columns.
+    let apart = if w * h > 200_000 { 31 } else { 1 };
+    for (i, px) in cover.bgra.chunks_exact(4).enumerate().step_by(apart) {
+        let sum = &mut sums[(i / w * FIELDS / h).min(FIELDS - 1) * FIELDS + i % w * FIELDS / w];
+        // Strong colours count for more, or all that is left of a colourful cover is brown.
+        let (most, least) = (px[0].max(px[1]).max(px[2]), px[0].min(px[1]).min(px[2]));
+        let weight = (0.15 + f32::from(most - least) / 255.0) * f32::from(px[3]) / 255.0 + 1e-4;
+        for c in 0..3 {
+            sum[c] += weight * f32::from(px[c]) / 255.0;
+        }
+        sum[3] += weight;
+    }
+    let fields = sums.map(|s| {
+        let c = [s[0], s[1], s[2]].map(|v| v / s[3].max(1e-4));
+        let luma = |c: [f32; 3]| 0.0722 * c[0] + 0.7152 * c[1] + 0.2126 * c[2];
+        let y = luma(c);
+        let c = c.map(|v| (y + strong * (v - y)).clamp(0.0, 1.0));
+        let (y, to) = (luma(c), luma(c).clamp(range[0], range[1]));
+        // Darker by less of it, lighter by white.
+        if to < y { c.map(|v| v * to / y) } else { c.map(|v| v + (1.0 - v) * (to - y) / (1.0 - y)) }
+    });
+    let mut bgra = Vec::with_capacity(SIDE * SIDE * 4);
+    let place = |i: usize| {
+        let at = ((i as f32 + 0.5) / SIDE as f32 * FIELDS as f32 - 0.5).clamp(0.0, (FIELDS - 1) as f32);
+        let (from, t) = ((at as usize).min(FIELDS - 2), at - (at as usize).min(FIELDS - 2) as f32);
+        (from, t * t * (3.0 - 2.0 * t))
+    };
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let ((i, s), (j, t)) = (place(x), place(y));
+            let mixed = |c: usize| {
+                let row = |j: usize| fields[j * FIELDS + i][c] * (1.0 - s) + fields[j * FIELDS + i + 1][c] * s;
+                row(j) * (1.0 - t) + row(j + 1) * t
+            };
+            bgra.extend((0..3).map(|c| (mixed(c) * 255.0).round() as u8).chain([255]));
+        }
+    }
+    Image { width: SIDE as u32, height: SIDE as u32, bgra }
+}
+
 pub fn act(what: Do) {
     let _ = jobs().send(Job::Do(what));
 }
@@ -402,6 +456,23 @@ mod tests {
         assert!(is_of("Chrome", r"C:\Program Files\Google\Chrome\Application\chrome.exe", &[]));
         assert!(is_of("308046B0AF4A39CB", r"C:\Program Files\Mozilla Firefox\firefox.exe", &["308046B0AF4A39CB".into()]));
         assert!(!is_of("Chrome", store, &["Spotify".into()]) && !is_of("", "", &[]));
+    }
+
+    /// Words in white over its ground in the dark, and in black in the light, as the card draws them.
+    #[test]
+    fn words_read_on_every_cover() {
+        let covers = [[0, 0, 0], [255, 255, 255], [0, 255, 255], [255, 0, 0], [0, 255, 0], [30, 60, 220], [128, 128, 128]];
+        for (n, c) in covers.iter().enumerate() {
+            let cover = Image { width: 9, height: 9, bgra: (0..81).flat_map(|i| if i % 9 < 5 { [c[0], c[1], c[2], 255] } else { let o = covers[(n + 1) % covers.len()]; [o[0], o[1], o[2], 255] }).collect() };
+            for px in wash(&cover).bgra.chunks_exact(4) {
+                let y = (0.0722 * f32::from(px[0]) + 0.7152 * f32::from(px[1]) + 0.2126 * f32::from(px[2])) / 255.0;
+                let (linear, [seen, dark, light]) = (|v: f32| v.powf(2.2) + 0.05, crate::now::WASH);
+                // The glass behind it at its worst.
+                let (night, day) = ((y * seen + 0.45 * (1.0 - seen)) * (1.0 - dark), (y * seen + 0.6 * (1.0 - seen)) * (1.0 - light) + light);
+                assert!(1.05 / linear(night) > 4.5, "{c:?} in the dark: {y}");
+                assert!(linear(day) / 0.05 > 4.5, "{c:?} in the light: {y}");
+            }
+        }
     }
 
     #[test]

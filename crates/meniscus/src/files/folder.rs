@@ -29,6 +29,13 @@ pub const READY: u32 = WM_APP + 1;
 pub const CHANGED: u32 = WM_APP + 2;
 /// The page with the user's own folders and the drives.
 pub const HOME: &str = "home:";
+/// The files opened last, wherever they lie.
+pub const RECENT: &str = "recent:";
+
+/// Whether it is no folder of the disk, but shows things from several: nothing can be put there.
+pub fn gathered(path: &str) -> bool {
+    path == HOME || path == RECENT
+}
 const MOST: usize = 3000;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -247,15 +254,14 @@ pub fn pins(chosen: Option<&[String]>) -> Vec<(String, String)> {
 
 /// The files that were opened last, by our own list and Windows'. Those on other computers are left
 /// out: asking for one that is off would take long.
-fn recent() -> Vec<Row> {
-    const MOST: usize = 24;
+fn recent(most: usize) -> Vec<Row> {
     let Some(dir) = known(&FOLDERID_Recent).filter(|_| crate::config::Config::load().recents) else { return Vec::new() };
     let mut links: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten().filter(|e| ending(&e.file_name().to_string_lossy()) == "lnk").filter_map(|e| Some((e.metadata().ok()?.last_write_time(), e.path()))).collect();
     links.sort_by_key(|l| std::cmp::Reverse(l.0));
     // SAFETY: COM of this thread for the shell's own reader of shortcuts, balanced below.
     let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok();
     let mut out: Vec<Row> = Vec::new();
-    let theirs = links.into_iter().take(2 * MOST).filter_map(|(when, link)| Some((when, crate::jump::target(&std::fs::read(link).ok()?)?)));
+    let theirs = links.into_iter().take(2 * most).filter_map(|(when, link)| Some((when, crate::jump::target(&std::fs::read(link).ok()?)?)));
     let mut all: Vec<(u64, String)> = crate::opened::all().into_iter().chain(theirs).collect();
     all.sort_by_key(|f| std::cmp::Reverse(f.0));
     for (when, path) in all.into_iter().filter(|f| !f.1.starts_with(r"\\")) {
@@ -265,7 +271,7 @@ fn recent() -> Vec<Row> {
         }
         let name = Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned();
         out.push(Row::new(&name, &path, false, m.len(), when));
-        if out.len() >= MOST {
+        if out.len() >= most {
             break;
         }
     }
@@ -392,8 +398,11 @@ pub fn list(path: &str, hidden: bool) -> Result<Vec<Row>, String> {
         let kind = |r: Row| if Path::new(r.path()).is_file() { Row::new(r.name(), r.path(), false, 0, 0).of_kind(&ending(r.path())) } else { r };
         let mut out: Vec<Row> = pins(crate::config::Config::load().places.as_deref()).into_iter().map(|(n, p)| kind(folder(n, p))).collect();
         out.extend(drives().into_iter().map(|d| folder(d.name, d.path).of_kind("drive")));
-        out.extend(recent());
+        out.extend(recent(24));
         return Ok(out);
+    }
+    if path == RECENT {
+        return Ok(recent(80));
     }
     if path == super::bin::BIN {
         return Ok(super::bin::list());
@@ -1113,7 +1122,7 @@ pub struct Watch(isize);
 
 impl Watch {
     pub fn new(path: &str, to: isize) -> Option<Self> {
-        if path == HOME {
+        if gathered(path) {
             return None;
         }
         // Of several drives' bins that of the first is looked after.

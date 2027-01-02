@@ -3,13 +3,13 @@
 use crate::scene::Asked;
 use menu::model::{Entry, Kind};
 use render::glass::Canvas;
-use ui::ink::{faded, white};
+use ui::ink::faded;
 use ui::list::{self, ROW, grow, head, line, named};
-use ui::{Icon, Id, Point, Rect, Side, Ui, Weight, apart, id};
+use ui::{Icon, Id, Point, Rect, Side, Ui, Weight, id};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 const W: f32 = 304.0;
-const PAD: f32 = 10.0;
+const PAD: f32 = ui::popup::PAD;
 /// How much wider each level is than the one below it.
 const WIDER: f32 = 8.0;
 /// The row it came out of, with the line below it.
@@ -38,6 +38,8 @@ struct Level {
     scroll: f32,
     max: f32,
     parent: Option<usize>,
+    /// The serial number of that one.
+    of: usize,
     serial: usize,
     /// Its menu is gone: it goes at once.
     goes: bool,
@@ -230,10 +232,12 @@ impl Commands {
         self.close();
         (self.gn, self.at, self.floor) = (gn, at, floor);
         self.serial += 1;
+        // One that is still on its way back into this very row goes: there are no two of them.
+        self.gone.retain(|l| l.parent.is_some() || l.from != row);
         let w = W.max(row.w + 2.0 * PAD + WIDER);
         // Its icon stays where it was.
         let to = Rect::new(row.x - PAD, 0.0, w, 0.0);
-        let mut l = Level { icon: Some(Icon::Dots), picture: None, name: name.into(), from: row, to, rows: Vec::new(), waits: true, scroll: 0.0, max: 0.0, parent: None, serial: self.serial, goes: false };
+        let mut l = Level { icon: Some(Icon::Dots), picture: None, name: name.into(), from: row, to, rows: Vec::new(), waits: true, scroll: 0.0, max: 0.0, parent: None, of: 0, serial: self.serial, goes: false };
         l.place(ui, ROW, floor);
         self.levels.push(l);
     }
@@ -263,7 +267,8 @@ impl Commands {
         let r = &p.rows[index];
         let from = Rect::new(p.to.x + PAD, p.to.y + PAD + HEAD + r.y - p.scroll, p.to.w - 2.0 * PAD, ROW);
         let to = Rect::new(p.to.x - WIDER / 2.0, 0.0, p.to.w + WIDER, 0.0);
-        let mut l = Level { icon: r.glyph, picture: r.icon.clone(), name: r.entry.label.clone(), from, to, rows: Vec::new(), waits: false, scroll: 0.0, max: 0.0, parent: Some(index), serial, goes: false };
+        let of = p.serial;
+        let mut l = Level { icon: r.glyph, picture: r.icon.clone(), name: r.entry.label.clone(), from, to, rows: Vec::new(), waits: false, scroll: 0.0, max: 0.0, parent: Some(index), of, serial, goes: false };
         l.fill(ui, entries, self.floor, &[]);
         self.levels.push(l);
     }
@@ -331,7 +336,12 @@ impl Commands {
         }
         let active = ui.pointer.at.and_then(|p| self.levels.iter().rposition(|l| inside(l.to, p)));
         let (mut hit, mut picked, mut back) = (None, None, None);
+        // The rows that are without their words, as those are on their way.
+        let lent: Vec<(usize, usize)> = self.levels.iter().chain(&self.gone).filter_map(|l| Some((l.of, l.parent?))).collect();
         for (depth, l) in self.levels.iter().enumerate() {
+            if l.parent.is_none() {
+                ui.lend(l.from);
+            }
             let Some(g) = grow(ui, l.key(), l.from, l.to, true) else { continue };
             match depth.checked_sub(1).map(|d| &self.levels[d]) {
                 Some(p) => g.veil(ui, p.to, list::ROUND),
@@ -342,7 +352,7 @@ impl Commands {
                 }
             }
             let lit = self.levels.get(depth + 1).and_then(|n| n.parent);
-            let (on, clicked) = level(ui, l, g, wall, active == Some(depth), lit);
+            let (on, clicked) = level(ui, l, g, wall, active == Some(depth), lit, &lent);
             match on {
                 Some(None) if clicked => back = Some(depth),
                 Some(Some(i)) => {
@@ -357,11 +367,17 @@ impl Commands {
         }
         self.gone.retain_mut(|l| {
             l.goes |= below.is_none();
+            if l.parent.is_none() {
+                ui.lend(l.from);
+            }
             let g = if l.goes { list::go(ui, l.key(), l.from, l.to) } else { grow(ui, l.key(), l.from, l.to, false) };
-            g.is_some_and(|g| {
-                level(ui, l, g, wall, false, None);
-                true
-            })
+            match g {
+                Some(g) => _ = level(ui, l, g, wall, false, None, &lent),
+                // For this frame its row has no words of its own yet.
+                None if !l.goes => _ = head(ui, l.key().with("head"), l.from, l.icon, l.picture.as_ref(), &l.name, less(&l.name).filter(|_| l.parent.is_none()), 0.0, 1.0, false),
+                None => {}
+            }
+            g.is_some()
         });
         if let Some(depth) = back {
             self.only(depth + 1);
@@ -426,7 +442,7 @@ fn less(name: &str) -> Option<&'static str> {
 }
 
 /// Draws one level. What the pointer is on, None within for its head, and whether it was clicked.
-fn level(ui: &Ui, l: &Level, g: list::Grown, wall: Option<&Canvas>, live: bool, lit: Option<usize>) -> (Option<Option<usize>>, bool) {
+fn level(ui: &Ui, l: &Level, g: list::Grown, wall: Option<&Canvas>, live: bool, lit: Option<usize>, lent: &[(usize, usize)]) -> (Option<Option<usize>>, bool) {
     g.pane(ui, wall);
     let near = PAD * g.k.min(1.0);
     let top = Rect::new(g.r.x + near, g.r.y + near, g.r.w - 2.0 * near, ROW);
@@ -434,17 +450,18 @@ fn level(ui: &Ui, l: &Level, g: list::Grown, wall: Option<&Canvas>, live: bool, 
     let scroll = ui.spring(l.key(), 9, l.scroll, 0.18, 1.0);
     let came = ui.spring_from(l.key(), 10, 0.0, if l.waits { 0.0 } else { 1.0 }, 0.18, 1.0).clamp(0.0, 1.0);
     let (mut on, mut clicked) = (None, false);
+    let t = head(ui, l.key().with("head"), top, l.icon, l.picture.as_ref(), &l.name, less(&l.name).filter(|_| l.parent.is_none()), g.k, g.head, live);
+    if t.hover {
+        (on, clicked) = (Some(None), t.clicked);
+    }
     ui.paint.rounded(g.r, g.round(), g.seen, || {
-        let t = head(ui, l.key().with("head"), top, l.icon, l.picture.as_ref(), &l.name, less(&l.name).filter(|_| l.parent.is_none()), g.k, live);
-        if t.hover {
-            (on, clicked) = (Some(None), t.clicked);
-        }
         line(ui, top, top.bottom() + list::LINE / 2.0, g.k);
         if l.rows.is_empty() && !l.waits {
             ui.paint.text(area, "Nothing here", 14.0, Weight::Regular, Side::Middle, faded(ui.ink.second, came));
         }
         let rows = || ui.paint.dissolved(area, scroll, l.max - scroll, || {
             let mut last = 0.0;
+            let plate = list::plate(ui, l.key(), Rect { y: area.y - scroll, ..area });
             for (i, row) in l.rows.iter().enumerate() {
                 let e = &row.entry;
                 let r = Rect::new(area.x, area.y + row.y - scroll, area.w, ROW);
@@ -460,16 +477,22 @@ fn level(ui: &Ui, l: &Level, g: list::Grown, wall: Option<&Canvas>, live: bool, 
                 let sub = e.kind == Kind::Submenu;
                 let can = e.enabled && (sub || e.id > 0);
                 let t = if can && live && !l.waits && ui.over(area) { ui.touch(k, r) } else { Default::default() };
-                let lit = ui.spring(k, 3, if lit == Some(i) { 1.0 } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0);
+                if t.hover || lit == Some(i) && !ui.over(area) {
+                    plate.on(list::lies(r));
+                }
+                if t.hover {
+                    (on, clicked) = (Some(Some(i)), t.clicked);
+                }
+                if lent.contains(&(l.serial, i)) {
+                    continue;
+                }
                 let red = row.glyph == Some(Icon::Trash);
                 let ink = faded(if !can { ui.ink.third } else if red { ui.ink.warn } else { ui.ink.text }, came);
-                let wash = if red { faded(ui.ink.warm, t.wash) } else { faded(if ui.white() { white(0.12) } else { ui.ink.hover }, t.wash.max(lit)) };
-                ui.paint.plate(apart(r), ROW / 2.0 - 2.0, wash);
-                let p = ui::point(r.x + 22.0, r.center().y);
+                let p = ui::point(r.x + list::ICON, r.center().y);
                 if let Some(icon) = row.icon.as_ref().filter(|_| !e.checked) {
                     ui.paint.image(Rect::around(p, 18.0, 18.0), icon, came);
                 } else if let Some(icon) = row.glyph {
-                    ui.paint.icon(p, icon, 17.5, ink, t.t);
+                    ui.paint.icon(p, icon, list::PX, ink, t.t);
                 }
                 let right = if sub {
                     32.0
@@ -478,14 +501,11 @@ fn level(ui: &Ui, l: &Level, g: list::Grown, wall: Option<&Canvas>, live: bool, 
                 } else {
                     74.0
                 };
-                named(ui, k, Rect::new(r.x + 44.0, r.y, r.w - 44.0 - right, ROW), &e.label, ink, t.hover);
+                named(ui, k, Rect::new(r.x + list::WORDS, r.y, r.w - list::WORDS - right, ROW), &e.label, ink, t.hover);
                 if sub {
                     ui.paint.icon(ui::point(r.right() - 18.0, p.y), Icon::Right, 12.0, faded(ui.ink.third, came), 0.0);
                 } else if !e.shortcut.is_empty() {
-                    ui.paint.text(Rect::new(r.x, r.y, r.w - 14.0, ROW), &e.shortcut, 12.5, Weight::Regular, Side::Right, faded(ui.ink.second, came));
-                }
-                if t.hover {
-                    (on, clicked) = (Some(Some(i)), t.clicked);
+                    ui.paint.text(Rect::new(r.x, r.y, r.w - 12.0, ROW), &e.shortcut, 12.0, Weight::Regular, Side::Right, faded(ui.ink.second, came));
                 }
             }
         });

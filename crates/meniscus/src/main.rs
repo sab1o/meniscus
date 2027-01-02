@@ -53,6 +53,7 @@ mod fileops;
 mod find;
 #[cfg(windows)]
 mod frame;
+mod ground;
 
 #[cfg(windows)]
 mod hud;

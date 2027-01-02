@@ -96,3 +96,47 @@ pub fn film(film: &mut Film) -> Result<()> {
     }
     Ok(())
 }
+
+/// The panel of the time alone: it opens, the light goes along its glass with the pointer, one track comes after the
+/// other, and the loudness is turned up.
+pub fn glow(film: &mut Film) -> Result<()> {
+    use crate::media::Plays;
+    let song = |title: &str, artist: &str| Some(Plays { title: title.into(), artist: artist.into(), on: true, pos: Some(82.0), end: Some(243.0), can_seek: true, at: None, count: 1, index: 0 });
+    film.scene.state.radios = [Some(true), Some(true)];
+    film.scene.state.sound = Some((0.35, false));
+    film.scene.now.notes = Vec::new();
+    film.scene.now.room = film.scene.ui.board.bounds().h;
+    film.scene.now.covered(&film.scene.ui, Some(&super::cover([0.93, 0.35, 0.2], [0.35, 0.12, 0.5])));
+    film.scene.now.plays = song("Paper Boats", "The Lanterns");
+    film.run(1.5)?;
+    roll(film, 0.3, LIVE)?;
+    film.scene.toggle(Some(Open::Now));
+    film.scene.now_fits();
+    roll(film, 1.3, LIVE)?;
+    let r = film.scene.panels.first().map(|p| p.place()).unwrap_or_default();
+    // Once around its upper half, as a hand goes: slowly off, slowly there.
+    let steps = 150;
+    for i in 0..steps {
+        let t = i as f32 / steps as f32;
+        let turn = std::f32::consts::TAU * (t * t * (3.0 - 2.0 * t));
+        film.point(point(r.center().x + 0.4 * r.w * (turn - 1.9).cos(), r.y + 0.3 * r.h + 0.17 * r.h * (turn - 1.9).sin()));
+        roll(film, 1.0 / 60.0, LIVE)?;
+    }
+    film.scene.ui.pointer = Pointer::default();
+    roll(film, 0.4, LIVE)?;
+    for (from, to, title, artist) in [([0.1, 0.5, 0.9], [0.1, 0.9, 0.75], "Low Tide", "Harbor Radio"), ([0.95, 0.3, 0.55], [1.0, 0.75, 0.25], "Neon Orchard", "June & the Ferries")] {
+        film.scene.now.covered(&film.scene.ui, Some(&super::cover(from, to)));
+        film.scene.now.plays = song(title, artist);
+        roll(film, 1.3, LIVE)?;
+    }
+    film.scene.toggle(None);
+    roll(film, 0.7, LIVE)?;
+    film.scene.loud = true;
+    for loud in [0.35, 0.5, 0.7, 0.85, 1.0, 0.6] {
+        film.scene.state.sound = Some((loud, false));
+        roll(film, 0.3, LIVE)?;
+    }
+    roll(film, 0.5, LIVE)?;
+    film.scene.loud = false;
+    roll(film, 0.5, LIVE)
+}

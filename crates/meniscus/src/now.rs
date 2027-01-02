@@ -1,7 +1,6 @@
 //! The panel of now: the day, what is on, how loud, the theme, what plays, what apps told, and the
 //! month.
 
-mod arrows;
 mod pane;
 
 use crate::config::{self, Config};
@@ -9,17 +8,16 @@ use crate::media;
 use crate::notes::{self, Note};
 use crate::radios::Radios;
 use ui::controls::{level, round, segmented, small, tile};
-use ui::ink::{faded, mixed, white};
+use ui::ink::{Rgba, WHITE, black, faded, mixed, rgb, white};
 use std::collections::HashMap;
 use ui::{Icon, Rect, Side, Ui, Weight, id, point};
-use arrows::Arrow;
 pub use pane::{More, Which, Wish};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
 pub const W: f32 = 392.0;
 const PAD: f32 = 22.0;
 
-/// Where each part stands in [`crate::config::PANEL`]. The first four are the round buttons.
+/// Where each part stands in [`crate::config::PANEL`]. The first four are switches.
 const ROUND: usize = 4;
 const SOUND: usize = 4;
 const THEME: usize = 5;
@@ -31,12 +29,24 @@ const LIGHT: usize = 9;
 
 /// How high each part is.
 const DAY: f32 = 72.0;
-const TOGGLES: f32 = 84.0;
 const LOUD: f32 = 50.0;
 const THEMES: f32 = 36.0;
-const CALENDAR: f32 = 296.0;
+const CALENDAR: f32 = 284.0;
+/// How high one of its switches is, and how far the next is from it, each way. `low`: on a low screen.
+const fn cells(low: bool) -> (f32, f32) {
+    if low { (46.0, 8.0) } else { (54.0, 10.0) }
+}
+/// What is on, where it is not the chosen colour: Focus, and the light of a screen.
+const INDIGO: Rgba = rgb(94, 92, 230);
+const SUN: Rgba = rgb(255, 170, 0);
 /// At the foot of the panel.
 const FOOT: f32 = 16.0;
+
+/// A switch under a press: it gives half as much as a button of its own, or it would touch the one next to it.
+fn beside(at: Rect, given: Rect) -> Rect {
+    let half = |a: f32, b: f32| (a + b) / 2.0;
+    Rect::new(half(at.x, given.x), half(at.y, given.y), half(at.w, given.w), half(at.h, given.h))
+}
 
 /// What the PC says.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -111,8 +121,6 @@ const FIRST: f32 = 78.0;
 const LONG: f32 = 160.0;
 /// Above the panel, and the dock below it.
 const AROUND: f32 = 110.0;
-/// So long on the Wi-Fi button and its networks open.
-const LOOK: f32 = 0.8;
 
 /// Where the parts of the panel lie, each from its top. None for what is not shown.
 struct Layout {
@@ -140,7 +148,7 @@ impl Layout {
 
     fn of_room(shows: &[bool; 10], card_h: f32, list: f32, tight: bool) -> Self {
         let (day, loud, cal, foot) = if tight { (60.0, 42.0, 252.0, 12.0) } else { (DAY, LOUD, CALENDAR, FOOT) };
-        let (g_tog, g_snd, g_lgt, g_thm, g_more) = if tight { (10.0, 10.0, 8.0, 10.0, 10.0) } else { (16.0, 18.0, 10.0, 20.0, 16.0) };
+        let (g_tog, g_snd, g_lgt, g_thm, g_more) = if tight { (10.0, 10.0, 8.0, 10.0, 10.0) } else { (12.0, 12.0, 10.0, 12.0, 12.0) };
         let mut end = day;
         let mut next = |there: bool, gap: f32, high: f32| {
             there.then(|| {
@@ -149,7 +157,9 @@ impl Layout {
                 y
             })
         };
-        let toggles = next(shows[..ROUND].contains(&true), g_tog, TOGGLES);
+        let (cell, between) = cells(tight);
+        let rows = if shows[..2].contains(&true) { 2.0 } else { 1.0 };
+        let toggles = next(shows[..ROUND].contains(&true), g_tog, (cell + between) * rows - between);
         let sound = next(shows[SOUND], g_snd, loud);
         let light = next(shows[LIGHT], if sound.is_some() { g_lgt } else { g_snd }, loud);
         let theme = next(shows[THEME], g_thm, THEMES);
@@ -175,12 +185,26 @@ impl Layout {
     }
 }
 
+/// How much of the colours of a cover the card of what plays has, and how much darker they get in the dark and lighter in
+/// the light.
+pub const WASH: [f32; 3] = [0.78, 0.3, 0.46];
+
+/// The cover of what plays, and its colours as the ground of the card.
+pub struct Cover {
+    face: ID2D1Bitmap1,
+    wash: ID2D1Bitmap1,
+}
+
 #[derive(Default)]
 pub struct Now {
     /// Which of [`crate::config::PANEL`] the panel shows.
     pub shows: [bool; 10],
     pub plays: Option<media::Plays>,
-    pub cover: Option<ID2D1Bitmap1>,
+    cover: Option<Cover>,
+    /// The one before it, while that goes.
+    before: Option<Cover>,
+    /// The title that its card had last.
+    told: String,
     /// The newest first.
     pub notes: Vec<Note>,
     /// Dismissed, for Windows to be told.
@@ -189,10 +213,8 @@ pub struct Now {
     /// How high the screen is.
     pub room: f32,
     pub month: crate::month::Month,
-    /// The lists behind the round buttons.
+    /// The lists that the switches and the round buttons turn into.
     pub more: More,
-    /// The arrows on those buttons, as drawn last.
-    arrows: Vec<arrows::Arrow>,
     /// On the page of all notifications: how high they are together, how far they are scrolled, and
     /// where they stand.
     pub all: bool,
@@ -410,7 +432,6 @@ impl Now {
 
     pub fn draw(&mut self, ui: &Ui, r: Rect, day: (&str, &str), s: &State) -> Option<Ask> {
         self.measure(ui);
-        self.arrows.clear();
         // The one page turns into the other: its notifications rise from where they are, the rest goes.
         let turned = ui.spring(id("now page"), 0, if self.all { 1.0 } else { 0.0 }, 0.34, 1.0).clamp(0.0, 1.0);
         if turned < 0.002 {
@@ -421,7 +442,6 @@ impl Now {
         if turned < 0.4 {
             ui.asleep.set(asleep || self.all);
             ui.paint.rounded(r, 0.0, 1.0 - turned / 0.4, || ask = self.today(ui, r, day, s, false));
-            self.arrows.iter_mut().for_each(|a| a.seen = 1.0 - turned / 0.4);
         }
         ui.asleep.set(asleep || !self.all);
         ask = self.every(ui, r, turned).or(ask);
@@ -544,7 +564,7 @@ impl Now {
         // What is under an open list does not answer.
         let asleep = ui.asleep.get();
         ui.asleep.set(asleep || self.more.open.is_some());
-        let mut ask = at.toggles.and_then(|y| self.toggles(ui, row(y, TOGGLES), s));
+        let mut ask = at.toggles.and_then(|y| self.toggles(ui, row(y, 0.0), s));
         let (loud, muted) = s.sound.unwrap_or((0.0, true));
         let shown = if muted { 0.0 } else { loud };
         if let Some(y) = at.sound {
@@ -554,7 +574,7 @@ impl Now {
                 track.w -= at.loud + 10.0;
                 self.opener(ui, Which::Sound, button, Icon::Headphones, "Speakers and apps");
             }
-            if let Some(v) = level(ui, id("sound"), track, Icon::loud(shown), s.sound.map(|_| shown))
+            if let Some(v) = level(ui, id("sound"), track, Icon::loud(shown), ui.ink.accent, s.sound.map(|_| shown))
                 && (v - shown).abs() > 0.002
             {
                 ask = Some(Ask::Level(v));
@@ -666,7 +686,7 @@ impl Now {
             self.opener(ui, Which::Light, button, Icon::List, "All screens");
         }
         let value = here.map(|i| self.more.screens[i].level);
-        if let (Some(v), Some(i)) = (level(ui, id("light"), track, Icon::Sun, value), here) {
+        if let (Some(v), Some(i)) = (level(ui, id("light"), track, Icon::Sun, SUN, value), here) {
             self.more.lit(i, v);
         }
     }
@@ -783,13 +803,34 @@ impl Now {
         }
     }
 
+    pub fn covered(&mut self, ui: &Ui, cover: Option<&shelldata::Image>) {
+        let picture = |i: &shelldata::Image| ui.paint.picture(i.width, i.height, &i.to_premultiplied_bgra()).ok();
+        let new = cover.and_then(|i| Some(Cover { face: picture(i)?, wash: picture(&media::wash(i))? }));
+        self.before = std::mem::replace(&mut self.cover, new);
+        ui.put(id("media"), 9, 0.0);
+    }
+
     /// What plays, and what can be done to it. Where the screen is low, or nothing tells how long it is, the buttons
     /// stand beside its name.
     fn card(&mut self, ui: &Ui, r: Rect) -> Option<media::Do> {
         let p = self.plays.as_ref()?.clone();
         let end = p.end.filter(|e| *e > 0.0);
         let wide = end.is_some() && !self.tight();
-        tile(ui, r, 26.0, ui.ink.fill, 1.0);
+        // The new cover comes over the old one, and so do its colours.
+        let come = ui.spring(id("media"), 9, 1.0, 0.55, 1.0).clamp(0.0, 1.0);
+        if come > 0.995 {
+            self.before = None;
+        }
+        // Where there is no new one the old one goes.
+        let old = if self.cover.is_some() { 1.0 } else { 1.0 - come };
+        let covers = [(&self.before, old), (&self.cover, come)].map(|(c, seen)| c.as_ref().map(|c| (c, seen)));
+        let washed = covers.iter().flatten().fold(0.0f32, |most, c| most.max(c.1));
+        ui.paint.plate(r, 26.0, faded(ui.ink.fill, 1.0 - washed));
+        for (c, seen) in covers.iter().flatten() {
+            ui.paint.pictured(r, 26.0, &c.wash, WASH[0] * seen);
+        }
+        ui.paint.plate(r, 26.0, faded(if ui.dark() { black(WASH[1]) } else { white(WASH[2]) }, washed));
+        ui.paint.tile(r, 26.0, white(0.0), ui.ink.edge);
         // Another player's comes in from its side. Part 1: which is on show, counted from 1. 2: where it comes from.
         let key = id("media");
         let (was, is) = (ui.kept(key, 1), p.index as f32 + 1.0);
@@ -800,17 +841,25 @@ impl Now {
         }
         let seen = ui.spring(key, 0, 1.0, 0.3, 1.0).clamp(0.0, 1.0);
         let slide = 26.0 * ui.kept(key, 2) * (1.0 - seen);
+        // The next track of the same player: its words come in anew.
+        if self.told != p.title {
+            if !self.told.is_empty() && was == is {
+                ui.put(key, 10, 0.0);
+            }
+            self.told.clone_from(&p.title);
+        }
+        let told = ui.spring(key, 10, 1.0, 0.4, 1.0).clamp(0.0, 1.0);
 
         let size = if wide { 60.0 } else { 56.0 };
         let art = Rect::new(r.x + 12.0 + slide, r.y + 12.0, size, size);
         // It steps back while nothing plays.
         let face = art.grown(-3.5 * ui.spring(key, 3, if p.on { 0.0 } else { 1.0 }, 0.4, 0.8));
-        match &self.cover {
-            Some(c) => ui.paint.rounded(face, 14.0, seen, || ui.paint.image(face, c, 1.0)),
-            None => {
-                ui.paint.plate(face, 14.0, faded(ui.ink.fill, seen));
-                ui.paint.icon(face.center(), Icon::Music, 24.0, faded(ui.ink.second, seen), 0.0);
-            }
+        if washed < 1.0 {
+            ui.paint.plate(face, 14.0, faded(ui.ink.fill, seen * (1.0 - washed)));
+            ui.paint.icon(face.center(), Icon::Music, 24.0, faded(ui.ink.second, seen * (1.0 - washed)), 0.0);
+        }
+        for (c, there) in covers.iter().flatten() {
+            ui.paint.rounded(face, 14.0, seen * there, || ui.paint.image(face, &c.face, 1.0));
         }
         let keys = [
             (Icon::Prev, "Previous", media::Do::Prev),
@@ -819,7 +868,7 @@ impl Now {
         ];
         // Where the middle button stands, how far the others are from it, and how large the three are.
         let (middle, step, sizes) = if wide {
-            (point(r.center().x, r.bottom() - 34.0), 62.0, [42.0, 50.0, 42.0])
+            (point(r.center().x, r.bottom() - 34.0), 60.0, [40.0, 48.0, 40.0])
         } else {
             (point(r.right() - 66.0, art.center().y), 40.0, [36.0; 3])
         };
@@ -828,8 +877,8 @@ impl Now {
         let right = if wide { r.right() - 16.0 - if p.count > 1 { dots + 8.0 } else { 0.0 } } else { middle.x - step - 24.0 };
         let words = Rect::new(left + slide, art.center().y - 21.0, right - left, 22.0);
         for (n, (text, size, weight, ink)) in [(&p.title, 15.5, Weight::Bold, ui.ink.text), (&p.artist, 14.0, Weight::Regular, ui.ink.second)].into_iter().enumerate() {
-            let line = words.shifted(0.0, 21.0 * n as f32);
-            let ink = faded(ink, seen);
+            let line = words.shifted(14.0 * (1.0 - told), 21.0 * n as f32);
+            let ink = faded(ink, seen * told);
             if !crate::menu::slide(ui, id(("plays", n, text)), line, text, size, weight, ink, ui.over(r)) {
                 ui.paint.text(line, text, size, weight, Side::Left, ink);
             }
@@ -837,8 +886,7 @@ impl Now {
         let mut did = None;
         for (n, ((icon, says, what), size)) in keys.into_iter().zip(sizes).enumerate() {
             let at = Rect::around(point(middle.x + step * (n as f32 - 1.0), middle.y), size, size);
-            let ground = if wide && n == 1 { ui.ink.fill } else { white(0.0) };
-            let touch = ui::controls::round(ui, id(("media", n)), at, (icon, 0.5 * size), ground, 1.0);
+            let touch = ui::controls::drop(ui, id(("media", n)), at, (icon, 0.5 * size), if wide && n == 1 { 1.0 } else { 0.0 });
             ui.hint(&touch, says, at);
             if touch.clicked {
                 did = Some(what);
@@ -894,87 +942,113 @@ impl Now {
         did
     }
 
-    /// The small round arrow on Wi-Fi or Bluetooth: a click on it, or a long look at the button, opens
-    /// its list.
-    fn arrow(&mut self, ui: &Ui, middle: ui::Point, which: Which) -> ui::Touch {
-        let at = Arrow::place(middle);
-        let button = Rect::around(middle, 62.0, 62.0);
-        self.more.beside(which, at, Rect::around(middle, 56.0, 56.0));
-        let touch = ui.touch(id(("more arrow", which as usize)), at);
-        let key = id(("more look", which as usize));
-        let looked = if ui.over(button) && !ui.pointer.down && !ui.asleep.get() { ui.spring_now(key, 9) } else { -ui.dt() };
-        // Once for each look: it has to leave before it counts again.
-        let now = looked + ui.dt();
-        ui.put(key, 9, now);
-        ui.go_on((0.0..LOOK).contains(&now) && ui.over(button));
-        if touch.clicked || looked < LOOK && now >= LOOK && self.more.open.is_none() {
-            self.more.toggle(which);
-        }
-        touch
-    }
-
+    /// The switches, each a piece of glass of its own: what has more behind it is a wide one, the others are round.
     fn toggles(&mut self, ui: &Ui, r: Rect, s: &State) -> Option<Ask> {
-        let muted = s.sound.is_none_or(|v| v.1);
-        let all = [
-            (Icon::Wifi, "Wi-Fi", s.radios[0], Ask::Radio(0, s.radios[0] != Some(true))),
-            (Icon::Bluetooth, "Bluetooth", s.radios[1], Ask::Radio(1, s.radios[1] != Some(true))),
-            (Icon::Mute, "Mute", s.sound.map(|_| muted), Ask::Mute),
-            (Icon::Gear, "Settings", Some(false), Ask::Settings),
-        ];
-        let mut shown: Vec<_> = all.into_iter().enumerate().filter(|(i, _)| self.shows[*i]).collect();
-        shown.push((4, (Icon::Moon, "Focus", Some(s.dnd), Ask::Dnd(Quiet::Toggle))));
-        // Those that are left share the width.
-        let count = shown.len().max(1);
-        let step = r.w / count as f32;
-        let size = if count >= 5 { 52.0 } else { 56.0 };
+        let (high, between) = cells(self.tight());
         let mut ask = None;
-        for (n, (i, (icon, name, state, what))) in shown.into_iter().enumerate() {
-            let middle = point(r.x + step * (n as f32 + 0.5), r.y + 29.0);
-            if i == 0 {
-                self.more.button(Which::Wifi, Rect::around(middle, 56.0, 56.0));
-            } else if i == 1 {
-                self.more.button(Which::Bluetooth, Rect::around(middle, 56.0, 56.0));
-            }
-            let key = id(("toggle", i));
-            let there = state.is_some();
-            // The arrow has its own say before the button it sits on.
-            let arrow = if i == 0 && state == Some(true) && crate::wifi::there() {
-                Some((self.arrow(ui, middle, Which::Wifi), "Networks"))
-            } else if i == 1 && state == Some(true) && crate::bt::there() {
-                Some((self.arrow(ui, middle, Which::Bluetooth), "Devices"))
-            } else if i == 4 {
-                Some((self.arrow(ui, middle, Which::Quiet), "For how long"))
-            } else {
-                None
+        let radios: Vec<usize> = (0..2).filter(|i| self.shows[*i]).collect();
+        let w = (r.w - between * radios.len().saturating_sub(1) as f32) / radios.len().max(1) as f32;
+        for (n, &i) in radios.iter().enumerate() {
+            let at = Rect::new(r.x + (w + between) * n as f32, r.y, w, high);
+            let on = s.radios[i];
+            let (icon, name, which, lists) = [(Icon::Wifi, "Wi-Fi", Which::Wifi, crate::wifi::there()), (Icon::Bluetooth, "Bluetooth", Which::Bluetooth, crate::bt::there())][i];
+            let more = &self.more;
+            let to = match i {
+                0 if s.online && !s.wired => Some(more.nets.nets.iter().find(|n| n.used).map(|n| &n.name).or(more.used.as_ref()).cloned().unwrap_or_else(|| ui::say::say("Connected").to_string())),
+                0 => None,
+                _ => more.bt.devices.iter().find(|d| d.connected).map(|d| d.name.clone()),
             };
-            let touch = if there { ui.touch(key, Rect::around(middle, 58.0, 58.0)) } else { Default::default() };
-            if i == 4 && ui.pointer.menu && ui.over(Rect::around(middle, 58.0, 58.0)) {
-                self.more.toggle(Which::Quiet);
-            } else if touch.clicked {
-                ask = Some(what);
+            let says = on.map(|on| to.filter(|_| on).unwrap_or_else(|| ui::say::say(if on { "On" } else { "Off" }).to_string()));
+            // With nothing to choose from all of it is the switch.
+            if self.wide(ui, at, (icon, name, says), on, ui.ink.accent, (which, lists && on == Some(true))) {
+                ask = Some(Ask::Radio(i, on != Some(true)));
             }
-            let on = ui.spring(key, 0, if state == Some(true) { 1.0 } else { 0.0 }, 0.34, 0.7);
-            // It fills from its middle, like a drop that spreads.
-            let at = ui.give(key, &touch, Rect::around(middle, size, size));
-            let radius = at.shorter() / 2.0;
-            tile(ui, at, radius, ui.ink.fill, 1.0);
-            ui.paint.disc(at.center(), radius * on.max(0.0), faded(ui.ink.lit, on * 2.0));
-            ui.paint.plate(at, radius, faded(ui.ink.hover, touch.wash));
-            ui.shine(key.with("shine"), if there { at } else { Rect::default() }, radius);
-            let ink = if there { mixed(ui.ink.text, ui.ink.on_lit, on) } else { ui.ink.third };
-            ui.paint.icon(at.center(), icon, 0.43 * at.w, ink, touch.t);
-            let words = Rect::new(middle.x - step / 2.0, r.y + 64.0, step, 18.0);
-            // Do not disturb says until when.
-            let quiet = (i == 4 && s.dnd).then(|| crate::quiet::words().unwrap_or_else(|| "On".into()));
-            let (name, ink) = quiet.as_deref().map_or((name, if there { ui.ink.second } else { ui.ink.third }), |q| (q, ui.ink.text));
-            ui.paint.text(words, name, 12.0, Weight::Medium, Side::Middle, ink);
-            if let Some((touch, hint)) = arrow {
-                self.lay_arrow(ui, Arrow::place(middle), touch, hint);
+        }
+        let y = if radios.is_empty() { r.y } else { r.y + high + between };
+        let small: Vec<_> = [(2, Icon::Mute, "Mute", s.sound.map(|v| v.1), Ask::Mute), (3, Icon::Gear, "Settings", Some(false), Ask::Settings)].into_iter().filter(|(i, ..)| self.shows[*i]).collect();
+        let taken = (high + between) * small.len() as f32;
+        let says = if s.dnd { crate::quiet::words() } else { Some(ui::say::say("Off").to_string()) };
+        if self.wide(ui, Rect::new(r.x, y, r.w - taken, high), (Icon::Moon, "Focus", says), Some(s.dnd), INDIGO, (Which::Quiet, true)) {
+            ask = Some(Ask::Dnd(Quiet::Toggle));
+        }
+        for (n, (i, icon, name, state, what)) in small.into_iter().enumerate() {
+            let at = Rect::new(r.right() - taken + between + (high + between) * n as f32, y, high, high);
+            let key = id(("toggle", i));
+            let touch = if state.is_some() { ui.touch(key, at) } else { Default::default() };
+            ui.hint(&touch, name, at);
+            let on = self.disc(ui, key, &touch, at, state);
+            let ink = if state.is_some() { mixed(ui.ink.text, ui.ink.red, on) } else { ui.ink.third };
+            ui.paint.bold(beside(at, ui.give(key, &touch, at)).center(), icon, 0.42 * high, ink, touch.t);
+            if touch.clicked {
+                ask = Some(what);
             }
         }
         ask
     }
 
+    /// A round switch: glass while it is off, white while it is on. Gives how far on it is.
+    fn disc(&self, ui: &Ui, key: ui::Id, touch: &ui::Touch, at: Rect, state: Option<bool>) -> f32 {
+        let on = ui.spring(key, 0, if state == Some(true) { 1.0 } else { 0.0 }, 0.34, 0.7);
+        let at = beside(at, ui.give(key, touch, at));
+        let round = at.shorter() / 2.0;
+        tile(ui, at, round, ui.ink.fill, 1.0);
+        // It fills from its middle, like a drop that spreads.
+        ui.paint.disc(at.center(), round * on.max(0.0), white((on * 2.0).clamp(0.0, 1.0)));
+        ui.paint.plate(at, round, faded(ui.ink.hover, touch.wash));
+        ui.shine(key.with("shine"), if state.is_some() { at } else { Rect::default() }, round);
+        on.clamp(0.0, 1.0)
+    }
+
+    /// A capsule: its round icon is the switch, and the rest of it turns into the list of what there is, where there is
+    /// one. True when it is to be switched.
+    fn wide(&mut self, ui: &Ui, r: Rect, (icon, name, says): (Icon, &str, Option<String>), state: Option<bool>, lit: Rgba, (which, lists): (Which, bool)) -> bool {
+        self.more.button(which, r);
+        let key = id(("wide", which as usize));
+        let there = state.is_some();
+        let inset = 0.13 * r.h;
+        let size = r.h - 2.0 * inset;
+        let knob = Rect::new(r.x + inset, r.y + inset, size, size);
+        // The switch has its own say before the capsule that it lies in.
+        let switch = if there && lists { ui.touch(key.with("switch"), knob.grown(0.5 * inset)) } else { Default::default() };
+        let body = if there { ui.touch(key, r) } else { Default::default() };
+        let now = beside(r, ui.give(key, &body, r));
+        let round = now.shorter() / 2.0;
+        tile(ui, now, round, ui.ink.fill, 1.0);
+        ui.paint.plate(now, round, faded(ui.ink.hover, body.wash));
+        ui.shine(key.with("shine"), if there { now } else { Rect::default() }, round);
+        let on = ui.spring(key, 0, if state == Some(true) { 1.0 } else { 0.0 }, 0.34, 0.7);
+        let some = on.clamp(0.0, 1.0);
+        let k = now.h / r.h;
+        let knob = Rect::around(point(now.x + r.h * k / 2.0, now.center().y), size * k, size * k);
+        let knob = ui.give(key.with("switch"), &switch, knob);
+        ui.paint.disc(knob.center(), knob.w / 2.0, faded(ui.ink.groove, 1.0 - some));
+        ui.paint.disc(knob.center(), knob.w / 2.0 * on.max(0.0), faded(lit, on * 2.0));
+        ui.paint.disc(knob.center(), knob.w / 2.0, faded(white(0.14), switch.wash));
+        let t = if lists { switch.t } else { body.t };
+        ui.paint.bold(knob.center(), icon, 0.54 * knob.w, if there { mixed(ui.ink.text, WHITE, some) } else { ui.ink.third }, t);
+        let left = knob.right() + 10.0;
+        let words = Rect::new(left, now.y, now.right() - left - if lists { 30.0 } else { 14.0 }, now.h);
+        let ink = if there { ui.ink.text } else { ui.ink.third };
+        match says {
+            Some(says) => {
+                let (top, low) = (now.center().y - 18.0, now.center().y);
+                ui.paint.text(Rect { y: top, h: 19.0, ..words }, name, 14.5, Weight::Bold, Side::Left, ink);
+                ui::list::label(ui, key.with("says"), Rect { y: low, h: 17.0, ..words }, &says, 12.5, ui.ink.second, body.hover);
+            }
+            None => ui.paint.text(words, name, 14.5, Weight::Bold, Side::Left, ink),
+        }
+        if lists {
+            // That there is more: it parts a little under the pointer.
+            let (x, by) = (now.right() - 18.0, 5.0 + 1.2 * body.wash);
+            for (icon, y) in [(Icon::Up, -by), (Icon::Down, by)] {
+                ui.paint.bold(point(x, now.center().y + y), icon, 9.0, ui.ink.second, 0.0);
+            }
+            if body.clicked || ui.pointer.menu && ui.over(r) {
+                self.more.toggle(which);
+            }
+        }
+        switch.clicked || !lists && body.clicked
+    }
 }
 
 #[cfg(test)]
@@ -995,7 +1069,8 @@ mod tests {
             for (card, told) in [(0.0, 0), (CARD, 0), (0.0, 2), (CARD_LOW, 1), (CARD_WIDE, MOST)] {
                 let at = Layout::of(&shows, card, NOTE * told as f32);
                 let told = if shows[NOTES] { told } else { 0 };
-                let parts = [(at.toggles, TOGGLES), (at.sound, LOUD), (at.light, LOUD), (at.theme, THEMES), (at.card, card - 12.0), (at.notes, HEAD + NOTE * told as f32 - 6.0), (at.month, CALENDAR)];
+                let rows = if shows[0] || shows[1] { 2.0 } else { 1.0 };
+                let parts = [(at.toggles, 54.0 * rows + 10.0 * (rows - 1.0)), (at.sound, LOUD), (at.light, LOUD), (at.theme, THEMES), (at.card, card - 12.0), (at.notes, HEAD + NOTE * told as f32 - 6.0), (at.month, CALENDAR)];
                 let mut end = DAY;
                 for (y, high) in parts.into_iter().filter_map(|(y, h)| Some((y?, h))) {
                     assert!(y >= end + 10.0, "{shows:?} {card} {told}: {y} over {end}");
@@ -1006,7 +1081,14 @@ mod tests {
         }
         // All of it stands where it always stood.
         let all = Layout::of(&[true; 10], 0.0, 0.0);
-        assert_eq!((all.toggles, all.sound, all.light, all.theme, all.month, all.high), (Some(88.0), Some(190.0), Some(250.0), Some(320.0), Some(376.0), 688.0));
+        assert_eq!((all.toggles, all.sound, all.light, all.theme, all.month, all.high), (Some(84.0), Some(214.0), Some(274.0), Some(336.0), Some(388.0), 688.0));
+    }
+
+    /// With everything on show, and music, the newest notification still has room on a screen of 1080 lines.
+    #[test]
+    fn a_notification_fits_beside_all_the_rest() {
+        let all = Layout::of(&[true; 10], CARD_WIDE, 0.0).high;
+        assert!(1080.0 - AROUND - all - HEAD >= NOTE + stack_extra(3), "{all}");
     }
 
     #[test]

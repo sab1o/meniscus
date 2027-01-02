@@ -1,7 +1,7 @@
 //! What is typed over the path: a folder, a file, or something to run in the folder on show, as
 //! `cmd`, `code .` or `git status`. And what it could become while it is typed.
 
-use super::folder::{self, Got, HOME, Post, Row};
+use super::folder::{self, Got, Post, Row};
 use start::sources::expand_env;
 use std::path::Path;
 use ui::Icon;
@@ -56,7 +56,7 @@ fn home() -> String {
 
 /// The folder things are run in and names count from.
 pub fn base(here: &str) -> String {
-    if here == HOME || here == super::bin::BIN || super::beyond::is(here) { home() } else { here.to_string() }
+    if folder::gathered(here) || here == super::bin::BIN || super::beyond::is(here) { home() } else { here.to_string() }
 }
 
 /// `~`, `%APPDATA%`, `/` and `C:` as Windows wants them.
@@ -137,6 +137,9 @@ pub fn read(q: &str, here: &str) -> Goes {
     let low = q.to_lowercase();
     if ["recycle bin", "bin", "shell:recyclebinfolder"].contains(&low.as_str()) {
         return Goes::Folder(super::bin::BIN.into());
+    }
+    if ["recent", "shell:recent"].contains(&low.as_str()) {
+        return Goes::Folder(folder::RECENT.into());
     }
     if low.starts_with("shell:") {
         return special(q).filter(|p| Path::new(p).is_dir()).map_or_else(|| Goes::Address(q.into()), Goes::Folder);
@@ -353,6 +356,7 @@ impl Line {
 
 #[cfg(test)]
 mod tests {
+    use super::super::folder::HOME;
     use super::*;
 
     #[test]

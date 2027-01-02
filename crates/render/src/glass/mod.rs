@@ -15,11 +15,15 @@ pub mod spring;
 #[cfg(windows)]
 pub mod board;
 #[cfg(windows)]
+mod gauge;
+#[cfg(windows)]
 mod gpu;
 #[cfg(windows)]
 mod watch;
 #[cfg(windows)]
 pub(crate) use gpu::Kit;
+#[cfg(windows)]
+pub use gauge::Gauge;
 #[cfg(windows)]
 pub use gpu::{Canvas, Low, Shot, grab, shoot};
 #[cfg(windows)]

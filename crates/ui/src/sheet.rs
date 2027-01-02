@@ -3,6 +3,10 @@
 
 use crate::{Id, Rect, Ui, point};
 use render::glass::board::Pane;
+use render::glass::recipe::Recipe;
+
+/// How soft at least it is behind a question.
+const QUIET: f32 = 22.0;
 
 pub struct Sheet {
     /// Where the glass is now.
@@ -52,7 +56,10 @@ pub fn sheet(ui: &Ui, key: Id, from: Rect, full: Rect, corner: f32, open: bool, 
     let (x, y) = (mix(from.x, full.x), mix(from.y, full.y));
     let r = Rect::new(x, y, mix(from.right(), full.right()) - x, mix(from.bottom(), full.bottom()) - y);
     let round = corner.min(r.shorter() / 2.0);
-    let _ = ui.board.pane(&Pane { opacity: (shown * 2.0).min(1.0), ..Pane::new(r, round, ui.tone()) });
+    // A question lies over a whole page: nothing of that can be read behind its words.
+    let look = Recipe::sized(ui.tone(), r.shorter());
+    let look = Recipe { frost: look.frost.max(QUIET), ..look };
+    let _ = ui.board.pane(&Pane { opacity: (shown * 2.0).min(1.0), look, ..Pane::new(r, round, ui.tone()) });
     ui.go_on(!open);
     let (c, to) = (point(r.center().x, r.center().y), full.center());
     Some(Sheet { r, round, at: full.shifted(c.x - to.x, c.y - to.y), words: ((shown - 0.35) / 0.65).clamp(0.0, 1.0) })

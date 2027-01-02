@@ -262,6 +262,22 @@ impl SwapChain {
         self.chain.cast()
     }
 
+    /// Shows these pixels, as many as it has.
+    pub(crate) fn fill(&self, bgra: &[u8]) -> Result<()> {
+        self.dev.with_dxgi(|| {
+            let buffer = self.buffer()?;
+            let mut d = D3D11_TEXTURE2D_DESC::default();
+            // SAFETY: under the lock; there is a pixel for each of the buffer's.
+            unsafe {
+                buffer.GetDesc(&mut d);
+                assert_eq!(bgra.len() as u32, d.Width * d.Height * 4);
+                self.dev.d3d().GetImmediateContext()?.UpdateSubresource(&buffer, 0, None, bgra.as_ptr().cast(), d.Width * 4, 0);
+            }
+            Ok(())
+        })?;
+        self.present()
+    }
+
     /// The caller commits.
     pub(crate) fn attach(&self, visual: &IDCompositionVisual) -> Result<()> {
         // SAFETY: a visual of the same thread.

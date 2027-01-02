@@ -188,7 +188,7 @@ pub fn run(forced: Option<bool>, args: &[String], dev: Option<Device>) -> Result
         let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER);
         let dev = dev.map_or_else(Device::new, Ok)?;
         let size = (w.max(1) as u32, h.max(1) as u32);
-        let surface = Surface::on(&dev, hwnd, size.0, size.1, 2)?;
+        let surface = crate::frame::surface(&dev, hwnd, size, forced.unwrap_or_else(style::dark))?;
         let mut page = Page::new(&dev, size, scale, forced.unwrap_or_else(style::dark))?;
         page.ui.still = !style::motion();
         let (send, get) = channel();
@@ -273,7 +273,7 @@ impl Window {
         if self.page.ui.turn_to(Ink::page(dark)) {
             self.again();
         }
-        crate::frame::rim(self.hwnd, self.page.ui.dark());
+        crate::frame::rim(&self.surface, self.hwnd, self.page.ui.dark());
         self.page.ui.still = !style::motion();
     }
 
@@ -451,7 +451,10 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 }
                 return LRESULT(1);
             }
-            WM_NCACTIVATE => return crate::frame::activate(hwnd, wparam),
+            WM_NCACTIVATE => {
+                with(|w| w.surface.awake(wparam.0 != 0));
+                return crate::frame::activate(hwnd, wparam);
+            }
             WM_ACTIVATE => {
                 with(|w| {
                     if wparam.0 & 0xffff == WA_INACTIVE as usize {

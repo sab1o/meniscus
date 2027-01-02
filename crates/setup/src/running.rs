@@ -231,7 +231,7 @@ pub fn welcome(exe: &Path) {
     if let Some(dir) = exe.parent() {
         c.current_dir(dir);
     }
-    let _ = c.args(["--settings", "Setup"]).spawn();
+    let _ = c.args(["--settings", "General"]).spawn();
 }
 
 /// Whether the dock comes, and is still there and answers a moment later. The one before it has ended.

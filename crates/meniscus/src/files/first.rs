@@ -43,13 +43,17 @@ impl Key {
 
     fn file(&self, conf: &Config) -> Option<PathBuf> {
         use std::hash::{Hash, Hasher};
+        // Without the sidebar everything stands elsewhere.
+        if conf.side_away {
+            return None;
+        }
         let mut h = std::hash::DefaultHasher::new();
-        let kind = [HOME, BIN].iter().position(|p| *p == self.path);
+        let kind = [HOME, BIN, folder::RECENT].iter().position(|p| *p == self.path);
         // Another build may draw it differently.
         let build = std::env::current_exe().and_then(std::fs::metadata).and_then(|m| m.modified()).ok();
         // SAFETY: a plain query.
         let drives = unsafe { GetLogicalDrives() };
-        (self.size, self.scale.to_bits(), self.dark, kind, (self.view.list, self.view.by, self.view.down), build, drives, ui::say::now(), conf.accent, &conf.places, (conf.side, conf.pane)).hash(&mut h);
+        (self.size, self.scale.to_bits(), self.dark, kind, (self.view.list, self.view.by, self.view.down), build, drives, ui::say::now(), conf.accent, &conf.places, (conf.side, conf.pane), (crate::ground::mark(), render::style::look().glass.packed())).hash(&mut h);
         place(&format!("{:016x}.frame", h.finish()))
     }
 }
@@ -62,6 +66,9 @@ pub struct Plate {
     pub spots: Vec<(Rect, String)>,
 }
 
+/// Set in the number of a run: that many pixels follow as they are, for none is like the one before it.
+const MIXED: u32 = 1 << 31;
+
 /// Runs of the same pixel: how many, and it.
 fn pack(bgra: &[u8], out: &mut Vec<u8>) {
     let at = out.len();
@@ -71,6 +78,17 @@ fn pack(bgra: &[u8], out: &mut Vec<u8>) {
         let mut n = 1u32;
         while all.next_if_eq(&p).is_some() {
             n += 1;
+        }
+        if n == 1 {
+            let (head, mut last) = (out.len(), p);
+            out.extend([0; 4]);
+            out.extend(p);
+            while let Some(p) = all.next_if(|p| *p != last) {
+                (last, n) = (p, n + 1);
+                out.extend(p);
+            }
+            out[head..head + 4].copy_from_slice(&(n | MIXED).to_le_bytes());
+            continue;
         }
         out.extend(n.to_le_bytes());
         out.extend(p);
@@ -100,12 +118,18 @@ impl<'a> Reader<'a> {
     fn picture(&mut self, pixels: usize) -> Option<Vec<u8>> {
         let n = self.number()? as usize;
         let mut out: Vec<u8> = Vec::with_capacity(pixels * 4);
-        for run in self.take(n)?.chunks_exact(8) {
-            let many = u32::from_le_bytes(run[..4].try_into().ok()?) as usize;
-            if out.len() / 4 + many > pixels {
+        let mut runs = Reader(self.take(n)?);
+        while !runs.0.is_empty() {
+            let n = runs.number()?;
+            let many = (n & !MIXED) as usize;
+            if many == 0 || out.len() / 4 + many > pixels {
                 return None;
             }
-            out.extend_from_slice(&run[4..]);
+            if n & MIXED != 0 {
+                out.extend_from_slice(runs.take(many * 4)?);
+                continue;
+            }
+            out.extend_from_slice(runs.take(4)?);
             // Doubled until it is there: long runs are most of it.
             let (from, all) = (out.len() - 4, many * 4);
             while out.len() - from < all {

@@ -11,8 +11,8 @@ use windows::Win32::System::Threading::{GetCurrentProcess, SetProcessWorkingSetS
 use windows::Win32::UI::WindowsAndMessaging::{KillTimer, SetTimer};
 
 /// So long after something was drawn it is looked at. What an animation needed is several times what a panel that
-/// stands open needs, and the first frame after it pays 1.5 ms for what it takes back.
-const REST: u32 = 400;
+/// stands open needs, but the first frame after it takes twice as long: not between two turns of the wheel.
+const REST: u32 = 1_500;
 /// So long after it was handed back, what came back by itself is what is needed all the time.
 const KNOWN: u32 = 3_000;
 /// A frame that moved this short a time ago says that something is on its way.
@@ -22,10 +22,11 @@ const LITTLE: u64 = 3 << 19;
 
 /// When the last frame of something moving was drawn.
 static MOVED: AtomicU32 = AtomicU32::new(0);
-/// The window draws again and again by itself, as one that shows what is measured: it needs its pages back at once,
-/// and keeps them at least so long. 0: it does not.
-static STEADY: AtomicU32 = AtomicU32::new(0);
+/// What came back is kept at least so long: whoever uses a window needs the same again.
 const KEEPS: u32 = 5_000;
+/// The window draws again and again by itself, as one that shows what is measured, and for how long it keeps what
+/// that needs. 0: it does not.
+static STEADY: AtomicU32 = AtomicU32::new(0);
 /// A film needs the same ones for each picture, all of its time.
 const FILM: u32 = 3_600_000;
 /// When memory was handed back last at all.
@@ -140,7 +141,7 @@ unsafe extern "system" fn rested(_: HWND, _: u32, id: usize, now: u32) {
             }
         },
     }
-    let wait = left(now, LAST.load(Relaxed), STEADY.load(Relaxed));
+    let wait = left(now, LAST.load(Relaxed), STEADY.load(Relaxed).max(KEEPS));
     if wait > 0 {
         return look(wait);
     }
@@ -373,7 +374,7 @@ mod tests {
         assert_eq!(left(9_000, 0, KEEPS), 0, "once, after opening");
         assert_eq!(left(12_000, 10_000, KEEPS), 3_000);
         assert_eq!(left(80_000, 10_000, KEEPS), 0);
-        assert_eq!(left(15_000, 10_000, 0), 0, "the dock hands back whenever it rests");
+        assert_eq!(left(15_000, 10_000, 0), 0, "nothing is kept");
     }
 
     #[test]

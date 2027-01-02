@@ -8,6 +8,14 @@ pub fn reports() -> bool {
     *ON
 }
 
+/// Adds one line to that file.
+pub fn line(words: &str) {
+    use std::io::Write;
+    if let Some(mut to) = std::env::var_os("MENISCUS_HEAPS").and_then(|p| std::fs::OpenOptions::new().create(true).append(true).open(p).ok()) {
+        let _ = writeln!(to, "{words}");
+    }
+}
+
 /// Adds to that file what this process holds in memory by now: sizes and numbers, nothing of what is in it.
 pub fn report(what: &str) {
     use std::io::Write;

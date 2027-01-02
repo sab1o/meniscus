@@ -811,7 +811,7 @@ impl Launcher {
         let done = ui.spring(id("copied"), 0, 0.0, 2.0, 1.0) > 0.25 && self.copied.0 == a.right;
         let mut clicked = false;
         ui.paint.rounded(r, 28.0, seen, || {
-            ui.paint.plate(r, 28.0, ui.ink.fill);
+            ui::controls::tile(ui, r, 28.0, ui.ink.fill, 1.0);
             // Under the units' names all stands a little lower.
             let middle = r.center().y + if a.from.is_empty() { 0.0 } else { 9.0 };
             let button = Rect::new(r.right() - 104.0, middle - 17.0, 84.0, 34.0);
@@ -1322,28 +1322,33 @@ impl Launcher {
         if wide == 0.0 && far < 0.004 && !open {
             return None;
         }
-        ui.paint.plate(no, round, ui.ink.fill);
+        ui::controls::tile(ui, no, round, ui.ink.fill, 1.0);
         ui.paint.plate(no, round, faded(ui.ink.hover, back.wash));
         ui.paint.plate(yes, yes.shorter() / 2.0, faded(ui.ink.lit, t * 3.0));
         ui.paint.plate(yes, yes.shorter() / 2.0, faded(white(0.1), on.wash));
         ui.shine(id("power-shine"), if open { yes } else { no }, round);
 
-        for (n, &i) in buttons.iter().enumerate() {
+        let mut touches: Vec<ui::Touch> = buttons.iter().enumerate().map(|(n, &i)| if open { Default::default() } else { ui.touch(id(("power", i)), cell(n)) }).collect();
+        let drop = (!open && !buttons.is_empty()).then(|| ui::controls::mark(ui, id("power-mark"), Rect::new(row.x - 4.0, row.y, row.w + 8.0, row.h), step, &mut touches));
+
+        for (n, (&i, touch)) in buttons.iter().zip(&touches).enumerate() {
             let (icon, name) = icons[i];
             let chosen = i == self.asked;
             let at = if chosen { yes.center() } else { cell(n).center() };
             let seen = 1.0 - t * if chosen { 2.2 } else { 3.6 };
-            let touch = if open { Default::default() } else { ui.touch(id(("power", i)), cell(n)) };
             if !open {
-                ui.hint(&touch, name, cell(n));
-                ui::controls::pressed(ui, id(("power", i)), &touch, Rect::around(at, 38.0, 38.0), white(0.0), seen);
+                ui.hint(touch, name, cell(n));
             }
             if seen > 0.0 {
-                ui.paint.icon(at, icon, 19.0 * (0.7 + 0.3 * seen), faded(if chosen { mixed(ui.ink.text, ui.ink.on_lit, t * 3.0) } else { ui.ink.text }, seen), touch.t);
+                let size = 19.0 * (0.7 + 0.3 * seen) * (1.0 + 0.12 * touch.flex());
+                ui.paint.icon(at, icon, size, faded(if chosen { mixed(ui.ink.text, ui.ink.on_lit, t * 3.0) } else { ui.ink.text }, seen), touch.t);
             }
             if touch.clicked && !self.hush {
                 if i == 0 { go = Some(Go::Settings) } else { (self.asks, self.asked) = (Some(i), i) }
             }
+        }
+        if let Some(drop) = drop {
+            drop.draw(ui);
         }
         let words = (t - 0.42) / 0.5;
         if words > 0.0 {

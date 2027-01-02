@@ -104,6 +104,8 @@ pub enum Icon {
     Table,
     Activity,
     People,
+    Layers,
+    Cog,
 }
 
 impl Icon {
@@ -120,14 +122,14 @@ impl Icon {
 }
 
 /// Every icon, for a sheet of them.
-pub const ALL: [Icon; 79] = {
+pub const ALL: [Icon; 81] = {
     use Icon::*;
     [
         Play, Pause, Next, Prev, Full, Exit, Sound, Mute, Close, Min, Max, Restore, Gear, Open, Folder, Recent, Music,
         Video, Heart, Search, Grid, List, Refresh, Add, Check, Pin, Crop, Pen, Keyboard, Dots, Rail, Left, Right, Up, Down, Sun,
         Moon, Reveal, Drop, Windows, Clipboard, Trash, Globe, Cable, Windowed, Dock, Power, Wifi, Bluetooth, Bell, Plane, Person,
         Cloud, Beside, Turn, Marquee, Lasso, Letters, Marker, Eraser, Undo, Redo, Headphones, Lock, Eject, Scissors, Share, Zip, Link, Shield,
-        Chip, Screen, Leaf, Back10, On10, Soft, Table, Activity, People,
+        Chip, Screen, Leaf, Back10, On10, Soft, Table, Activity, People, Layers, Cog,
     ]
 };
 
@@ -258,6 +260,7 @@ fn speaker(pen: Nib, push: f32) {
 pub struct Nibs {
     factory: ID2D1Factory1,
     round: ID2D1StrokeStyle,
+    dashed: ID2D1StrokeStyle,
 }
 
 impl Nibs {
@@ -273,12 +276,18 @@ impl Nibs {
                 ..Default::default()
             };
             let round = <&ID2D1Factory>::from(&factory).CreateStrokeStyle(&style, None)?;
-            Ok(Self { factory, round })
+            let style = D2D1_STROKE_STYLE_PROPERTIES { dashStyle: D2D1_DASH_STYLE_DASH, lineJoin: D2D1_LINE_JOIN_ROUND, ..Default::default() };
+            let dashed = <&ID2D1Factory>::from(&factory).CreateStrokeStyle(&style, None)?;
+            Ok(Self { factory, round, dashed })
         }
     }
 
     pub fn round(&self) -> &ID2D1StrokeStyle {
         &self.round
+    }
+
+    pub fn dashed(&self) -> &ID2D1StrokeStyle {
+        &self.dashed
     }
 }
 
@@ -290,6 +299,8 @@ struct Nib<'a> {
     ink: &'a ID2D1SolidColorBrush,
     alpha: f32,
     width: f32,
+    /// What is closed is filled.
+    full: bool,
     x: P,
     y: P,
     o: P,
@@ -397,6 +408,9 @@ impl Nib<'_> {
     }
 
     fn closed(&self, pts: &[P], r: f32) {
+        if self.full {
+            self.solid(pts, r);
+        }
         self.stroke(&soften(pts, r, true), true);
     }
 
@@ -476,9 +490,17 @@ fn soften(pts: &[P], r: f32, closed: bool) -> Vec<P> {
 }
 const C: P = (12., 12.);
 
+/// How heavy the line of an icon is, and whether that is filled where it is closed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Line {
+    Fine,
+    Stout,
+    Full,
+}
+
 /// Draws an icon of `size` DIPs about `c`. `t` runs from 0 to 1 through its hover animation; both
 /// ends are the icon at rest. The brush gives the colour and gets its own opacity back.
-pub fn draw(nibs: &Nibs, ctx: &ID2D1DeviceContext, ink: &ID2D1SolidColorBrush, c: P, icon: Icon, size: f32, t: f32) {
+pub fn draw(nibs: &Nibs, ctx: &ID2D1DeviceContext, ink: &ID2D1SolidColorBrush, c: P, icon: Icon, size: f32, t: f32, line: Line) {
     use Icon::*;
     let s = size / 24.;
     // SAFETY: the brush of the caller, read here and put back below.
@@ -488,7 +510,8 @@ pub fn draw(nibs: &Nibs, ctx: &ID2D1DeviceContext, ink: &ID2D1SolidColorBrush, c
         ctx,
         ink,
         alpha,
-        width: 1.8 * s,
+        width: [1.8, 2.15, 2.4][line as usize] * s,
+        full: line == Line::Full,
         x: (s, 0.),
         y: (0., s),
         o: (c.0 - 12. * s, c.1 - 12. * s),
@@ -813,6 +836,26 @@ pub fn draw(nibs: &Nibs, ctx: &ID2D1DeviceContext, ink: &ID2D1SolidColorBrush, c
             pen.line((2.4, 9.6), (21.6, 9.6));
             let x = 9. + 3. * b;
             pen.line((x, 9.6), (x, 20.));
+        }
+        // The sheets draw apart, and lie down on each other again.
+        Layers => {
+            let d = 1.5 * b;
+            pen.closed(&[(12., 2.8 - d), (21.2, 7.6 - d), (12., 12.4 - d), (2.8, 7.6 - d)], 1.2);
+            pen.path(&[(2.8, 12.), (12., 16.8), (21.2, 12.)], 1.2);
+            pen.path(&[(2.8, 16.4 + d), (12., 21.2 + d), (21.2, 16.4 + d)], 1.2);
+        }
+        // Turns on by a tooth.
+        Cog => {
+            let pen = pen.spin(C, if t > 0. { arrive(t) * PI / 4. } else { 0. });
+            let mut all = Vec::new();
+            for i in 0..8 {
+                let mid = i as f32 * PI / 4.;
+                for (r, by) in [(7.1, -0.3), (9.5, -0.17), (9.5, 0.17), (7.1, 0.3)] {
+                    all.push((12. + r * (mid + by).cos(), 12. + r * (mid + by).sin()));
+                }
+            }
+            pen.closed(&all, 0.9);
+            pen.ring(C, 2.9);
         }
         Activity => {
             let peak = 1.8 * w;

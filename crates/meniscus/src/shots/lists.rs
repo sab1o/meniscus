@@ -106,8 +106,7 @@ pub fn rows(film: &mut Film) -> Result<()> {
     beside(film, "wifi", &all)
 }
 
-/// The round buttons with their arrows: at rest, the pointer on an arrow, pressed there, one button off, and
-/// the panel on its way.
+/// The switches: at rest, the pointer on a capsule, pressed there, one off, and the panel on its way.
 pub fn arrows(film: &mut Film) -> Result<()> {
     film.scene.now.room = film.scene.ui.board.bounds().h;
     let mut all = Vec::new();
@@ -115,7 +114,7 @@ pub fn arrows(film: &mut Film) -> Result<()> {
     opened(film, REST)?;
     let panel = film.scene.ends(&film.scene.dock(), Open::Now).1;
     all.push(film.scene.ui.board.read()?);
-    film.point(film.scene.now.arrow_at(0, panel));
+    film.point(film.scene.now.more.middle(Which::Wifi, panel));
     film.run(0.5)?;
     all.push(film.scene.ui.board.read()?);
     film.press(true);

@@ -228,7 +228,7 @@ impl Sheet {
 impl Files {
     /// Opens the batch-rename sheet for all currently chosen items.
     pub(super) fn batch_rename(&mut self) {
-        if self.path() == BIN || self.path() == HOME || self.archive.is_some() || !self.changeable() {
+        if self.path() == BIN || folder::gathered(&self.path()) || self.archive.is_some() || !self.changeable() {
             return;
         }
         let items: Vec<(String, String, bool)> = self

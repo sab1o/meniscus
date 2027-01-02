@@ -6,7 +6,8 @@
 //! a window's own buffer does not allow.
 
 use super::geometry::{Point, Rect};
-use super::gpu::{Canvas, Frame, Gpu, Shown, form, made, rows, texture, view};
+use super::gauge::Gauge;
+use super::gpu::{Canvas, Frame, Gpu, Made, Shown, form, made, rows, texture, view};
 use super::morph::Layer;
 use super::recipe::{Recipe, Tone};
 use crate::surface::Rows;
@@ -31,14 +32,12 @@ const EVEN: f32 = 64.0;
 /// ask for a new texture at every frame.
 const STEP: f32 = 256.0;
 
-/// A light in a glass: where it stands, how far it reaches, how bright it is there, and how much all of the glass is lit
-/// with it. See `Ui::light`.
+/// A light in a glass: where it stands, how far it reaches and how bright it is there. See `Ui::light`.
 #[derive(Clone, Copy, Debug)]
 pub struct Light {
     pub at: Point,
     pub reach: f32,
     pub glow: f32,
-    pub wash: f32,
 }
 
 /// One pane of glass. Every length is in DIPs.
@@ -69,7 +68,7 @@ impl<'a> Pane<'a> {
             radius,
             other: None,
             melt: 0.0,
-            look: Recipe::panel(tone),
+            look: Recipe::sized(tone, rect.shorter()),
             opacity: 1.0,
             under: None,
             faces: [None; 2],
@@ -331,6 +330,19 @@ impl Board {
         self.printed(area)
     }
 
+    /// Has `gauge` look at what was drawn so far: see [`Gauge::look`].
+    pub fn look(&self, gauge: &mut Gauge, state: u64, now: bool) -> bool {
+        gauge.look_at(&self.gpu.dev, (0, state), now, || {
+            // SAFETY: between `begin` and `end`: what was drawn so far is flushed before it is read.
+            unsafe { self.ctx.Flush(None, None) }?;
+            let stage = self.stage()?;
+            let mut desc = D3D11_TEXTURE2D_DESC::default();
+            // SAFETY: a plain query.
+            unsafe { stage.texture.GetDesc(&mut desc) };
+            Ok((stage.texture, (desc.Width, desc.Height), stage.top))
+        })
+    }
+
     /// The same of the frame before, which still lies there: before `begin`, which clears it.
     pub fn before(&self, area: Rect) -> Result<Print> {
         let _part = crate::meter::part("kept pictures");
@@ -494,11 +506,30 @@ impl Board {
         }
         if let Some(l) = pane.light {
             frame.touch = [l.at.x, l.at.y - first, l.reach.max(1.0), l.glow];
-            frame.flight[1] = l.wash;
         }
         frame.flight[0] = pane.lens;
         let [from, into] = pane.faces.map(|f| f.map(|(canvas, _)| &canvas.shown));
-        self.gpu.lay(&self.stage()?.texture, room.shifted(0.0, -first * s), &frame, pane.look.lens > 0.0, [Some(&under), from, into])
+        self.gpu.lay(&self.stage()?.texture, room.shifted(0.0, -first * s), &frame, if pane.look.lens > 0.0 { Made::Lens } else { Made::Glass }, [Some(&under), from, into])
+    }
+
+    /// The edge `r` of a page, `above` or below: what was drawn there goes blurred into the page's colour, `solid` DIPs
+    /// of it nearly wholly.
+    pub fn edge(&self, r: Rect, above: bool, solid: f32, page: [f32; 4], opacity: f32) -> Result<()> {
+        let (s, r) = (self.scale, self.seen(r));
+        let Some(room) = self.cut(Rect::new(r.x * s, r.y * s, r.w * s, r.h * s)) else { return Ok(()) };
+        {
+            let _part = crate::meter::part("D2D flush");
+            // SAFETY: between `begin` and `end`.
+            self.gpu.dev.check(unsafe { self.ctx.Flush(None, None) })?;
+        }
+        let _part = crate::meter::part("edge draw");
+        let first = self.first() as f32 / s;
+        let (under, [x, y, w, h]) = self.copy(room.grown(READ * s))?;
+        let (c, c_y) = (r.center(), r.center().y - first);
+        let mut frame = Frame { tint: page, around: [0.0, 0.0, s, opacity], behind: [x / s, y / s - first, w / s, h / s], ..Default::default() };
+        frame.boxes[0] = [c.x, c_y, r.w / 2.0, r.h / 2.0];
+        frame.forms[0] = [if above { 1.0 } else { -1.0 }, solid, 0.0, 0.0];
+        self.gpu.lay(&self.stage()?.texture, room.shifted(0.0, -first * s), &frame, Made::Edge, [Some(&under), None, None])
     }
 
     /// `r` on whole pixels, inside what is drawn of the surface.

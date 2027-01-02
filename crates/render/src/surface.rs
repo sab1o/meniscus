@@ -6,14 +6,18 @@ use crate::device::SwapChain;
 use crate::direct::Direct;
 use crate::glass::Canvas;
 use crate::glass::geometry::Rect;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use windows::Win32::Foundation::{E_FAIL, HWND};
 use windows::Win32::Graphics::Direct3D11::{D3D11_BOX, ID3D11Texture2D};
-use windows::Win32::Graphics::DirectComposition::{IDCompositionDevice, IDCompositionTarget, IDCompositionVisual};
-use windows::Win32::Graphics::DirectComposition::IDCompositionSurface;
+use windows::Win32::Graphics::DirectComposition::{IDCompositionDevice, IDCompositionTarget, IDCompositionVisual, IDCompositionEffectGroup};
+use windows::Win32::Graphics::DirectComposition::{DCOMPOSITION_BORDER_MODE_SOFT, IDCompositionSurface};
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_ALPHA_MODE_PREMULTIPLIED, DXGI_FORMAT_B8G8R8A8_UNORM};
 use windows::Win32::Graphics::Dxgi::IDXGISurface;
+use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow};
+use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::UI::WindowsAndMessaging::{IsWindowArranged, IsZoomed};
+use windows_numerics::Matrix3x2;
 use windows_core::{IUnknown, Interface, Result};
 
 /// The rows from `top` on, in a chain of their own.
@@ -131,6 +135,132 @@ pub struct Surface {
     visual: IDCompositionVisual,
     buffers: u32,
     chains: RefCell<Chains>,
+    frame: Option<Frame>,
+}
+
+/// The corner of a window, in DIPs. What stands at its edge has one with the same middle.
+pub const ROUND: f32 = 26.0;
+
+/// The round corners of a window and the hairline at its edge, which the compositor makes: Windows' own are 8 DIPs,
+/// whatever stands in them. The shadow Windows gives a window ends [`LAPS`] inside its square, so what is missing of
+/// it in the corners is laid there.
+struct Frame {
+    hwnd: HWND,
+    root: IDCompositionVisual,
+    /// The box of the line, and the one dot it is made of.
+    rim: IDCompositionVisual,
+    dot: IDCompositionVisual,
+    lined: Cell<Option<u32>>,
+    corners: [IDCompositionVisual; 4],
+    /// How strong the upper and the lower ones are.
+    strong: [IDCompositionEffectGroup; 2],
+    /// Whether the window is the active one, whose shadow is the stronger one.
+    awake: Cell<bool>,
+    /// Whether it had no corners when they were fitted.
+    bare: Cell<bool>,
+}
+
+/// What a surface is for.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Bare,
+    Window,
+    Desktop,
+}
+
+/// Pixels across the picture of a corner's shadow.
+const SHADE: u32 = 32;
+/// Pixels the shadow of Windows reaches into the window.
+const LAPS: f32 = 2.0;
+/// How strong the shadow of a window behind others is beside the one of the active window.
+const ASLEEP: f32 = 0.76;
+/// How strong the shadow of a light window is beside the one of a dark one, above and below.
+const LIGHT: [f32; 2] = [0.43, 0.49];
+
+impl Frame {
+    fn new(dev: &Device, composition: &IDCompositionDevice, hwnd: HWND, content: &IDCompositionVisual) -> Result<Self> {
+        // As strong as it is beside a dark window there, measured: `x` and `y` are 0 at the corner of the square.
+        let shade = |strong: fn(f32, f32) -> f32| {
+            let chain = dev.create_swap_chain(SHADE, SHADE, 2)?;
+            let at = |i: u32| (i as f32 + 0.5) / SHADE as f32;
+            let dots: Vec<u8> = (0..SHADE * SHADE).flat_map(|i| [0, 0, 0, (255.0 * strong(at(i % SHADE), at(i / SHADE))) as u8]).collect();
+            chain.fill(&dots)?;
+            chain.content()
+        };
+        let (high, low) = (shade(|_, y| 0.168 + 0.035 * y)?, shade(|x, y| 0.395 + 0.06 * x * (1.0 - y))?);
+        // SAFETY: visuals of this device, put together in one step by the caller's commit.
+        unsafe {
+            let make = || composition.CreateVisual();
+            let (root, rim, dot) = (make()?, make()?, make()?);
+            rim.AddVisual(&dot, true, None::<&IDCompositionVisual>)?;
+            let corners = [make()?, make()?, make()?, make()?];
+            let strong = [composition.CreateEffectGroup()?, composition.CreateEffectGroup()?];
+            for (i, c) in corners.iter().enumerate() {
+                c.SetContent(if i > 1 { &low } else { &high })?;
+                c.SetEffect(&strong[i / 2])?;
+                root.AddVisual(c, false, None::<&IDCompositionVisual>)?;
+            }
+            // Without a neighbour named, "not above" it is above all.
+            root.AddVisual(&rim, false, None::<&IDCompositionVisual>)?;
+            root.AddVisual(content, false, None::<&IDCompositionVisual>)?;
+            for v in [&rim, content] {
+                v.SetBorderMode(DCOMPOSITION_BORDER_MODE_SOFT)?;
+            }
+            Ok(Self { hwnd, root, rim, dot, lined: Cell::new(None), corners, strong, awake: Cell::new(true), bare: Cell::new(false) })
+        }
+    }
+
+    /// Whether a window so large in pixels fills its screen or stands against others: then it has no corners.
+    fn stands_bare(&self, (w, h): (u32, u32)) -> bool {
+        // SAFETY: plain queries about our own window.
+        unsafe {
+            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTONEAREST), &mut m);
+            let full = w as i32 >= m.rcMonitor.right - m.rcMonitor.left && h as i32 >= m.rcMonitor.bottom - m.rcMonitor.top;
+            full || IsZoomed(self.hwnd).as_bool() || IsWindowArranged(self.hwnd).as_bool()
+        }
+    }
+
+    /// Fits it round a window so large in pixels.
+    fn fit(&self, composition: &IDCompositionDevice, content: &IDCompositionVisual, (w, h): (u32, u32)) -> Result<()> {
+        // SAFETY: plain queries about our own window, and its own visuals. The caller commits.
+        unsafe {
+            let bare = self.stands_bare((w, h));
+            self.bare.set(bare);
+            let (w, h) = (w as f32, h as f32);
+            let round = if bare { 0.0 } else { (ROUND * GetDpiForWindow(self.hwnd).max(96) as f32 / 96.0).min(w.min(h) / 2.0) };
+            let line = if bare || self.lined.get().is_none() { 0.0 } else { 1.0 };
+            for (v, by) in [(&self.rim, 0.0), (content, line)] {
+                let c = composition.CreateRectangleClip()?;
+                c.SetLeft2(by)?;
+                c.SetTop2(by)?;
+                c.SetRight2(w - by)?;
+                c.SetBottom2(h - by)?;
+                let r = (round - by).max(0.0);
+                c.SetTopLeftRadiusX2(r)?;
+                c.SetTopLeftRadiusY2(r)?;
+                c.SetTopRightRadiusX2(r)?;
+                c.SetTopRightRadiusY2(r)?;
+                c.SetBottomLeftRadiusX2(r)?;
+                c.SetBottomLeftRadiusY2(r)?;
+                c.SetBottomRightRadiusX2(r)?;
+                c.SetBottomRightRadiusY2(r)?;
+                v.SetClip(&c)?;
+            }
+            // The line is one dot, as large as the window; the shadow of a corner turned to each of them.
+            self.dot.SetTransform2(&Matrix3x2 { M11: w, M12: 0.0, M21: 0.0, M22: h, M31: 0.0, M32: 0.0 })?;
+            for (strong, light) in self.strong.iter().zip(LIGHT) {
+                // Only a dark one has the line.
+                strong.SetOpacity2(if self.awake.get() { 1.0 } else { ASLEEP } * if self.lined.get().is_some() { 1.0 } else { light })?;
+            }
+            let k = (round - LAPS).max(0.0) / SHADE as f32;
+            for (i, c) in self.corners.iter().enumerate() {
+                let (right, low) = (i % 2 == 1, i > 1);
+                c.SetTransform2(&Matrix3x2 { M11: if right { -k } else { k }, M12: 0.0, M21: 0.0, M22: if low { -k } else { k }, M31: if right { w - LAPS } else { LAPS }, M32: if low { h - LAPS } else { LAPS } })?;
+            }
+            Ok(())
+        }
+    }
 }
 
 fn at_least_one((w, h): (u32, u32)) -> (u32, u32) {
@@ -140,31 +270,81 @@ fn at_least_one((w, h): (u32, u32)) -> (u32, u32) {
 impl Surface {
     /// The window must have no surface of Windows' own (`WS_EX_NOREDIRECTIONBITMAP`).
     pub fn on(dev: &Device, hwnd: HWND, width: u32, height: u32, buffers: u32) -> Result<Self> {
-        Self::make(dev, hwnd, width, height, buffers, false)
+        Self::make(dev, hwnd, width, height, buffers, Kind::Bare)
+    }
+
+    /// For a window with a frame: the same, with round corners and the room for a line at its edge. Its size is the
+    /// window's.
+    pub fn window(dev: &Device, hwnd: HWND, width: u32, height: u32) -> Result<Self> {
+        Self::make(dev, hwnd, width, height, 2, Kind::Window)
+    }
+
+    /// The hairline round the window, red lowest, or none.
+    pub fn rim(&self, color: Option<u32>) {
+        let Some(f) = &self.frame else { return };
+        if f.lined.get() == color {
+            if f.bare.get() != f.stands_bare(self.chains.borrow().size) {
+                let _ = self.fit();
+            }
+            return;
+        }
+        let put = || {
+            let line = color.map(|c| {
+                let chain = self.dev.create_swap_chain(1, 1, 2)?;
+                chain.fill(&[(c >> 16) as u8, (c >> 8) as u8, c as u8, 255])?;
+                chain.content()
+            });
+            // SAFETY: our own visual.
+            unsafe { f.dot.SetContent(line.transpose()?.as_ref())? };
+            f.lined.set(color);
+            self.fit()
+        };
+        let _: Result<()> = put();
+    }
+
+    /// Tells the corners whether the window is the active one.
+    pub fn awake(&self, on: bool) {
+        if let Some(f) = self.frame.as_ref().filter(|f| f.awake.replace(on) != on) {
+            let _ = f.fit(&self.composition, &self.visual, self.chains.borrow().size);
+            // SAFETY: shows what was just set.
+            let _ = unsafe { self.composition.Commit() };
+        }
+    }
+
+    /// Fits the corners to how the window stands now.
+    pub fn fit(&self) -> Result<()> {
+        let Some(f) = &self.frame else { return Ok(()) };
+        f.fit(&self.composition, &self.visual, self.chains.borrow().size)?;
+        // SAFETY: shows what was just set.
+        unsafe { self.composition.Commit() }
     }
 
     /// A mostly stationary desktop can live on one composition surface per screen.
     pub fn desktop(dev: &Device, hwnd: HWND, width: u32, height: u32) -> Result<Self> {
-        Self::make(dev, hwnd, width, height, 2, true)
+        Self::make(dev, hwnd, width, height, 2, Kind::Desktop)
     }
 
-    fn make(dev: &Device, hwnd: HWND, width: u32, height: u32, buffers: u32, desktop: bool) -> Result<Self> {
+    fn make(dev: &Device, hwnd: HWND, width: u32, height: u32, buffers: u32, kind: Kind) -> Result<Self> {
         let size = at_least_one((width, height));
-        let group = desktop.then(|| Group::of(dev)).transpose()?;
+        let group = (kind == Kind::Desktop).then(|| Group::of(dev)).transpose()?;
         let composition = match &group {
             Some(g) => g.composition.clone(),
             None => dev.create_composition_device()?,
         };
         // SAFETY: made for a window of this thread; all of it lives as long as the surface.
-        let (target, visual) = unsafe {
+        let (target, visual, frame) = unsafe {
             let target = dev.check(composition.CreateTargetForHwnd(hwnd, true))?;
             let visual = dev.check(composition.CreateVisual())?;
-            dev.check(target.SetRoot(&visual))?;
-            (target, visual)
+            let frame = (kind == Kind::Window).then(|| Frame::new(dev, &composition, hwnd, &visual)).transpose()?;
+            dev.check(target.SetRoot(frame.as_ref().map_or(&visual, |f| &f.root)))?;
+            (target, visual, frame)
         };
+        if let Some(f) = &frame {
+            dev.check(f.fit(&composition, &visual, size))?;
+        }
         let chains = RefCell::new(Chains { size, full: None, from: 0, desktop: None, shared: None, strip: None, narrowed: false, settled: None });
-        let surface = Self { dev: dev.clone(), composition, group, _target: target, visual, buffers, chains };
-        if desktop {
+        let surface = Self { dev: dev.clone(), composition, group, _target: target, visual, buffers, chains, frame };
+        if kind == Kind::Desktop {
             return Ok(surface);
         }
         let full = dev.create_swap_chain(size.0, size.1, buffers)?;
@@ -203,6 +383,11 @@ impl Surface {
             full.resize(size.0, size.1)?;
         }
         (c.size, c.strip, c.desktop) = (size, None, None);
+        if let Some(f) = &self.frame {
+            f.fit(&self.composition, &self.visual, size)?;
+            // SAFETY: shows what was just set.
+            unsafe { self.composition.Commit()? };
+        }
         Ok(())
     }
 
@@ -386,6 +571,12 @@ impl Surface {
         c.settled.or(c.strip.as_ref().filter(|_| c.narrowed).map(|s| s.top))
     }
 
+    /// What it holds on the card, for `MENISCUS_HEAPS`.
+    pub fn holds(&self) -> String {
+        let c = self.chains.borrow();
+        format!("{}x{} full {} from {} strip {} settled {:?} desktop {} shared {}", c.size.0, c.size.1, c.full.is_some(), c.from, c.strip.is_some(), c.settled, c.desktop.is_some(), c.shared.is_some())
+    }
+
     /// Whether it shows no more than boxes: see [`Board::settle`](crate::glass::Board::settle).
     pub fn settled(&self) -> bool {
         self.chains.borrow().settled.is_some()
@@ -528,6 +719,77 @@ mod tests {
         })
         .unwrap();
         (desc.Width, desc.Height)
+    }
+
+    /// Shows a window of its own for a moment, over a plain one: in its corners the shadow goes on without a step,
+    /// whatever the window looks like.
+    #[test]
+    #[ignore = "shows a window"]
+    fn round_corners_as_they_look() {
+        use windows::Win32::Graphics::Dwm::*;
+        use windows::Win32::Graphics::Gdi::*;
+        use windows::Win32::UI::Controls::MARGINS;
+        const SIZE: (i32, i32) = (960, 660);
+        // SAFETY: windows of this thread; the picture's buffer is as large as told.
+        unsafe {
+            let run = |ms: u64| {
+                let end = std::time::Instant::now() + std::time::Duration::from_millis(ms);
+                while std::time::Instant::now() < end {
+                    let mut m = MSG::default();
+                    while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+                        DispatchMessageW(&m);
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            };
+            let dev = Device::new().unwrap();
+            let paper = CreateWindowExW(WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("STATIC"), None, WS_POPUP, 100, 100, SIZE.0, SIZE.1, None, None, None, None).unwrap();
+            let _ = ShowWindow(paper, SW_SHOWNOACTIVATE);
+            use windows::Win32::Foundation as F;
+            unsafe extern "system" fn frameless(h: HWND, m: u32, w: F::WPARAM, l: F::LPARAM) -> F::LRESULT {
+                // SAFETY: passes the message of this window on.
+                if m == WM_NCCALCSIZE { F::LRESULT(0) } else { unsafe { DefWindowProcW(h, m, w, l) } }
+            }
+            let class = WNDCLASSW { lpfnWndProc: Some(frameless), lpszClassName: w!("MeniscusCorners"), ..Default::default() };
+            RegisterClassW(&class);
+            let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP | WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, w!("MeniscusCorners"), None, WS_OVERLAPPEDWINDOW, 180, 160, 800, 500, None, None, None, None).unwrap();
+            let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cyTopHeight: 1, ..Default::default() });
+            let (off, none) = (DWMWCP_DONOTROUND, DWMWA_COLOR_NONE);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, (&raw const off).cast(), 4);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, (&raw const none).cast(), 4);
+            let s = Surface::window(&dev, hwnd, 800, 500).unwrap();
+            s.rim(Some(0x004E_4A4A));
+            s.lay(&all_of(&picture(&dev, 800, 500), (800, 500))).unwrap();
+            let _ = SetLayeredWindowAttributes(hwnd, Default::default(), 255, LWA_ALPHA);
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let screen = GetDC(None);
+            let (dc, bmp) = (CreateCompatibleDC(Some(screen)), CreateCompatibleBitmap(screen, SIZE.0, SIZE.1));
+            SelectObject(dc, bmp.into());
+            for (dark, active) in [(true, true), (true, false), (false, true), (false, false)] {
+                let on = i32::from(dark);
+                let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, (&raw const on).cast(), 4);
+                s.rim(dark.then_some(0x004E_4A4A));
+                // The shadow of an active window, without making it one.
+                SendMessageW(hwnd, WM_NCACTIVATE, Some(F::WPARAM(usize::from(active))), Some(F::LPARAM(-1)));
+                s.awake(active);
+                run(900);
+                BitBlt(dc, 0, 0, SIZE.0, SIZE.1, Some(screen), 100, 100, SRCCOPY).unwrap();
+                let mut info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: SIZE.0, biHeight: -SIZE.1, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
+                let mut px = vec![0u8; (SIZE.0 * SIZE.1 * 4) as usize];
+                GetDIBits(dc, bmp, 0, SIZE.1 as u32, Some(px.as_mut_ptr().cast()), &mut info, DIB_RGB_COLORS);
+                std::fs::write(std::env::temp_dir().join(format!("meniscus-corners-{on}{}.bgra", i32::from(active))), &px).unwrap();
+                // From the paper into the window, a few pixels beside each of its corners.
+                let at = |x: i32, y: i32| i32::from(px[((y * SIZE.0 + x) * 4) as usize]);
+                for (x, y, dx, dy) in [(80, 60, 1, 1), (879, 60, -1, 1), (80, 559, 1, -1), (879, 559, -1, -1)] {
+                    for far in [3, 5, 7] {
+                        let (across, down) = (|i: i32| at(x + dx * i, y + dy * far), |i: i32| at(x + dx * far, y + dy * i));
+                        let steps = (0..3).map(|i| (across(i) - across(i + 1)).abs().max((down(i) - down(i + 1)).abs())).max();
+                        assert!(steps < Some(9), "{steps:?} at {x} {y}, {far} in, dark {dark}, active {active}");
+                    }
+                }
+            }
+            let _ = (DeleteDC(dc), DeleteObject(bmp.into()), ReleaseDC(None, screen), DestroyWindow(hwnd), DestroyWindow(paper));
+        }
     }
 
     #[test]

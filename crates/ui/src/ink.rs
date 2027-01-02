@@ -48,12 +48,14 @@ pub struct Ink {
     pub fill: Rgba,
     /// The track a level or a choice runs in: a shade into the glass, where a fill stands on it.
     pub groove: Rgba,
-    /// The fine bright rim of a plate on light glass.
+    /// The light that a piece of glass on glass catches at its rim.
     pub edge: Rgba,
     /// What is chosen, and what the pointer is on.
     pub pick: Rgba,
     pub hover: Rgba,
-    /// The thumb of a segmented control.
+    /// The plate behind the row of a list that the pointer is on.
+    pub plate: Rgba,
+    /// What is chosen of a few, in the track of them all.
     pub thumb: Rgba,
     pub accent: Rgba,
     /// The accent for small words: deeper in the light, where the bright one does not read.
@@ -110,15 +112,62 @@ impl Ink {
         Self::grouped(dark).tinted()
     }
 
+    /// In the light, on glass over something dark: white words, and what is on is white.
+    fn over() -> Self {
+        let dark = Self::of(true);
+        Self { tone: Tone::Over(Tone::OVER), card: white(0.14), fill: white(0.2), groove: black(0.16), edge: white(0.55), lit: WHITE, on_lit: Self::of(false).accent, second: white(0.74), third: white(0.5), ..dark }
+    }
+
+    /// The colours in the light from over something bright, 0, to over something dark, 1.
+    pub(crate) fn between(t: f32) -> Self {
+        if t <= 0.0 {
+            return Self::of(false);
+        }
+        let (a, b) = (Self::of(false), Self::over());
+        if t >= 1.0 {
+            return b;
+        }
+        Self {
+            dark: t > 0.5,
+            tone: Tone::Over((f32::from(Tone::OVER) * t) as u8),
+            text: mixed(a.text, b.text, t),
+            second: mixed(a.second, b.second, t),
+            third: mixed(a.third, b.third, t),
+            line: mixed(a.line, b.line, t),
+            card: mixed(a.card, b.card, t),
+            fill: mixed(a.fill, b.fill, t),
+            groove: mixed(a.groove, b.groove, t),
+            edge: mixed(a.edge, b.edge, t),
+            pick: mixed(a.pick, b.pick, t),
+            hover: mixed(a.hover, b.hover, t),
+            plate: mixed(a.plate, b.plate, t),
+            thumb: mixed(a.thumb, b.thumb, t),
+            accent: mixed(a.accent, b.accent, t),
+            link: mixed(a.link, b.link, t),
+            green: mixed(a.green, b.green, t),
+            red: mixed(a.red, b.red, t),
+            lit: mixed(a.lit, b.lit, t),
+            on_lit: mixed(a.on_lit, b.on_lit, t),
+            warn: mixed(a.warn, b.warn, t),
+            warm: mixed(a.warm, b.warm, t),
+            yellow: mixed(a.yellow, b.yellow, t),
+            pink: mixed(a.pink, b.pink, t),
+            page: mixed(a.page, b.page, t),
+            side: mixed(a.side, b.side, t),
+            well: mixed(a.well, b.well, t),
+            track: mixed(a.track, b.track, t),
+        }
+    }
+
     fn tinted(self) -> Self {
         let (_, dark, light) = ACCENTS[ACCENT.load(Relaxed)];
         let accent = if self.dark { dark } else { light };
         let link = match self.tone {
-            Tone::Dark => accent,
+            Tone::Dark | Tone::Over(_) => accent,
             Tone::Page => deepened(accent),
         };
         let (warn, warm) = match self.tone {
-            Tone::Dark => (mixed(self.red, WHITE, 0.4), faded(self.red, 0.16)),
+            Tone::Dark | Tone::Over(_) => (mixed(self.red, WHITE, 0.4), faded(self.red, 0.16)),
             // Apple's red for small words on white.
             Tone::Page => (rgb(215, 0, 21), faded(self.red, 0.16)),
         };
@@ -134,13 +183,14 @@ impl Ink {
                 second: rgba(235, 235, 245, 0.68),
                 third: rgba(235, 235, 245, 0.4),
                 line: white(0.15),
-                card: white(0.08),
-                fill: white(0.11),
-                groove: white(0.11),
-                edge: white(0.0),
+                card: white(0.09),
+                fill: white(0.14),
+                groove: white(0.1),
+                edge: white(0.36),
                 pick: white(0.16),
                 hover: white(0.07),
-                thumb: black(0.3),
+                plate: white(0.1),
+                thumb: white(0.15),
                 accent: rgb(0, 145, 255),
                 link: rgb(0, 145, 255),
                 green: rgb(48, 209, 88),
@@ -161,16 +211,18 @@ impl Ink {
                 dark,
                 tone: Tone::Page,
                 text: rgb(0, 0, 0),
-                second: rgba(30, 30, 36, 0.72),
-                third: rgba(40, 40, 46, 0.46),
+                second: rgba(30, 30, 36, 0.8),
+                third: rgba(40, 40, 46, 0.56),
                 line: black(0.15),
-                card: white(0.34),
-                fill: black(0.06),
-                groove: black(0.07),
-                edge: white(0.0),
+                card: white(0.36),
+                fill: white(0.42),
+                groove: black(0.09),
+                edge: white(0.95),
                 pick: black(0.09),
                 hover: black(0.07),
-                thumb: WHITE,
+                plate: black(0.105),
+                // Glass is never as light as a page: white stands out from it, a shade of grey is lost in what is behind.
+                thumb: white(0.72),
                 accent: rgb(0, 136, 255),
                 link: rgb(0, 136, 255),
                 green: rgb(52, 199, 89),
@@ -201,7 +253,8 @@ impl Ink {
                 groove: rgba(118, 118, 128, 0.24),
                 pick: rgba(118, 118, 128, 0.22),
                 hover: white(0.055),
-                thumb: rgb(88, 88, 93),
+                thumb: white(0.17),
+                edge: white(0.16),
                 track: white(0.15),
                 ..on_glass
             }
@@ -217,7 +270,8 @@ impl Ink {
                 edge: white(0.0),
                 pick: rgba(116, 116, 128, 0.12),
                 hover: black(0.035),
-                thumb: WHITE,
+                plate: rgba(10, 12, 18, 0.07),
+                thumb: black(0.1),
                 track: black(0.1),
                 ..on_glass
             }

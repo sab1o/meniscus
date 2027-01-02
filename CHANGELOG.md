@@ -1,5 +1,56 @@
 # Changes
 
+## [1.2.0](https://github.com/sab1o/meniscus/releases/tag/v1.2.0), 1 January 2027
+
+An installed Meniscus updates to it by itself.
+
+- New glass everywhere: clearer, with a softer frost, a rounder edge and colors that split in a droplet you hold
+- Settings > Appearance has the glass and the motion to choose: Regular, Clear or Tinted, frost, refraction, dispersion, bezel and tint, and Snappy, Smooth or Bouncy
+- New menus, switches, sliders and segmented controls. One plate glides from row to row, and the droplet bends the words below it
+- A glass sidebar in Settings, Files and Task Manager that folds into its button
+- Pages blur and fade out where they scroll under the top or the bottom
+- Settings are sorted anew into 16 clear pages, with plainer names. Everything is still found by its old name
+- The Control Center is rebuilt: Wi-Fi, Bluetooth and Focus are wide glass buttons that say what they are connected to and open into their list, and the sliders are thick and clear
+- Every card, field and button on glass catches the light at its edge, and behind panels and notifications there is soft color instead of a sharp picture, so that words are easy to read
+- The card of what plays takes its colors from the cover, and one track melts into the next
+- The edges of the glass light up around the pointer
+- The volume pop-up is one thick glass slider, as in the Control Center
+- The sidebars of Settings, Files and Task Manager take their colors from the wallpaper. Settings > Appearance switches that off
+- Task Manager looks new: a calm sidebar, a wide search field, large graphs with Windows' own share dashed, clear figures, and a button that holds the readings
+- The Start menu and Control Center morph cleanly out of their dock buttons and back, and the Start footer buttons use the liquid glass droplet
+- The dock can also sit along the top edge of the screen
+- Opening and scrolling the language dropdown is smooth from the first frame, and closing dropdowns follow scrolled buttons cleanly
+- The buttons of what plays are drops of glass that stretch as you hold them
+- Pictures on the desktop show what is in them
+- Settings > Dock shows your own dock, with your wallpaper, your apps and the time, as it will look
+- The start menu, sidebars, search fields and the buttons for screenshots pour into one another instead of jumping
+- A dock that hides does so after just the time that is set
+- Glass and its words take their lightness from what is behind them, in light mode too: white on something dark, black on something light
+- Files has a place for the files you opened last
+- Closing windows from the preview over the dock leaves it open, and the next cross comes to your pointer
+- The dock hides under a picture or a film of Meniscus that fills the screen
+- Videos on the desktop show a picture of themselves as well
+- The corners of windows are round like their sidebar, with one soft shadow
+- A screenshot you delete is drawn into the bin
+- The glass over a photo goes by the photo, and the player's is always dark
+- The Start sign is white in the light as well
+- Menus and questions blur the page behind them more, so that their words are easy to read
+- The list of languages is short: search it by a language's own or its English name, with the one in use in view
+- The cross of a search field parts from it like a drop, and nothing jumps at the end
+- A graph in Task Manager bends into the next one
+- The clock in the corner is larger and clearer, and its signs are stronger
+- The dock's glass is right at once when it moves to another edge of the screen
+
+`Meniscus-Setup.exe`: 4,977,152 bytes, SHA-256 `74011eac302b79a2bf4f2970184133f35ea5a16b4a12493597b0123ee0011ed7`
+
+## [1.1.5](https://github.com/sab1o/meniscus/releases/tag/v1.1.5), 1 January 2027
+
+An installed Meniscus updates to it by itself.
+
+- The dock's glass keeps up with a window that is dragged, closed or put away, and no longer stays dark for a second or two after it
+
+`Meniscus-Setup.exe`: 4,823,040 bytes, SHA-256 `ca09c038ba06abcece29fb960b3d255af41d3d73ecf140d0afe6224caf73671d`
+
 ## [1.1.4](https://github.com/sab1o/meniscus/releases/tag/v1.1.4), 30 December 2026
 
 An installed Meniscus updates to it by itself.

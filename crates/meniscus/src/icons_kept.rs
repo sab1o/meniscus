@@ -9,6 +9,7 @@ use shelldata::Image;
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::thread::JoinHandle;
 
 /// When the file and the program behind it were written last: a new version may have a new icon.
@@ -32,7 +33,51 @@ static AHEAD: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 fn stamp(path: &str, program: &str) -> Stamp {
     use std::os::windows::fs::MetadataExt;
     let of = |p: &str| if p.is_empty() { 0 } else { std::fs::metadata(p).map_or(0, |m| m.last_write_time()) };
-    (of(path), of(program))
+    // A number of its own for what shows itself: of those an icon may be kept from an earlier version.
+    (of(path), if shows(path) { 1 } else { of(program) })
+}
+
+/// A file with a picture in it, which is its icon.
+fn shows(path: &str) -> bool {
+    std::path::Path::new(path).extension().map(|e| e.to_string_lossy().to_lowercase()).is_some_and(|e| crate::viewer::known(&e) || crate::player::known(&e))
+}
+
+static READS: AtomicBool = AtomicBool::new(cfg!(test));
+
+/// This is a process that reads for the shell and ends.
+pub fn reads() {
+    READS.store(true, Relaxed);
+}
+
+/// What is in a picture, with round corners, in the middle of a square. Windows brings a lot with it to read one, so
+/// for the shell a process of its own does that.
+fn seen(path: &str) -> Option<Image> {
+    if !READS.load(Relaxed) {
+        let told = read(&art::apart(&format!("picture:{path}"))?)?;
+        return told.get(path)?.icon.image();
+    }
+    framed(&shelldata::icons::thumb_for_path(path, ICON_PX)?)
+}
+
+fn framed(from: &Image) -> Option<Image> {
+    let side = ICON_PX as usize;
+    let (w, h) = (from.width as usize, from.height as usize);
+    if w == 0 || h == 0 || w > side || h > side {
+        return None;
+    }
+    let (left, top) = ((side - w) / 2, (side - h) / 2);
+    let round = (side as f32 * 0.07).min(w.min(h) as f32 / 2.0);
+    let mut bgra = vec![0; side * side * 4];
+    for y in 0..h {
+        for x in 0..w {
+            let past = |at: usize, long: usize| ((at as f32 + 0.5 - long as f32 / 2.0).abs() - (long as f32 / 2.0 - round)).max(0.0);
+            let there = (round + 0.5 - past(x, w).hypot(past(y, h))).clamp(0.0, 1.0);
+            let (px, to) = (&from.bgra[(y * w + x) * 4..][..4], ((top + y) * side + left + x) * 4);
+            bgra[to..to + 3].copy_from_slice(&px[..3]);
+            bgra[to + 3] = (f32::from(px[3]) * there).round() as u8;
+        }
+    }
+    Some(Image { width: side as u32, height: side as u32, bgra })
 }
 
 /// The icon of `path`, which starts `program` where that is known.
@@ -54,7 +99,7 @@ pub fn icon(path: &str, program: &str) -> Option<Image> {
         kept()
     })
     .or_else(|| {
-        let image = read()?;
+        let image = shows(path).then(|| seen(path)).flatten().or_else(read)?;
         let kept = Kept { stamp, icon: Packed::of(&image)? };
         if let Ok(mut all) = KEPT.lock() {
             let map = all.get_or_insert_default();
@@ -164,6 +209,15 @@ fn read(mut from: &[u8]) -> Option<HashMap<String, Kept>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_keeps_its_shape_and_has_round_corners() {
+        assert!(shows(r"C:\a\B.PNG") && !shows(r"C:\a\b.txt") && !shows(r"C:\png"));
+        let one = framed(&Image { width: 128, height: 64, bgra: [1, 2, 3, 255].repeat(128 * 64) }).unwrap();
+        let at = |x: usize, y: usize| one.bgra[(y * 128 + x) * 4 + 3];
+        assert_eq!((one.width, one.height), (128, 128));
+        assert_eq!((at(64, 31), at(0, 32), at(64, 32), at(0, 64), at(127, 95), at(64, 96)), (0, 0, 255, 255, 0, 0));
+    }
 
     #[test]
     fn icons_survive_the_way_to_the_shell() {

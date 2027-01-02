@@ -70,25 +70,29 @@ const LABEL: f32 = 26.0 + LINE;
 #[derive(Clone, Copy)]
 pub struct Grid {
     pub px: f32,
+    /// Where its first column begins.
+    x: f32,
     w: f32,
     h: f32,
+    y: f32,
     rows: i32,
     cols: i32,
 }
 
 impl Grid {
-    pub fn new(size: usize, wide: f32, floor: f32) -> Self {
+    /// From one place across the screen to another, and down from `top` to `floor`.
+    pub fn new(size: usize, (from, to): (f32, f32), (top, floor): (f32, f32)) -> Self {
         let px = [36.0, 54.0, 88.0][size.min(2)];
         let (w, h) = (px + 44.0, px + 42.0);
-        Self { px, w, h, rows: (((floor - EDGE) / h) as i32).max(1), cols: (((wide - 2.0 * EDGE) / w) as i32).max(1) }
+        Self { px, x: from + EDGE, w, h, y: top + EDGE, rows: (((floor - top - EDGE) / h) as i32).max(1), cols: (((to - from - 2.0 * EDGE) / w) as i32).max(1) }
     }
 
     pub fn rect(&self, (col, row): (i32, i32)) -> Rect {
-        Rect::new(EDGE + self.w * col as f32, EDGE + self.h * row as f32, self.w, self.h)
+        Rect::new(self.x + self.w * col as f32, self.y + self.h * row as f32, self.w, self.h)
     }
 
     pub fn nearest(&self, p: Point) -> (i32, i32) {
-        ((((p.x - EDGE) / self.w) as i32).clamp(0, self.cols - 1), (((p.y - EDGE) / self.h) as i32).clamp(0, self.rows - 1))
+        ((((p.x - self.x) / self.w) as i32).clamp(0, self.cols - 1), (((p.y - self.y) / self.h) as i32).clamp(0, self.rows - 1))
     }
 
     /// The free cell closest to `want`.
@@ -521,7 +525,7 @@ mod tests {
 
     #[test]
     fn nothing_lies_on_anything_else() {
-        let g = Grid::new(1, 1920.0, 990.0);
+        let g = Grid::new(1, (0.0, 1920.0), (0.0, 990.0));
         let mut taken = HashSet::new();
         for _ in 0..(g.rows * g.cols) {
             assert!(taken.insert(g.free((3, 2), &taken)));
@@ -530,7 +534,7 @@ mod tests {
 
     #[test]
     fn inserting_shifts_neighbours_but_never_the_locked_bin() {
-        let g = Grid::new(1, 1920.0, 990.0);
+        let g = Grid::new(1, (0.0, 1920.0), (0.0, 990.0));
         let mut items: Vec<_> = (0..6).map(|i| ((0, i), i == 1, i == 0)).collect();
         assert_eq!(g.insert(&items, (0, 1), (0, 4)), [(0,0), (0,4), (0,1), (0,2), (0,3), (0,5)]);
         items[1].1 = false;
@@ -542,7 +546,7 @@ mod tests {
 
     #[test]
     fn all_small_group_drops_are_collision_free() {
-        let g = Grid { w: 1.0, h: 1.0, px: 1.0, rows: 4, cols: 2 };
+        let g = Grid { x: 0.0, y: EDGE, w: 1.0, h: 1.0, px: 1.0, rows: 4, cols: 2 };
         let cell = |i| (i / 4, i % 4);
         for mask in 1..128 {
             let mut items = vec![(cell(0), false, true)];
@@ -558,7 +562,7 @@ mod tests {
 
     #[test]
     fn a_point_finds_its_cell() {
-        let g = Grid::new(1, 1920.0, 990.0);
+        let g = Grid::new(1, (0.0, 1920.0), (0.0, 990.0));
         assert_eq!(g.nearest(g.rect((4, 5)).center()), (4, 5));
         assert_eq!(g.nearest(point(-50.0, 9000.0)), (0, g.rows - 1));
     }

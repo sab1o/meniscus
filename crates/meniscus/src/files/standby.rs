@@ -191,7 +191,7 @@ fn make(hwnd: HWND, dev: Device, forced: Option<bool>) -> Result<Made> {
     let scale = crate::float::monitor().1;
     let (w, h) = ((1080.0 * scale) as i32, (690.0 * scale) as i32);
     let dark = forced.unwrap_or_else(style::dark);
-    let surface = Surface::on(&dev, hwnd, w as u32, h as u32, 2)?;
+    let surface = Surface::window(&dev, hwnd, w as u32, h as u32)?;
     crate::heaps::report("ready: buffers");
     // Drawn once and not shown: shaders, letters and the usual pictures are made by it.
     let ahead = folder::ahead(folder::HOME);

@@ -61,6 +61,8 @@ pub struct Page {
     pub ui: Ui,
     pub cards: Vec<Card>,
     pub under: Option<Canvas>,
+    /// Which picture of the screen that is.
+    pub shot: u64,
     /// Where the cards stand now, for the window's outline.
     pub stand: Vec<Rect>,
 }
@@ -72,7 +74,7 @@ pub struct Faces {
 
 impl Page {
     pub fn new(ui: Ui) -> Self {
-        Self { ui, cards: Vec::new(), under: None, stand: Vec::new() }
+        Self { ui, cards: Vec::new(), under: None, shot: 0, stand: Vec::new() }
     }
 
     pub fn add(&mut self, note: Note, rich: Rich, faces: Faces, stays: Option<Duration>) {
@@ -126,9 +128,14 @@ impl Page {
     /// One frame. True while another one is needed.
     pub fn frame(&mut self, dt: f32) -> Result<(bool, Vec<Do>)> {
         self.ui.advance(dt);
+        let whole = self.ui.board.bounds();
+        // All the cards go by what the first one stands over.
+        if let (Some(under), Some(card)) = (&self.under, self.cards.first()) {
+            self.ui.look(under, self.shot, [id("cards")]);
+            self.ui.stand(id("cards"), Rect::new(LEFT, whole.bottom() - EDGE - card.high, WIDE, card.high));
+        }
         self.ui.begin();
         let ui = &self.ui;
-        let whole = ui.board.bounds();
         let now = Instant::now();
         let mut act = Vec::new();
         let mut floor = whole.bottom() - EDGE;
@@ -182,7 +189,7 @@ impl Page {
             let r = Rect::around(full.center(), full.w * size, full.h * size);
             // The window ends there, so that clicks beside a card reach what lies below: its shadow has to fit.
             self.stand.push(r.grown(EDGE));
-            let pane = Pane { look: Recipe { shadow: 0.0, ..Recipe::panel(ui.tone()) }, opacity: seen, ..Pane::new(r, CORNER.min(r.shorter() / 2.0), ui.tone()) };
+            let pane = Pane { look: Recipe { shadow: 0.0, ..Recipe::sheet(ui.tone()) }, opacity: seen, ..Pane::new(r, CORNER.min(r.shorter() / 2.0), ui.tone()) };
             let _ = match &self.under {
                 Some(u) => ui.board.pane(&pane.over(u)),
                 None => ui.board.pane(&pane),

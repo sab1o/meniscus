@@ -269,7 +269,10 @@ impl Files {
             return match i {
                 0..=2 => self.wish.as_ref().unwrap().controls_at[i],
                 3 | 4 => Rect::new(self.full_area().x + PAD + (i - 3) as f32 * 44.0, ROW, 44.0, 44.0),
-                5 => crumbs_at(self.ui.board.bounds().w),
+                5 => {
+                    let (r, left) = (crumbs_at(self.ui.board.bounds().w), self.side_end());
+                    Rect { x: r.x - SIDE + left, w: r.w + SIDE - left, ..r }
+                }
                 _ => self.wish.as_ref().unwrap().kind_at,
             };
         }
@@ -629,13 +632,14 @@ impl Files {
             w.focus = None;
         }
         let (b, added, arrow) = (self.ui.board.bounds(), self.added(), self.arrow());
-        let whole = Rect::new(SIDE, b.h - BAR - added, b.w - SIDE, BAR + added);
+        let left = self.side_end();
+        let whole = Rect::new(left, b.h - BAR - added, b.w - left, BAR + added);
         self.ui.paint.plate(whole, 0.0, self.ui.ink.page);
         self.ui.paint.hairline(whole.x, whole.right(), whole.y, self.ui.ink.line);
         self.draw_added(whole.y);
         let Some(w) = &mut self.wish else { return };
         let ui = &self.ui;
-        let r = Rect::new(SIDE, b.h - BAR, b.w - SIDE, BAR);
+        let r = Rect::new(left, b.h - BAR, b.w - left, BAR);
         let high = 44.0;
         let y = r.y + (BAR - high) / 2.0;
         let [none, cancel, ok] = w.ask.labels();

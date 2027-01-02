@@ -61,8 +61,10 @@ pub struct Paint {
     sizes: RefCell<HashMap<(u64, u32, Weight, Option<u32>), f32>>,
     /// Lights, by colour.
     glows: RefCell<HashMap<[u32; 3], ID2D1RadialGradientBrush>>,
+    /// Where the pointer lights the glass that is drawn on now, and how much. See [`crate::Ui::light`].
+    pub(crate) lamp: Cell<Option<(Point, f32)>>,
     /// Vertical gradients, by top and bottom colour.
-    gradients: RefCell<HashMap<([u32; 4], [u32; 4]), ID2D1LinearGradientBrush>>,
+    gradients: RefCell<HashMap<Vec<u32>, ID2D1LinearGradientBrush>>,
     stamps: Stamps,
     /// The font of `block`.
     mono: std::cell::OnceCell<HSTRING>,
@@ -197,6 +199,9 @@ pub fn warm() {
     };
 }
 
+/// How far the pointer's light goes along the edges, and how bright it is at most.
+const LAMP: (f32, f32) = (120.0, 0.85);
+
 impl Paint {
     /// Lays out a piece of a line. `wide`: where it breaks; None: nowhere.
     pub fn block(&self, s: &[u16], size: f32, wide: Option<f32>) -> Option<Block> {
@@ -225,6 +230,7 @@ impl Paint {
     /// A new frame begins.
     pub(crate) fn turn(&self) {
         self.frame.set(self.frame.get() + 1);
+        self.lamp.set(None);
         self.plays.set(false);
         self.stamps.make(&self.ctx, self.frame.get());
     }
@@ -269,6 +275,7 @@ impl Paint {
                 frame: Cell::new(0),
                 sizes: RefCell::default(),
                 glows: RefCell::default(),
+                lamp: Cell::new(None),
                 gradients: RefCell::default(),
                 stamps: Stamps::default(),
                 mono: Default::default(),
@@ -308,6 +315,18 @@ impl Paint {
         }
     }
 
+    /// Draws as if all stood that much further right. No pane inside.
+    pub fn aside(&self, by: f32, draw: impl FnOnce()) {
+        // SAFETY: the way things are laid out is put back.
+        unsafe {
+            let mut was = Matrix3x2::default();
+            self.ctx.GetTransform(&mut was);
+            self.ctx.SetTransform(&(Matrix3x2 { M11: 1.0, M12: 0.0, M21: 0.0, M22: 1.0, M31: by, M32: 0.0 } * was));
+            draw();
+            self.ctx.SetTransform(&was);
+        }
+    }
+
     fn ink(&self, c: Rgba) -> &ID2D1SolidColorBrush {
         // SAFETY: our own brush; Direct2D takes its colour at each call.
         unsafe { self.brush.SetColor(&color(c)) };
@@ -318,18 +337,115 @@ impl Paint {
     pub fn tile(&self, r: Rect, radius: f32, c: Rgba, rim: Rgba) {
         let _part = render::meter::part("shapes");
         self.plate(r, radius, c);
-        if rim[3] <= 0.0 || r.w <= 1.0 || r.h <= 1.0 {
+        self.lit(r, rim, |brush, width| {
+            let inside = r.grown(-0.5 * width);
+            let round = (radius - 0.5 * width).clamp(0.0, inside.shorter() / 2.0);
+            // SAFETY: as in `plate`, with a brush of our own.
+            unsafe {
+                if radius * 3.0573 <= r.shorter()
+                    && let Ok(path) = self.plate_path(inside, round)
+                {
+                    self.ctx.DrawGeometry(&path, brush, width, None);
+                } else {
+                    self.ctx.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: corners(inside), radiusX: round, radiusY: round }, brush, width, None);
+                }
+            }
+        });
+        if rim[3] > 0.0 && r.shorter() > 2.0 {
+            self.glint(r, radius, rim);
+        }
+    }
+
+    /// The light on the edge of something in `r`, which `draw` goes along with a brush and a width.
+    fn lit(&self, r: Rect, rim: Rgba, draw: impl Fn(&ID2D1LinearGradientBrush, f32)) {
+        if rim[3] <= 0.0 || r.w <= 2.0 || r.h <= 2.0 {
             return;
         }
-        let inside = r.grown(-0.5);
-        if radius * 3.0573 <= r.shorter()
-            && let Ok(path) = self.plate_path(inside, radius - 0.5)
-        {
-            // SAFETY: as in `plate`.
-            unsafe { self.ctx.DrawGeometry(&path, self.ink(rim), 1.0, None) };
-        } else {
-            self.ring(inside, radius, 1.0, rim);
+        // The light comes from above: bright along the top, gone at the sides, and back once more where it leaves below.
+        let light = |by: f32| [rim[0], rim[1], rim[2], by];
+        let Some(brush) = self.along(&[(0.0, light(1.0)), (0.3, light(0.26)), (0.62, light(0.14)), (1.0, light(0.62))]) else { return };
+        let lean = (0.22 * r.h).min(0.3 * r.w);
+        // SAFETY: a brush of our own.
+        unsafe {
+            brush.SetStartPoint(Vector2 { X: r.center().x - lean, Y: r.y });
+            brush.SetEndPoint(Vector2 { X: r.center().x + lean, Y: r.bottom() });
+            // A fine line, and a soft one inside of it.
+            for (width, seen) in [(1.0, 1.0), (3.0, 0.2)] {
+                brush.SetOpacity(seen * rim[3]);
+                draw(&brush, width);
+            }
+            brush.SetOpacity(1.0);
         }
+    }
+
+    /// Where the pointer's light is, if it reaches what lies in `r`, and how much of it there is in that and on its edge.
+    fn lamp_on(&self, r: Rect, rim: Rgba) -> Option<(Point, Rgba, Rgba)> {
+        let (at, on) = self.lamp.get().filter(|_| rim[3] > 0.0)?;
+        let (dx, dy) = ((r.x - at.x).max(at.x - r.right()).max(0.0), (r.y - at.y).max(at.y - r.bottom()).max(0.0));
+        // White glass hardly shows a brighter edge: more of the light is in it.
+        let body = if rim[3] > 0.7 { 0.3 } else { 0.06 };
+        (dx.hypot(dy) < LAMP.0).then_some((at, [1.0, 1.0, 1.0, body * on], [1.0, 1.0, 1.0, LAMP.1 * on * (2.5 * rim[3]).min(1.0)]))
+    }
+
+    /// The edge of a tile near the pointer catches its light, the one of its neighbour too.
+    fn glint(&self, r: Rect, radius: f32, rim: Rgba) {
+        let Some((at, body, edge)) = self.lamp_on(r, rim) else { return };
+        self.glow_in(r, radius.min(r.shorter() / 2.0), at, LAMP.0, body);
+        let inside = r.grown(-0.6);
+        let round = (radius - 0.6).clamp(0.0, inside.shorter() / 2.0);
+        // SAFETY: as in `plate`, with a brush of our own.
+        self.glowing(at, LAMP.0, LAMP.0, edge, |brush| unsafe {
+            if radius * 3.0573 <= r.shorter()
+                && let Ok(path) = self.plate_path(inside, round)
+            {
+                self.ctx.DrawGeometry(&path, brush, 1.2, None);
+            } else {
+                self.ctx.DrawRoundedRectangle(&D2D1_ROUNDED_RECT { rect: corners(inside), radiusX: round, radiusY: round }, brush, 1.2, None);
+            }
+        });
+    }
+
+    /// A plate with a picture on it, drawn out to fill it.
+    pub fn pictured(&self, r: Rect, radius: f32, picture: &ID2D1Bitmap1, opacity: f32) {
+        let _part = render::meter::part("pictures");
+        if opacity <= 0.0 || r.w <= 0.0 || r.h <= 0.0 {
+            return;
+        }
+        // SAFETY: a brush of our own, drawn with between the caller's BeginDraw and EndDraw.
+        unsafe {
+            let size = picture.GetSize();
+            let how = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR };
+            let place = Matrix3x2 { M11: r.w / size.width.max(1.0), M12: 0.0, M21: 0.0, M22: r.h / size.height.max(1.0), M31: r.x, M32: r.y };
+            let Ok(brush) = self.ctx.CreateBitmapBrush(picture, Some(&how), Some(&D2D1_BRUSH_PROPERTIES { opacity, transform: place })) else { return };
+            if radius * 3.0573 <= r.shorter()
+                && let Ok(path) = self.plate_path(r, radius)
+            {
+                self.ctx.FillGeometry(&path, &brush, None);
+                return;
+            }
+            let radius = radius.min(r.shorter() / 2.0);
+            self.ctx.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: corners(r), radiusX: radius, radiusY: radius }, &brush);
+        }
+    }
+
+    /// A brush that goes through these colours, kept for the next time. Its ends are set by who uses it.
+    fn along(&self, stops: &[(f32, Rgba)]) -> Option<ID2D1LinearGradientBrush> {
+        let key: Vec<u32> = stops.iter().flat_map(|(at, c)| [*at, c[0], c[1], c[2], c[3]]).map(f32::to_bits).collect();
+        if let Some(known) = self.gradients.borrow().get(&key) {
+            return Some(known.clone());
+        }
+        let stops: Vec<_> = stops.iter().map(|(at, c)| D2D1_GRADIENT_STOP { position: *at, color: color(*c) }).collect();
+        // SAFETY: a brush of our own made from this context.
+        let brush = unsafe {
+            let stops = <&ID2D1RenderTarget>::from(&self.ctx).CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok()?;
+            self.ctx.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops).ok()?
+        };
+        let mut gradients = self.gradients.borrow_mut();
+        if gradients.len() >= 64 {
+            gradients.clear();
+        }
+        gradients.insert(key, brush.clone());
+        Some(brush)
     }
 
     /// Rounded by `radius` with continuous corners, or a capsule when they would meet.
@@ -397,6 +513,93 @@ impl Paint {
         }
     }
 
+    /// The same shape as [`Self::plate`] fills.
+    fn outline(&self, r: Rect, radius: f32) -> Result<ID2D1Geometry> {
+        if radius * 3.0573 <= r.shorter() {
+            return self.plate_path(r, radius)?.cast();
+        }
+        let radius = radius.min(r.shorter() / 2.0);
+        // SAFETY: a creation call.
+        unsafe { self.factory.CreateRoundedRectangleGeometry(&D2D1_ROUNDED_RECT { rect: corners(r), radiusX: radius, radiusY: radius })?.cast() }
+    }
+
+    /// A capsule and a drop at its right end, no higher, that hang together: `waist` is half as thick as they are at
+    /// their thinnest.
+    pub fn joined(&self, r: Rect, drop: Rect, waist: f32, c: Rgba, rim: Rgba) {
+        let _part = render::meter::part("shapes");
+        let path = |inside: f32| -> Result<ID2D1PathGeometry> {
+            let (big, small, y) = (r.h / 2.0, drop.h / 2.0, r.center().y);
+            let (a, b) = (r.right() - big, drop.center().x);
+            let far = (b - a).max(0.01);
+            // The hollow is part of a circle that touches both: where its middle is from that of the capsule's end.
+            let middle = |hollow: f32| {
+                let x = (far * far + (big + hollow).powi(2) - (small + hollow).powi(2)) / (2.0 * far);
+                (x, ((big + hollow).powi(2) - x * x).max(0.0).sqrt())
+            };
+            // The larger it is, the thicker they are between.
+            let waist = waist.clamp(0.2, small - 0.05);
+            let (mut low, mut high) = (((far - big - small) / 2.0).max(0.0), 400.0);
+            for _ in 0..24 {
+                let hollow = (low + high) / 2.0;
+                if middle(hollow).1 - hollow < waist { low = hollow } else { high = hollow }
+            }
+            let (x, up) = middle(low);
+            let (big, small, hollow) = (big - inside, small - inside, low + inside);
+            let (on, of) = (big / (big + hollow).max(0.01), small / (small + hollow).max(0.01));
+            let (dx, dy, bx, by) = (x * on, up * on, (x - far) * of, up * of);
+            let at = |x: f32, y: f32| Vector2 { X: x, Y: y };
+            let arc = |to: Vector2, size: f32, way: D2D1_SWEEP_DIRECTION, long: bool| D2D1_ARC_SEGMENT {
+                point: to,
+                size: D2D_SIZE_F { width: size, height: size },
+                rotationAngle: 0.0,
+                sweepDirection: way,
+                arcSize: if long { D2D1_ARC_SIZE_LARGE } else { D2D1_ARC_SIZE_SMALL },
+            };
+            let (cw, ccw) = (D2D1_SWEEP_DIRECTION_CLOCKWISE, D2D1_SWEEP_DIRECTION_COUNTER_CLOCKWISE);
+            let left = r.x + r.h / 2.0;
+            // SAFETY: a geometry of our own, closed before use.
+            unsafe {
+                let path = self.factory.CreatePathGeometry()?;
+                let sink = path.Open()?;
+                sink.BeginFigure(at(left, y - big), D2D1_FIGURE_BEGIN_FILLED);
+                sink.AddLine(at(a, y - big));
+                sink.AddArc(&arc(at(a + dx, y - dy), big, cw, false));
+                sink.AddArc(&arc(at(b + bx, y - by), hollow, ccw, false));
+                sink.AddArc(&arc(at(b + bx, y + by), small, cw, bx < 0.0));
+                sink.AddArc(&arc(at(a + dx, y + dy), hollow, ccw, false));
+                sink.AddArc(&arc(at(a, y + big), big, cw, false));
+                sink.AddLine(at(left, y + big));
+                sink.AddArc(&arc(at(left, y - big), big, cw, false));
+                sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+                sink.Close()?;
+                Ok(path)
+            }
+        };
+        // SAFETY: drawing calls between the caller's BeginDraw and EndDraw.
+        unsafe {
+            if let Ok(all) = path(0.0) {
+                self.ctx.FillGeometry(&all, self.ink(c), None);
+            }
+        }
+        self.lit(r.union(&drop), rim, |brush, width| {
+            if let Ok(edge) = path(0.5 * width) {
+                // SAFETY: as above.
+                unsafe { self.ctx.DrawGeometry(&edge, brush, width, None) };
+            }
+        });
+        // The pointer's light lies on it as on a tile, or it would go out while they hang together.
+        if let Some((at, body, edge)) = self.lamp_on(r.union(&drop), rim) {
+            if let Ok(all) = path(0.0) {
+                // SAFETY: as above.
+                self.glowing(at, LAMP.0, LAMP.0, body, |brush| unsafe { self.ctx.FillGeometry(&all, brush, None) });
+            }
+            if let Ok(all) = path(0.6) {
+                // SAFETY: as above.
+                self.glowing(at, LAMP.0, LAMP.0, edge, |brush| unsafe { self.ctx.DrawGeometry(&all, brush, 1.2, None) });
+            }
+        }
+    }
+
     pub fn disc(&self, at: Point, radius: f32, c: Rgba) {
         let _part = render::meter::part("shapes");
         // SAFETY: as above.
@@ -430,13 +633,44 @@ impl Paint {
         }
     }
 
-    /// A line through `points`, as from a round pen.
-    pub fn stroke(&self, points: &[Point], width: f32, c: Rgba) {
+    /// The same, of one colour at the top of `within` and another at its foot.
+    pub fn shape_fading(&self, points: &[Point], within: Rect, top: Rgba, foot: Rgba) {
         let _part = render::meter::part("shapes");
         let Some((first, rest)) = points.split_first() else { return };
-        if rest.is_empty() {
-            return self.disc(*first, width / 2.0, c);
+        let Some(brush) = self.along(&[(0.0, top), (1.0, foot)]) else { return self.shape(points, top) };
+        let at = |p: &Point| Vector2 { X: p.x, Y: p.y };
+        let rest: Vec<Vector2> = rest.iter().map(at).collect();
+        // SAFETY: as above.
+        unsafe {
+            brush.SetStartPoint(Vector2 { X: within.x, Y: within.y });
+            brush.SetEndPoint(Vector2 { X: within.x, Y: within.bottom() });
+            let Ok(path) = self.factory.CreatePathGeometry() else { return };
+            let Ok(sink) = path.Open() else { return };
+            sink.BeginFigure(at(first), D2D1_FIGURE_BEGIN_FILLED);
+            sink.AddLines(&rest);
+            sink.EndFigure(D2D1_FIGURE_END_CLOSED);
+            if sink.Close().is_ok() {
+                self.ctx.FillGeometry(&path, &brush, None);
+            }
         }
+    }
+
+    /// A line through `points`, as from a round pen.
+    pub fn stroke(&self, points: &[Point], width: f32, c: Rgba) {
+        match points {
+            [one] => self.disc(*one, width / 2.0, c),
+            _ => self.drawn(points, width, c, self.nibs.round()),
+        }
+    }
+
+    /// The same in dashes.
+    pub fn dashed(&self, points: &[Point], width: f32, c: Rgba) {
+        self.drawn(points, width, c, self.nibs.dashed());
+    }
+
+    fn drawn(&self, points: &[Point], width: f32, c: Rgba, nib: &ID2D1StrokeStyle) {
+        let _part = render::meter::part("shapes");
+        let Some((first, rest)) = points.split_first() else { return };
         let at = |p: &Point| Vector2 { X: p.x, Y: p.y };
         let rest: Vec<Vector2> = rest.iter().map(at).collect();
         // SAFETY: as above.
@@ -447,7 +681,7 @@ impl Paint {
             sink.AddLines(&rest);
             sink.EndFigure(D2D1_FIGURE_END_OPEN);
             if sink.Close().is_ok() {
-                self.ctx.DrawGeometry(&path, self.ink(c), width, self.nibs.round());
+                self.ctx.DrawGeometry(&path, self.ink(c), width, nib);
             }
         }
     }
@@ -458,26 +692,7 @@ impl Paint {
         if (top[3] <= 0.0 && bottom[3] <= 0.0) || r.w <= 0.0 || r.h <= 0.0 {
             return;
         }
-        let key = (top.map(f32::to_bits), bottom.map(f32::to_bits));
-        let known = self.gradients.borrow().get(&key).cloned();
-        let brush = known.or_else(|| {
-            let stops = [
-                D2D1_GRADIENT_STOP { position: 0.0, color: color(top) },
-                D2D1_GRADIENT_STOP { position: 1.0, color: color(bottom) },
-            ];
-            // SAFETY: a brush of our own made from this context.
-            let brush = unsafe {
-                let stops = <&ID2D1RenderTarget>::from(&self.ctx).CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).ok()?;
-                self.ctx.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops).ok()?
-            };
-            let mut gradients = self.gradients.borrow_mut();
-            if gradients.len() >= 64 {
-                gradients.clear();
-            }
-            gradients.insert(key, brush.clone());
-            Some(brush)
-        });
-        let Some(brush) = brush else {
+        let Some(brush) = self.along(&[(0.0, top), (1.0, bottom)]) else {
             return self.plate(r, radius, top);
         };
         // SAFETY: drawing calls between the caller's BeginDraw and EndDraw.
@@ -548,12 +763,26 @@ impl Paint {
     }
 
     pub fn icon(&self, at: Point, icon: Icon, size: f32, c: Rgba, t: f32) {
+        self.sign(at, icon, size, c, t, pen::Line::Fine);
+    }
+
+    /// The same with a somewhat heavier line: beside large words.
+    pub fn stout(&self, at: Point, icon: Icon, size: f32, c: Rgba, t: f32) {
+        self.sign(at, icon, size, c, t, pen::Line::Stout);
+    }
+
+    /// The same with a heavier line, and filled where it is closed: what a control of its own is known by.
+    pub fn bold(&self, at: Point, icon: Icon, size: f32, c: Rgba, t: f32) {
+        self.sign(at, icon, size, c, t, pen::Line::Full);
+    }
+
+    fn sign(&self, at: Point, icon: Icon, size: f32, c: Rgba, t: f32, line: pen::Line) {
         let _part = render::meter::part("line icons");
         if t > 0.0 {
             self.plays.set(true);
         }
         let ink = self.ink(c);
-        let draw = || pen::draw(&self.nibs, &self.ctx, ink, (at.x, at.y), icon, size, t);
+        let draw = || pen::draw(&self.nibs, &self.ctx, ink, (at.x, at.y), icon, size, t, line);
         // These say where something is, and turn with it.
         if matches!(icon, Icon::Left | Icon::Right | Icon::Rail | Icon::Beside | Icon::List) { draw() } else { self.upright(Rect::around(at, size, size), draw) }
     }
@@ -836,9 +1065,9 @@ impl Paint {
     pub fn beneath(&self, top: Rect, radius: f32, r: Rect, draw: impl FnOnce()) {
         // SAFETY: creation calls; the mask is everything around the plate.
         unsafe {
-            let Ok(plate) = self.plate_path(top, radius) else { return };
+            let Ok(plate) = self.outline(top, radius) else { return };
             let Ok(all) = self.factory.CreateRectangleGeometry(&corners(top.union(&r).grown(1.0))) else { return };
-            let Ok(mask) = self.factory.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &[all.cast().ok(), plate.cast().ok()]) else { return };
+            let Ok(mask) = self.factory.CreateGeometryGroup(D2D1_FILL_MODE_ALTERNATE, &[all.cast().ok(), Some(plate)]) else { return };
             self.masked(r, mask.cast().ok(), 1.0, draw);
         }
     }

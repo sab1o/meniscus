@@ -20,7 +20,7 @@ After four crashes within two minutes Meniscus stops trying, and Windows' taskba
 
 ## Something looks or runs badly
 
-- Switch **Settings, Look, "Animations in Meniscus"** off and see whether that changes it.
+- Switch **Settings, Appearance, "Animations in Meniscus"** off and see whether that changes it.
 - With two graphics cards, note which one your screen is plugged into. Tell us both, and the driver.
 - A game or film in full screen has the dock out of the way by itself.
 

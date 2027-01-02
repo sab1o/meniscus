@@ -24,7 +24,7 @@ impl Page {
             // As much of them as has come out from under the name.
             let out = own.len() as f32 * ROW * open;
             let ui = &self.ui;
-            ui.paint.plate(Rect::new(page.x, y, page.w, CARD + out + 8.0 * open), 22.0, ui.ink.card);
+            ui::controls::tile(ui, Rect::new(page.x, y, page.w, CARD + out + 8.0 * open), 22.0, ui.ink.card, 1.0);
             let head = Rect::new(page.x, y, page.w, CARD);
             // The buttons first: a press on them is theirs.
             let mut x = head.right() - 12.0;
@@ -72,8 +72,9 @@ impl Page {
         if sessions.is_none() {
             placeholders(ui, page, CARD, 2, true);
         }
-        ui.paint.plate(Rect::new(r.x, 0.0, r.w, NAV + 32.0), 0.0, ui.ink.page);
-        ui.paint.text(Rect::new(r.x + 20.0, NAV - 22.0, 200.0, 36.0), "Users", 17.0, Weight::Bold, Side::Left, ui.ink.text);
+        ui.paint.plate(Rect::new(r.x, 0.0, r.w, page.y), 0.0, ui.ink.page);
+        self.edges(page, off);
+        ui.paint.text(self.title_at(r), "Users", NAME, Weight::Bold, Side::Left, ui.ink.text);
         self.sessions = sessions;
         if let Some(id) = fold
             && !self.users_open.remove(&id)

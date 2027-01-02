@@ -12,8 +12,8 @@ use windows_core::Result;
 
 /// How long it takes from looking like its button to being it.
 const LANDS: f32 = 0.04;
-/// The corner of a panel.
-const CORNER: f32 = 40.0;
+/// The corner of a menu, and of a large panel.
+const CORNER: [f32; 2] = [28.0, 40.0];
 
 pub struct Panel<W> {
     pub what: W,
@@ -34,6 +34,8 @@ pub struct Panel<W> {
     was: Option<(Was<W>, Rect, f32)>,
     /// Its contents keep their size while it takes another shape.
     whole: bool,
+    /// There is a lot to read on it: what lies behind is only light and colour, and little of that.
+    pub dense: bool,
 }
 
 /// The contents a panel had before: still to be drawn, or their picture.
@@ -51,19 +53,38 @@ fn in_picture(r: Rect, scale: f32) -> Rect {
     Rect::new(part(r.x), part(r.y), r.w, r.h)
 }
 
+/// How even a dense one is.
+const DENSE: f32 = 0.55;
+
 pub fn corner(to: Rect) -> f32 {
-    CORNER.min(to.shorter() / 3.4)
+    (0.118 * to.shorter()).clamp(CORNER[0], CORNER[1]).min(to.shorter() / 2.0)
 }
 
 impl<W: Copy> Panel<W> {
     pub fn new(what: W, from: Rect, to: Rect) -> Self {
         let morph = Morph::new(from, to, corner(to), true);
-        Self { what, from, to, open: true, morph, moving: true, home: 0.0, faces: None, drawn: from, calm: None, was: None, whole: false }
+        Self { what, from, to, open: true, morph, moving: true, home: 0.0, faces: None, drawn: from, calm: None, was: None, whole: false, dense: false }
+    }
+
+    /// A large one, which comes out of the middle of its button and leaves that where it is.
+    pub fn apart(what: W, from: Rect, to: Rect) -> Self {
+        Self { morph: Morph::apart(from, to, corner(to)), ..Self::new(what, from, to) }
+    }
+
+    /// Whether its button stays where it is.
+    pub fn leaves_it(&self) -> bool {
+        self.morph.leaves_it()
+    }
+
+    /// From a menu it turned into a large one: its button comes back once it is there.
+    pub fn grow_up(&mut self) {
+        self.morph.grow_up();
     }
 
     /// Whether it has yet to rise out of the row its button stands in.
     pub fn leaves(&self) -> bool {
-        self.moving && self.open && self.to.bottom() <= self.from.y && self.morph.bead().is_some_and(|b| b.0.bottom() > self.from.y)
+        let low = self.morph.bead().map_or_else(|| self.cover().bottom(), |b| b.0.bottom());
+        self.moving && self.open && self.to.bottom() <= self.from.y && low > self.from.y
     }
 
     /// Turns into another panel of the same button, from wherever it is: the glass takes the new shape at
@@ -105,12 +126,23 @@ impl<W: Copy> Panel<W> {
         self.unscaled(self.to, seen)
     }
 
-    /// Its button moved on, as when the dock grew: a panel on its way there follows.
+    /// Its button moved on, as when the dock grew or a page scrolled: it follows.
     pub fn follow(&mut self, home: Rect) {
-        if self.moving && self.from != home {
+        if self.from != home {
             self.from = home;
             self.morph.carry(home);
         }
+    }
+
+    /// Its button is gone: it fades out where it is without turning back into one.
+    pub fn detach(&mut self) {
+        self.morph.detach();
+        self.home = 0.0;
+    }
+
+    /// Whether it still belongs to a button.
+    pub fn from_button(&self) -> bool {
+        self.morph.from_button()
     }
 
     /// What it carries from now on: the face of the button as that is now, and the contents.
@@ -125,7 +157,7 @@ impl<W: Copy> Panel<W> {
 
     /// Whether it has yet to be given what it carries, or lands in a button that is not as it was drawn.
     pub fn bare(&self) -> bool {
-        self.faces.is_none() || self.home > 0.0 && self.drawn != self.from
+        self.faces.is_none() || self.from_button() && self.home > 0.0 && self.drawn != self.from
     }
 
     /// The button it belongs to.
@@ -237,7 +269,7 @@ impl<W: Copy> Panel<W> {
         // Back in its button to the eye, whatever its springs still do.
         let home = self.moving && !self.open && self.morph.landed();
         self.home = if home { self.home + dt } else { 0.0 };
-        self.moving &= self.home < LANDS;
+        self.moving &= !home || self.from_button() && self.home < LANDS;
         if let Some(w) = &mut self.was {
             w.2 += dt;
         }
@@ -265,7 +297,11 @@ impl<W: Copy> Panel<W> {
     pub fn draw(&self, ui: &Ui, button: Option<Recipe>, wall: Option<&Canvas>) -> Result<()> {
         let bare = button.is_none();
         let button = button.unwrap_or(Recipe::NONE);
-        let look = Recipe::panel(ui.tone());
+        // Two rows are as much to read as ten: a short menu is as soft as a long one. A single row, as a search field, stays
+        // as clear as a bar.
+        let short = self.to.shorter();
+        let look = Recipe::sized(ui.tone(), if short > 64.0 { short.max(190.0) } else { short });
+        let look = if self.dense { Recipe { solid: look.solid.max(DENSE), ..look } } else { look };
         let mut pane = Pane::new(self.to, corner(self.to), ui.tone());
         pane.look = look;
         if self.moving {
@@ -286,7 +322,7 @@ impl<W: Copy> Panel<W> {
                 pane.gone = t * t * (3.0 - 2.0 * t);
             }
             if let Some([face, rows]) = &self.faces {
-                pane.faces = [Some((face, self.button(ui.board.scale))), Some((rows, self.rows()))];
+                pane.faces = [self.from_button().then(|| (face, self.button(ui.board.scale))), Some((rows, self.rows()))];
                 if let Some((Was::Seen(old), r, t)) = &self.was {
                     pane.faces[0] = Some((old, self.unscaled(*r, (1.0 - t / GOES).max(0.0))));
                 }

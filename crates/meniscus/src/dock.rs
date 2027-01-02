@@ -7,7 +7,7 @@ use crate::scene::{Entry, Open, tidy};
 use render::glass::Canvas;
 use render::glass::board::{Pane, Print};
 use render::glass::recipe::Recipe;
-use ui::ink::{black, faded, white};
+use ui::ink::{WHITE, black, faded, white};
 use ui::{Icon, Point, Rect, Side, Touch, Ui, Weight, id, point};
 
 const HEIGHT: f32 = 64.0;
@@ -29,16 +29,26 @@ const LANG: usize = 5;
 const BATTERY: usize = 6;
 const MOON: usize = 7;
 const TIME: usize = 8;
-const RAIL_KEYBOARD: f32 = 44.0;
 /// Of each: the room before its picture, how wide that is, and the room after it.
 const PARTS: [(f32, f32, f32); 9] = [
-    (11.0, 14.0, 11.0), (9.0, 20.0, 9.0), (7.0, 24.0, 7.0), (6.5, 21.0, 5.5), (5.5, 21.0, 5.5), (5.0, 24.0, 3.0), (5.0, 18.5, 2.5), (2.5, 13.0, 2.5), (1.0, WORDS, AFTER),
+    (11.0, 14.0, 11.0), (8.0, 22.0, 8.0), (7.0, 25.0, 7.0), (6.0, 23.0, 5.0), (6.0, 23.0, 5.0), (6.0, 24.0, 4.0), (6.0, 18.5, 3.5), (3.5, 14.0, 3.5), (25.0, WORDS, AFTER),
 ];
 /// The room for the words of the clock, and from them to the end of the drop.
-const WORDS: f32 = 90.0;
+const WORDS: f32 = 76.0;
+/// How large the time is, what stands beside its numbers, and the date.
+const SIZE: [f32; 3] = [18.5, 13.5, 13.5];
+/// The line between the pictures and the clock: how far into the clock's room, and how long.
+const LINE: (f32, f32) = (9.0, 32.0);
 /// So much more with seconds.
 const SECONDS: f32 = 27.0;
-const AFTER: f32 = 22.0;
+/// At the side of the screen: how high each thing is, the time without and with its date, and the room at either end
+/// of them.
+const STEP: f32 = 36.0;
+const HOUR: [f32; 2] = [26.0, 42.0];
+/// Above the time there, where the line is that parts it from the pictures.
+const APART: f32 = 9.0;
+const ENDS: [f32; 2] = [5.0, 15.0];
+const AFTER: f32 = 20.0;
 /// From the end of the drop to the first picture, and to the last one where the clock is hidden.
 const FIRST: f32 = 19.0;
 /// How far the glass rises around an app.
@@ -52,22 +62,21 @@ pub type Parts = [(f32, f32); PARTS.len()];
 /// Where everything is, in DIPs.
 pub const MORE: &str = "meniscus:overflow";
 
-fn scale(c: &Config) -> f32 { if c.compact { 0.74 } else { SIZES[c.size.min(2)] } }
+/// Edges of the screen: 0 the foot, 1 the left, 2 the right, 3 the top.
+pub const TOP: usize = 3;
 
-fn rail_extra(c: &Config) -> f32 {
-    if c.corner[crate::config::OSK] { RAIL_KEYBOARD } else { 0.0 }
-}
+/// Whether a dock at this edge lies along the width of the screen.
+pub fn lies(edge: usize) -> bool { matches!(edge, 0 | TOP) }
+
+pub fn scale(c: &Config) -> f32 { if c.compact { 0.74 } else { SIZES[c.size.min(2)] } }
 
 pub fn capacity(screen: Rect, c: &Config, state: &State) -> usize {
     let k = scale(c);
-    let free = if c.edge != 0 {
-        (screen.h - 2.0 * LIFT) / k - 2.0 * (HEIGHT + GAP) - rail_extra(c)
-    } else {
-        let mut parts = shown(c, state);
-        // Leave space for status indicators that come and go.
-        for i in [MOON, LANG, BATTERY] { parts[i] = true; }
-        (screen.w - 2.0 * LIFT) / k - corner_parts(parts, c).1 - 2.0 * GAP - HEIGHT
-    };
+    let mut parts = shown(c, state);
+    // Leave space for status indicators that come and go.
+    for i in [MOON, LANG, BATTERY] { parts[i] = true; }
+    let long = if lies(c.edge) { screen.w } else { screen.h };
+    let free = (long - 2.0 * LIFT) / k - corner_parts(parts, c).1 - 2.0 * GAP - HEIGHT;
     (((free - END * 2.0 - 3.0) / CELL).floor() as usize).max(3)
 }
 
@@ -76,7 +85,7 @@ pub struct Dock {
     pub launcher: Rect,
     pub apps: Rect,
     pub now: Rect,
-    /// Where each thing of the corner starts and how wide it is, from that drop's left edge, at the
+    /// Where each thing of the corner starts and how long it is, from where that drop begins, at the
     /// medium size. What is off has no width.
     pub parts: Parts,
     /// Its size against the medium one.
@@ -89,26 +98,29 @@ pub struct Dock {
 
 impl Dock {
     pub fn place(screen: Rect, apps: usize, c: &Config, s: &State) -> Self {
+        let (k, h) = (scale(c), (HEIGHT * scale(c)).round());
+        if !lies(c.edge) {
+            // As the one below, all of it in the middle, on a screen that is turned: what is left and right there is above
+            // and below.
+            let below = Config { edge: 0, left: false, apart: false, ..c.clone() };
+            let (parts, end) = corner_parts(shown(c, s), c);
+            let lying = Self::lying(Rect::new(screen.y, 0.0, screen.h, screen.w), apps, &below, parts, end * k, shown(c, s).contains(&true));
+            let x = if c.edge == 1 { screen.x + LIFT } else { screen.right() - LIFT - h };
+            let turned = |r: Rect| Rect::new(x + (h - r.h) / 2.0, r.x, r.h, r.w);
+            return Self { edge: c.edge, launcher: turned(lying.launcher), apps: turned(lying.apps), now: turned(lying.now), ..lying };
+        }
+        let shown = shown(c, s);
+        let (parts, end) = corner_parts(shown, c);
+        Self::lying(screen, apps, c, parts, end * k, shown.contains(&true))
+    }
+
+    /// Along the foot of the screen, or its top, with a corner as long as `long`. With all of that off (`some`) there is none.
+    fn lying(screen: Rect, apps: usize, c: &Config, parts: Parts, long: f32, some: bool) -> Self {
         let k = scale(c);
         let (h, gap) = ((HEIGHT * k).round(), (GAP * k).round());
-        if c.edge != 0 {
-            let x = if c.edge == 1 { screen.x + LIFT } else { screen.right() - LIFT - h };
-            let length = (CELL * apps as f32 + 2.0 * END) * k;
-            let extra = (rail_extra(c) * k).round();
-            let y = (screen.center().y - (length + extra) / 2.0).round();
-            return Self {
-                edge: c.edge, launcher: Rect::new(x, y - gap - h, h, h),
-                apps: Rect::new(x, y, h, length), now: Rect::new(x, y + length + gap, h, h + extra),
-                parts: Default::default(), k, joined: 0.0, head: 0.0,
-            };
-        }
-        let y = screen.bottom() - LIFT - h;
-        let shown = shown(c, s);
-        // With all of it off there is no corner.
-        let some = shown.contains(&true);
-        let (parts, end) = corner_parts(shown, c);
+        let y = if c.edge == TOP { screen.y + LIFT } else { screen.bottom() - LIFT - h };
         let head = if c.joined { CELL * k } else { 0.0 };
-        let (wide, now_w) = ((CELL * apps as f32 + 2.0 * END) * k + head, if some { end * k } else { 0.0 });
+        let (wide, now_w) = ((CELL * apps as f32 + 2.0 * END) * k + head, if some { long } else { 0.0 });
         let beside = if c.apart || !some { 0.0 } else { gap + now_w };
         // The launcher's own drop, and the room after it.
         let own = if c.joined { 0.0 } else { h + gap };
@@ -126,13 +138,31 @@ impl Dock {
             (false, true) => Rect::around(point(corner - h / 2.0, apps.center().y), 0.0, 0.0),
             (false, false) => Rect::around(point(apps.right() - h / 2.0, apps.center().y), 0.0, 0.0),
         };
-        Self { edge: 0, launcher, apps, now, parts, k, joined: f32::from(c.joined), head: f32::from(c.joined) }
+        Self { edge: c.edge, launcher, apps, now, parts, k, joined: f32::from(c.joined), head: f32::from(c.joined) }
     }
 
     /// This dock on its way to `goal`: the drops glide when their place is changed.
     /// `down`: the response of the spring that moves them down and up, as a dock that hides slides.
-    pub fn gliding(ui: &Ui, goal: &Self, down: f32) -> Self {
+    pub fn gliding(ui: &Ui, goal: &Self, down: f32, from: f32) -> Self {
         let key = id("dock");
+        // At another edge of the screen it does not wind itself over there: it comes out of that one, by `from`.
+        let last = 13 + 2 * PARTS.len() as u8;
+        let edge = goal.edge as f32 + 1.0;
+        let was = ui.kept(key, last + 2);
+        if was != edge {
+            if was > 0.0 {
+                let c = goal.on(0.0, 0.0) - goal.on(0.0, from);
+                ui.put(key, 0, goal.k);
+                for (i, r) in [(1, goal.launcher), (5, goal.apps), (9, goal.now)] {
+                    [r.x + c.x, r.y + c.y, r.w, r.h].into_iter().enumerate().for_each(|(n, v)| ui.put(key, i + n as u8, v));
+                }
+                for (i, (x, w)) in goal.parts.into_iter().enumerate() {
+                    ui.put(key, 13 + 2 * i as u8, x);
+                    ui.put(key, 14 + 2 * i as u8, w);
+                }
+            }
+            ui.put(key, last + 2, edge);
+        }
         let s = |i: u8, v: f32| ui.spring(key, i, v, 0.30, 0.84);
         let k = s(0, goal.k);
         let drop = |i: u8, r: Rect| Rect::new(s(i, r.x), ui.spring(key, i + 1, r.y, down, 0.84), s(i + 2, r.w), s(i + 3, r.h));
@@ -141,9 +171,34 @@ impl Dock {
             let (x, w, part) = (goal.parts[i].0, goal.parts[i].1, 13 + 2 * i as u8);
             (s(part, x), s(part + 1, w).max(0.0))
         });
-        let last = 13 + 2 * PARTS.len() as u8;
         let (joined, head) = (s(last, goal.joined).clamp(0.0, 1.0), s(last + 1, goal.head));
         Self { edge: goal.edge, launcher: drop(1, goal.launcher), apps: drop(5, goal.apps), now: drop(9, goal.now), parts, k, joined, head }
+    }
+
+    /// How long all of it is from end to end, and the room at the edge of the screen on either side.
+    pub fn long(apps: usize, c: &Config, s: &State) -> f32 {
+        let d = Self::place(Rect::new(0.0, 0.0, 4000.0, 4000.0), apps, &Config { left: false, apart: false, ..c.clone() }, s);
+        let end = if d.cornered() { d.now } else { d.apps };
+        d.axis(point(end.right(), end.bottom())) - d.axis(d.launcher.origin()).min(d.axis(d.apps.origin())) + 2.0 * LIFT
+    }
+
+    /// Its goal is this one now and was `old`, for a screen of another size: it moves by as much at once.
+    pub fn carry(&self, ui: &Ui, old: &Self) {
+        let sides = |d: &Self| [d.launcher, d.apps, d.now].map(|r| [r.x, r.y, r.w, r.h]);
+        for (i, (now, was)) in sides(self).iter().flatten().zip(sides(old).iter().flatten()).enumerate() {
+            ui.shift(id("dock"), 1 + i as u8, now - was);
+        }
+    }
+
+    /// Where the light of an open app is, `along` the dock.
+    pub fn foot(&self, along: f32) -> Point {
+        self.on(along, 5.0 * self.k - self.deep() / 2.0)
+    }
+
+    /// The same in small, on a picture of the screen that begins at the corner of `to`.
+    pub fn small(self, to: Rect, by: f32) -> Self {
+        let r = |r: Rect| Rect::new(to.x + r.x * by, to.y + r.y * by, r.w * by, r.h * by);
+        Self { launcher: r(self.launcher), apps: r(self.apps), now: r(self.now), k: self.k * by, ..self }
     }
 
     /// Whether anything stands in the corner.
@@ -151,24 +206,26 @@ impl Dock {
         self.now.w > 1.0 && self.now.h > 1.0
     }
 
-    /// Where what floats above the apps ends.
+    /// Where what floats above the apps ends; below a dock at the top, where it begins.
     pub fn floor(&self, c: &Config) -> f32 {
-        self.apps.y - 12.0 - if c.lift { RISE * self.k } else { 0.0 }
+        let off = 12.0 + if c.lift { RISE * self.k } else { 0.0 };
+        if self.edge == TOP { self.apps.bottom() + off } else { self.apps.y - off }
     }
 
     /// While the launcher's button is a panel, what stays closes up: to the middle of the screen
     /// again, or against the left edge. The button keeps its place, to come back to.
     pub fn close_up(&mut self, c: &Config) {
-        if self.edge != 0 { return; }
         // Its place on the glass of the apps goes from their glass.
-        let head = CELL * self.k * self.head;
-        self.apps.w -= head;
-        self.head = 0.0;
-        let room = if c.joined { head } else { self.apps.x - self.launcher.x };
-        let by = if c.left { room } else { (room / 2.0).round() };
-        self.apps.x += head - by;
-        if !c.apart {
-            self.now.x -= by;
+        let head = CELL * self.k * std::mem::take(&mut self.head);
+        let room = if c.joined { head } else { self.axis(self.apps.origin()) - self.axis(self.launcher.origin()) };
+        let below = lies(self.edge);
+        let by = if c.left && below { room } else { (room / 2.0).round() };
+        let (apps, now) = (&mut self.apps, &mut self.now);
+        let (at, long, last) = if below { (&mut apps.x, &mut apps.w, &mut now.x) } else { (&mut apps.y, &mut apps.h, &mut now.y) };
+        *long -= head;
+        *at += head - by;
+        if !(c.apart && below) {
+            *last -= by;
         }
     }
 
@@ -184,21 +241,43 @@ impl Dock {
     }
 
     /// The apps move together even as the Start slot shrinks inside the glass.
-    fn row_x(&self) -> f32 {
-        self.apps.x + (END + CELL * self.head) * self.k
+    fn row(&self) -> f32 {
+        self.axis(self.apps.origin()) + (END + CELL * self.head) * self.k
     }
 
-    pub fn axis(&self, p: Point) -> f32 { if self.edge == 0 { p.x } else { p.y } }
+    /// How thick the dock is.
+    pub fn deep(&self) -> f32 {
+        if lies(self.edge) { self.apps.h } else { self.apps.w }
+    }
+
+    /// Where something is that stands `along` the dock and `up` from its middle, away from the edge of the screen.
+    fn on(&self, along: f32, up: f32) -> Point {
+        let c = self.apps.center();
+        match self.edge {
+            0 => point(along, c.y - up),
+            TOP => point(along, c.y + up),
+            1 => point(c.x + up, along),
+            _ => point(c.x - up, along),
+        }
+    }
+
+    /// A box there, so long and so thick.
+    fn mark(&self, at: Point, long: f32, thick: f32) -> Rect {
+        if lies(self.edge) { Rect::around(at, long, thick) } else { Rect::around(at, thick, long) }
+    }
+
+    pub fn axis(&self, p: Point) -> f32 { if lies(self.edge) { p.x } else { p.y } }
 
     pub fn cell(&self, i: usize) -> Rect {
-        if self.edge != 0 {
-            return Rect::new(self.apps.x, self.apps.y + (END + CELL * i as f32) * self.k, self.apps.w, CELL * self.k);
-        }
-        Rect::new(self.row_x() + CELL * i as f32 * self.k, self.apps.y, CELL * self.k, self.apps.h)
+        let (at, size) = (self.row() + CELL * i as f32 * self.k, CELL * self.k);
+        if lies(self.edge) { Rect::new(at, self.apps.y, size, self.apps.h) } else { Rect::new(self.apps.x, at, self.apps.w, size) }
     }
 
     fn part(&self, i: usize) -> Rect {
         let (x, w) = self.parts[i];
+        if !lies(self.edge) {
+            return Rect::new(self.now.x, self.now.y + x * self.k, self.now.w, w * self.k);
+        }
         Rect::new(self.now.x + x * self.k, self.now.y, w * self.k, self.now.h)
     }
 
@@ -212,13 +291,8 @@ impl Dock {
     }
 
     pub fn keyboard(&self) -> Rect {
-        if self.edge != 0 {
-            let r = self.now;
-            let height = (r.h - r.w).max(0.0);
-            return Rect::new(r.x, r.y, r.w, if height > 1.0 { (height + r.w * 0.13).min(r.h) } else { 0.0 });
-        }
         let key = self.part(OSK);
-        if key.w > 1.0 && self.parts.iter().enumerate().all(|(i, p)| i == OSK || p.1 <= 1.0) { self.now } else { key }
+        if key.shorter() > 1.0 && self.parts.iter().enumerate().all(|(i, p)| i == OSK || p.1 <= 1.0) { self.now } else { key }
     }
 
     /// The network and the loudspeaker, beside it.
@@ -237,13 +311,8 @@ impl Dock {
 
     /// Where an app's icon rests, and where it is while the glass is `up` around it.
     pub fn icon(&self, i: usize, up: f32) -> Rect {
-        let at = self.cell(i).center();
         let size = ICON * self.k * (1.0 + GROW * up);
-        if self.edge != 0 {
-            let dx = if self.edge == 1 { 1.0 } else { -1.0 };
-            return Rect::around(point(at.x + dx * 7.0 * up, at.y), size, size);
-        }
-        Rect::around(point(at.x, at.y - (2.0 + (RISE - 2.0) * up) * self.k), size, size)
+        Rect::around(self.on(self.axis(self.cell(i).center()), (2.0 + (RISE - 2.0) * up) * self.k), size, size)
     }
 }
 
@@ -262,22 +331,32 @@ fn shown(c: &Config, s: &State) -> [bool; PARTS.len()] {
     [tray, clips, keyboard, net, sound, lang, battery, s.dnd && held, time]
 }
 
-/// How wide thing `i` of the corner is with its room.
-fn whole(i: usize) -> f32 {
+/// How wide thing `i` of the corner is with its room; how high at the side of the screen (`tall`).
+fn whole(i: usize, tall: bool) -> f32 {
     let (before, picture, after) = PARTS[i];
-    before + picture + after
+    match (tall, i) {
+        (false, _) => before + picture + after,
+        (_, TIME) => HOUR[0],
+        _ => STEP,
+    }
 }
 
 /// Where each thing of the corner goes when these are shown, and how wide its drop is then.
 fn corner_parts(shown: [bool; PARTS.len()], c: &Config) -> (Parts, f32) {
-    let more = |i: usize| if i == TIME && c.seconds { SECONDS } else { 0.0 };
-    let wide = |i: usize| if shown[i] { whole(i) + more(i) } else { 0.0 };
+    let tall = !lies(c.edge);
+    let more = |i: usize| match (i == TIME, tall) {
+        (true, true) => (if c.date { HOUR[1] - HOUR[0] } else { 0.0 }) + if shown[..TIME].contains(&true) { APART } else { 0.0 },
+        (true, false) if c.seconds => SECONDS,
+        _ => 0.0,
+    };
+    let wide = |i: usize| if shown[i] { whole(i, tall) + more(i) } else { 0.0 };
     let first = shown.iter().position(|s| *s).unwrap_or(TIME);
     let last = shown.iter().rposition(|s| *s).unwrap_or(TIME);
     // The words alone have the same room on both sides. On whole pixels, where the pictures are sharp.
-    let mut x = (if first == TIME { AFTER } else { FIRST } - PARTS[first].0).round();
+    let ends = |i: usize| ENDS[usize::from(i == TIME)];
+    let mut x = if tall { ends(first) } else { (if first == TIME { AFTER } else { FIRST } - PARTS[first].0).round() };
     let sum: f32 = (0..shown.len()).map(wide).sum();
-    let mut end = (x + sum + if last == TIME { 0.0 } else { FIRST - PARTS[last].2 }).round();
+    let mut end = (x + sum + if tall { ends(last) } else if last == TIME { 0.0 } else { FIRST - PARTS[last].2 }).round();
     // Never narrower than it is high.
     x += ((HEIGHT - end).max(0.0) / 2.0).round();
     end = end.max(HEIGHT);
@@ -314,7 +393,7 @@ fn slot(app: &Entry) -> ui::Id {
 pub fn hold(ui: &Ui, dock: &Dock, app: &Entry, x: f32) {
     ui.put(slot(app), 0, (x - dock.axis(dock.cell(0).center())) / (CELL * dock.k));
     let hill = id("hill");
-    ui.put(hill, 0, x - dock.row_x());
+    ui.put(hill, 0, x - dock.row());
 }
 
 /// How far app `i` is from its place, in DIPs.
@@ -325,12 +404,15 @@ pub fn astray(ui: &Ui, dock: &Dock, app: &Entry, i: usize) -> f32 {
 /// How high the glass stands around app `i` now.
 pub fn up(ui: &Ui, dock: &Dock, app: &Entry, i: usize) -> f32 {
     let hill = id("hill");
-    (1.0 - (dock.cell(i).center().x + astray(ui, dock, app, i) - dock.row_x() - ui.spring_now(hill, 0)).abs() / (CELL * dock.k)).clamp(0.0, 1.0) * ui.spring_now(hill, 1)
+    (1.0 - (dock.axis(dock.cell(i).center()) + astray(ui, dock, app, i) - dock.row() - ui.spring_now(hill, 0)).abs() / (CELL * dock.k)).clamp(0.0, 1.0) * ui.spring_now(hill, 1)
 }
 
-/// The launcher's button without its glass.
+/// The launcher's button without its glass. Its sign is white in the light too, except over what is nearly white itself.
 pub fn launcher_face(ui: &Ui, r: Rect, touch: Touch) {
-    ui.paint.icon(r.center(), Icon::Windows, r.h * 0.42 + touch.flex() * 2.0, ui.ink.text, touch.t);
+    let bright = !ui.white() && ui.behind(r).is_some_and(|l| l > 0.74);
+    let t = ui.spring(id("launcher-sign"), 0, f32::from(bright), 0.28, 1.0).clamp(0.0, 1.0);
+    let ink = std::array::from_fn(|i| WHITE[i] + (ui.ink.text[i] - WHITE[i]) * t);
+    ui.paint.icon(r.center(), Icon::Windows, r.h * 0.42 + touch.flex() * 2.0, ink, touch.t);
 }
 
 /// The arrow of the tray: 1 points up, -1 down, and between them its middle goes through, as thick as ever.
@@ -343,32 +425,35 @@ fn chevron(up: f32) -> [(f32, f32); 6] {
 /// The time and the state of things, without their glass. `acts`: how far the icons of the tray, the
 /// clipboard, the keyboard, the network and the sound are in their animations.
 pub fn now_face(ui: &Ui, r: Rect, parts: &Parts, clock: &Clock, acts: [f32; 5]) {
-    let (y, k) = (r.center().y, r.h / HEIGHT);
+    let (c, tall) = (r.center(), clock.tall);
+    let k = if tall { r.w } else { r.h } / HEIGHT;
     let s = clock.state;
     // What is on its way out or in fades as its room does.
-    let seen: [f32; PARTS.len()] = std::array::from_fn(|i| (parts[i].1 / whole(i)).min(1.0));
+    let seen: [f32; PARTS.len()] = std::array::from_fn(|i| (parts[i].1 / whole(i, tall)).min(1.0));
     let there = |i: usize| seen[i] > 0.02;
-    let middle = |i: usize| point(r.x + (parts[i].0 + (PARTS[i].0 + PARTS[i].1 / 2.0) * seen[i]) * k, y);
+    let middle = |i: usize| {
+        if tall { point(c.x, r.y + (parts[i].0 + parts[i].1 / 2.0) * k) } else { point(r.x + (parts[i].0 + (PARTS[i].0 + PARTS[i].1 / 2.0) * seen[i]) * k, c.y) }
+    };
     if there(TRAY) {
         let at = middle(TRAY);
         // It points to where the panel comes from, and back at it once that is open: 1 is up, -1 is down.
         let up = ui.spring(id("tray"), 5, if clock.tray { -1.0 } else { 1.0 }, 0.34, 0.72);
         let hop = -3.0 * (std::f32::consts::PI * (1.0 - (1.0 - acts[0]).powi(2))).sin() * up;
-        ui.paint.shape(&chevron(up).map(|(dx, dy)| point(at.x + dx * k, y + (dy + hop) * k)), faded(ui.ink.text, seen[TRAY]));
+        ui.paint.shape(&chevron(up).map(|(dx, dy)| point(at.x + dx * k, at.y + (dy + hop) * k)), faded(ui.ink.text, seen[TRAY]));
     }
     if there(CLIPS) {
-        ui.paint.icon(middle(CLIPS), Icon::Clipboard, 20.0 * k, faded(ui.ink.text, seen[CLIPS]), acts[CLIPS]);
+        ui.paint.stout(middle(CLIPS), Icon::Clipboard, 22.0 * k, faded(ui.ink.text, seen[CLIPS]), acts[CLIPS]);
     }
     if there(OSK) {
-        ui.paint.icon(middle(OSK), Icon::Keyboard, 24.0 * k, faded(ui.ink.text, seen[OSK]), acts[OSK]);
+        ui.paint.stout(middle(OSK), Icon::Keyboard, 25.0 * k, faded(ui.ink.text, seen[OSK]), acts[OSK]);
     }
     if there(NET) {
         let net = if !s.online { ui.ink.third } else { ui.ink.text };
-        ui.paint.icon(middle(NET), if s.wired { Icon::Cable } else { Icon::Wifi }, 21.0 * k, faded(net, seen[NET]), acts[NET]);
+        ui.paint.stout(middle(NET), if s.wired { Icon::Cable } else { Icon::Wifi }, 23.0 * k, faded(net, seen[NET]), acts[NET]);
     }
     if there(SOUND) {
         let level = s.sound.map_or(0.0, |v| if v.1 { 0.0 } else { v.0 });
-        ui.paint.icon(middle(SOUND), Icon::loud(level), 21.0 * k, faded(ui.ink.text, seen[SOUND]), acts[SOUND]);
+        ui.paint.stout(middle(SOUND), Icon::loud(level), 23.0 * k, faded(ui.ink.text, seen[SOUND]), acts[SOUND]);
     }
     if there(LANG) && let Some(code) = s.lang {
         let txt: String = code.into_iter().collect();
@@ -378,61 +463,88 @@ pub fn now_face(ui: &Ui, r: Rect, parts: &Parts, clock: &Clock, acts: [f32; 5]) 
     }
     if there(BATTERY) && let Some((pct, charging)) = s.battery {
         let at = middle(BATTERY);
-        let (bat, seen) = (Rect::new(at.x - 9.25 * k, y - 5.0 * k, 16.0 * k, 10.0 * k), seen[BATTERY]);
+        let (bat, seen) = (Rect::new(at.x - 9.25 * k, at.y - 5.0 * k, 16.0 * k, 10.0 * k), seen[BATTERY]);
         let col = if charging { ui.ink.green } else if pct <= 15 { ui.ink.red } else { ui.ink.text };
         ui.paint.ring(bat, 2.5 * k, 1.0, faded(ui.ink.text, 0.72 * seen));
         ui.paint.plate(Rect::new(bat.right() + 0.5, bat.center().y - 2.0 * k, 2.0 * k, 4.0 * k), 1.0, faded(ui.ink.text, 0.72 * seen));
         ui.paint.plate(Rect::new(bat.x + 1.5 * k, bat.y + 1.5 * k, ((bat.w - 3.0 * k) * pct as f32 / 100.0).max(1.5), bat.h - 3.0 * k), 1.0, faded(col, seen));
     }
     if there(MOON) {
-        ui.paint.icon(middle(MOON), Icon::Moon, 13.0 * k, faded(ui.ink.text, seen[MOON] * 0.85), 0.0);
+        ui.paint.stout(middle(MOON), Icon::Moon, 14.0 * k, faded(ui.ink.text, seen[MOON] * 0.85), 0.0);
     }
-    if there(TIME) {
+    // Between the pictures and the clock, as far as both are there.
+    let others = parts[..TIME].iter().map(|p| p.1).sum::<f32>();
+    let beside = (others / PARTS[MOON].1).min(1.0);
+    if there(TIME) && beside > 0.02 {
+        let at = parts[TIME].0 * k;
+        let line = if tall { Rect::around(point(c.x, r.y + at + 3.0 * k), 22.0 * k, 1.25 * k) } else { Rect::around(point(r.x + at + LINE.0 * seen[TIME] * k, c.y), 1.25 * k, LINE.1 * k) };
+        ui.paint.plate(line, 0.625 * k, faded(ui.ink.text, 0.32 * seen[TIME] * beside));
+    }
+    if there(TIME) && tall {
+        // Of the time what there is room for: the hour and the minute, and its day small below them.
+        let room = Rect::new(r.x, r.y + parts[TIME].0 * k, r.w, parts[TIME].1 * k);
+        let time = clock.time.split_whitespace().find(|t| t.contains(|c: char| c.is_ascii_digit())).unwrap_or(clock.time);
+        let fits = |s: &str, size: f32, weight| size * ((r.w - 9.0 * k) / ui.paint.width(s, size, weight).max(1.0)).min(1.0);
+        ui.paint.clipped(room, || {
+            let line = |down: f32| Rect::new(r.x, room.bottom() + (down - HOUR[usize::from(!clock.date.is_empty())]) * k, r.w, 20.0 * k);
+            ui.paint.text(line(3.0), time, fits(time, 17.0 * k, Weight::Bold), Weight::Bold, Side::Middle, faded(ui.ink.text, seen[TIME]));
+            if !clock.date.is_empty() {
+                ui.paint.text(line(21.0), clock.date, fits(clock.date, 11.0 * k, Weight::Medium), Weight::Medium, Side::Middle, faded(ui.ink.second, seen[TIME]));
+            }
+        });
+    } else if there(TIME) {
         let room = Rect::new(r.x + parts[TIME].0 * k, r.y, parts[TIME].1 * k, r.h);
-        let long = WORDS + (parts[TIME].1 - whole(TIME)).max(0.0);
-        let words = Rect::new(room.right() - (AFTER + long) * k, y - if clock.date.is_empty() { 11.0 } else { 21.0 } * k, long * k, 22.0 * k);
-        // Alone they stand in the middle of the drop.
-        let beside: f32 = parts[..TIME].iter().map(|p| p.1).sum();
-        let wide = ui.paint.width(clock.time, 16.0 * k, Weight::Bold).max(ui.paint.width(clock.date, 12.5 * k, Weight::Medium));
-        let words = words.shifted(-(words.w - wide).max(0.0) / 2.0 * (1.0 - beside / PARTS[MOON].1).max(0.0), 0.0);
+        let long = WORDS + (parts[TIME].1 - whole(TIME, false)).max(0.0);
+        let words = Rect::new(room.right() - (AFTER + long) * k, c.y - if clock.date.is_empty() { 12.0 } else { 21.5 } * k, long * k, 24.0 * k);
         let draw = || {
-            let ink = faded(ui.ink.text, seen[TIME]);
-            if clock.counts { counts(ui, words, clock.time, 16.0 * k, ink) } else { ui.paint.text(words, clock.time, 16.0 * k, Weight::Bold, Side::Right, ink) }
-            ui.paint.text(words.shifted(0.0, 20.0 * k), clock.date, 12.5 * k, Weight::Medium, Side::Right, faded(ui.ink.second, seen[TIME]));
+            time(ui, words, clock, k, faded(ui.ink.text, seen[TIME]));
+            // In a language that writes more than there is room for, it is smaller.
+            let size = SIZE[2] * k;
+            let size = size * (words.w / ui.paint.width(clock.date, size, Weight::Regular).max(1.0)).min(1.0);
+            ui.paint.text(words.grown(4.0).shifted(0.0, 20.5 * k), clock.date, size, Weight::Regular, Side::Middle, faded(ui.ink.text, 0.72 * seen[TIME]));
         };
         // On their way they stay out of what stands beside them.
         if seen[TIME] < 1.0 { ui.paint.clipped(room, draw) } else { draw() }
     }
 }
 
-/// A time that counts: each number has the same room, so that the others stand still.
-fn counts(ui: &Ui, r: Rect, time: &str, size: f32, ink: ui::ink::Rgba) {
-    let wide = |s: &str| ui.paint.width(s, size, Weight::Bold);
-    let digit = ('0'..='9').map(|c| wide(c.encode_utf8(&mut [0; 4]))).fold(0.0, f32::max);
-    let mut parts: Vec<&str> = Vec::new();
-    let mut from = 0;
-    for (i, c) in time.char_indices() {
-        if c.is_ascii_digit() {
-            if from < i {
-                parts.push(&time[from..i]);
-            }
-            parts.push(&time[i..i + 1]);
-            from = i + 1;
-        }
-    }
-    parts.push(&time[from..]);
-    let room = |p: &str| if p.len() == 1 && p.as_bytes()[0].is_ascii_digit() { digit } else { p.chars().filter(|c| c.is_whitespace()).count() as f32 * size * 0.26 + wide(p.trim()) };
-    let all: f32 = parts.iter().map(|p| room(p)).sum();
+/// The time in the middle of `r`, with what is no number in it smaller, on the same line. While it counts each number has
+/// the same room, so that the others stand still.
+fn time(ui: &Ui, r: Rect, clock: &Clock, k: f32, ink: ui::ink::Rgba) {
+    let text = clock.time;
+    let numbers = |c: char| c.is_ascii_digit() || matches!(c, ':' | '.');
+    let (from, to) = (text.find(numbers).unwrap_or(0), text.rfind(numbers).map_or(text.len(), |i| i + 1));
+    let [large, small] = [SIZE[0] * k, SIZE[1] * k];
+    let wide = |s: &str, size: f32| ui.paint.width(s, size, Weight::Bold);
+    let digit = if clock.counts { ('0'..='9').map(|c| wide(c.encode_utf8(&mut [0; 4]), large)).fold(0.0, f32::max) } else { 0.0 };
+    let number = |c: char| wide(c.encode_utf8(&mut [0; 4]), large).max(if c.is_ascii_digit() { digit } else { 0.0 });
+    let [before, after] = [&text[..from], &text[to..]].map(str::trim);
+    let side = |s: &str| if s.is_empty() { 0.0 } else { wide(s, small) + 0.24 * large };
+    let middle = if clock.counts { text[from..to].chars().map(number).sum() } else { wide(&text[from..to], large) };
+    let all = side(before) + middle + side(after);
     // In a region that writes more than there is room for, it is smaller.
-    if all > r.w {
-        return ui.paint.text(r, time, size * r.w / all, Weight::Bold, Side::Right, ink);
+    let fit = (r.w / all.max(1.0)).min(1.0);
+    let mut x = r.center().x - all * fit / 2.0;
+    let mut put = |s: &str, size: f32, w: f32, side: Side| {
+        // Both sizes stand on one line.
+        let down = 0.36 * (large - size) * fit;
+        // With some room on the sides that do not hold it, so that nothing is cut.
+        let (left, right) = (if side == Side::Left { 0.0 } else { 4.0 }, if side == Side::Right { 0.0 } else { 4.0 });
+        ui.paint.text(Rect::new(x - left, r.y + down, w * fit + left + right, r.h), s, size * fit, Weight::Bold, side, ink);
+        x += w * fit;
+    };
+    if !before.is_empty() {
+        put(before, small, side(before), Side::Left);
     }
-    let mut x = r.right() - all;
-    for p in parts {
-        let w = room(p);
-        let side = if p.starts_with(char::is_whitespace) { Side::Right } else { Side::Middle };
-        ui.paint.text(Rect::new(x - 2.0, r.y, w + if side == Side::Right { 2.0 } else { 4.0 }, r.h), p.trim(), size, Weight::Bold, side, ink);
-        x += w;
+    if clock.counts {
+        for c in text[from..to].chars() {
+            put(c.encode_utf8(&mut [0; 4]), large, number(c), Side::Middle);
+        }
+    } else {
+        put(&text[from..to], large, middle, Side::Middle);
+    }
+    if !after.is_empty() {
+        put(after, small, side(after), Side::Right);
     }
 }
 
@@ -454,6 +566,8 @@ pub struct Clock<'a> {
     pub time: &'a str,
     /// It has its seconds.
     pub counts: bool,
+    /// The dock stands at the side of the screen.
+    pub tall: bool,
     /// The tray is open.
     pub tray: bool,
     pub date: &'a str,
@@ -483,7 +597,8 @@ pub fn under(ui: &Ui, dock: &Dock, apps: usize) -> Option<usize> {
 /// Where the dock leaves anything on the screen at rest, shadows and all.
 pub fn reach(ui: &Ui, dock: &Dock) -> Rect {
     let b = ui.board.bounds();
-    if dock.edge != 0 { return dock.apps.union(&dock.launcher).union(&dock.now).grown(38.0); }
+    if !lies(dock.edge) { return dock.apps.union(&dock.launcher).union(&dock.now).grown(38.0); }
+    if dock.edge == TOP { return Rect::new(0.0, 0.0, b.w, dock.apps.bottom() + 90.0); }
     let y = dock.apps.y - 90.0;
     Rect::new(0.0, y, b.w, b.h - y)
 }
@@ -496,7 +611,7 @@ pub fn looks(ui: &Ui, dock: &Dock, apps: &[Entry], away: &[Open], clock: &Clock,
         return None;
     }
     let mut h = std::hash::DefaultHasher::new();
-    render::glass::recipe::appearance().hash(&mut h);
+    render::glass::recipe::chosen().hash(&mut h);
     for r in [dock.launcher, dock.apps, dock.now] {
         [r.x, r.y, r.w, r.h].map(f32::to_bits).hash(&mut h);
     }
@@ -506,7 +621,7 @@ pub fn looks(ui: &Ui, dock: &Dock, apps: &[Entry], away: &[Open], clock: &Clock,
     dock.parts.map(|(x, w)| (x.to_bits(), w.to_bits())).hash(&mut h);
     let away: Vec<_> = away.iter().filter(|o| matches!(o, Open::Launcher | Open::Tools | Open::Run | Open::Now | Open::Tray | Open::Menu(_))).collect();
     format!("{away:?} {:?}", clock.state).hash(&mut h);
-    (clock.time, clock.date, clock.tray, c.lift, ui.dark(), ui.still, shot).hash(&mut h);
+    (clock.time, clock.date, clock.tray, c.lift, ui.dark(), ui.tone(), ui.still, shot).hash(&mut h);
     Some(h.finish())
 }
 
@@ -517,14 +632,14 @@ pub fn sides(ui: &Ui, dock: &Dock, away: &[Open], clock: &Clock, shot: u64) -> O
         return None;
     }
     let mut h = std::hash::DefaultHasher::new();
-    render::glass::recipe::appearance().hash(&mut h);
+    render::glass::recipe::chosen().hash(&mut h);
     for r in [dock.launcher, dock.apps, dock.now] {
         [r.x, r.y, r.w, r.h].map(f32::to_bits).hash(&mut h);
     }
     dock.parts.map(|(x, w)| (x.to_bits(), w.to_bits())).hash(&mut h);
     let away = [Open::Launcher, Open::Tools, Open::Run, Open::Now, Open::Tray].map(|o| away.contains(&o));
     format!("{:?}", clock.state).hash(&mut h);
-    (away, clock.time, clock.date, clock.tray, ui.dark(), ui.still, shot).hash(&mut h);
+    (away, clock.time, clock.date, clock.tray, ui.dark(), ui.tone(), ui.still, shot).hash(&mut h);
     Some(h.finish())
 }
 
@@ -535,9 +650,6 @@ pub fn draw(
     ui: &Ui, wall: &Canvas, dock: &Dock, apps: &[Entry], away: &[Open], open: bool, clock: &Clock, c: &Config, peeking: bool,
     sides: Option<u64>, kept: &mut Option<(u64, Print, ui::Moves)>, tug: Option<usize>,
 ) -> Option<Did> {
-    if dock.edge != 0 {
-        return vertical(ui, wall, dock, apps, away, open, clock, c, tug);
-    }
     let mut did = if let (Some(now), Some((was, print, moves))) = (sides, &*kept) && now == *was {
         ui.board.again(print);
         ui.keep_up(moves);
@@ -550,20 +662,22 @@ pub fn draw(
     let round = |r: Rect| r.shorter() / 2.0;
 
     // The apps. The glass follows the pointer from one to the next.
-    let cells: Vec<_> = (0..apps.len()).map(|i| (dock.cell(i).shifted(astray(ui, dock, &apps[i], i), 0.0), ui.touch(id(("app", &apps[i].path, &apps[i].name)), dock.cell(i)))).collect();
+    let shifted = |r: Rect, by: f32| if lies(dock.edge) { r.shifted(by, 0.0) } else { r.shifted(0.0, by) };
+    let middle = |r: Rect| dock.axis(r.center());
+    let cells: Vec<_> = (0..apps.len()).map(|i| (shifted(dock.cell(i), astray(ui, dock, &apps[i], i)), ui.touch(id(("app", &apps[i].path, &apps[i].name)), dock.cell(i)))).collect();
     let on = tug.or_else(|| cells.iter().position(|(_, t)| t.hover)).filter(|i| !away.contains(&Open::Menu(*i)));
     let hill = id("hill");
     let k = dock.k;
     let up = ui.spring(hill, 1, if on.is_some() && c.lift { 1.0 } else { 0.0 }, 0.34, 0.62);
     // Only spring between apps. The hover and active marks ride along with the row.
-    let row = dock.row_x();
-    let goal = on.map_or_else(|| ui.kept(hill, 3), |i| cells[i].0.center().x - row);
+    let row = dock.row();
+    let goal = on.map_or_else(|| ui.kept(hill, 3), |i| middle(cells[i].0) - row);
     ui.put(hill, 3, goal);
     if tug.is_none() && on.is_some() && up < 0.04 && ui.spring_now(hill, 2) < 0.04 {
         ui.put(hill, 0, goal);
     }
     let x = row + if tug.is_some() { goal } else { ui.spring(hill, 0, goal, 0.3, 0.74) };
-    let bump = Rect::around(point(x, dock.apps.center().y - RISE * k * up), 60.0 * k, dock.apps.h - 6.0);
+    let bump = dock.mark(dock.on(x, RISE * k * up), 60.0 * k, dock.deep() - 6.0);
     let mut pane = Pane { ..Pane::new(dock.apps, round(dock.apps), ui.tone()).over(wall) };
     if up > 0.01 {
         (pane.other, pane.melt) = (Some((bump, 24.0 * k)), 7.0 * up.clamp(0.0, 1.0));
@@ -578,16 +692,15 @@ pub fn draw(
     let lens = id("dock-lens");
     let front = apps.iter().position(|a| a.active);
     let there = ui.spring(lens, 1, if front.is_some() { 1.0 } else { 0.0 }, 0.26, 1.0).clamp(0.0, 1.0);
-    let goal = front.map_or_else(|| ui.spring_now(lens, 0), |i| cells[i].0.center().x - row);
+    let goal = front.map_or_else(|| ui.spring_now(lens, 0), |i| middle(cells[i].0) - row);
     if front.is_some() && (there < 0.05 || front == tug) {
         ui.put(lens, 0, goal);
     }
     let lx = ui.spring(lens, 0, goal, 0.34, 0.76);
     if there > 0.01 {
         let far = ((lx - goal).abs() / (CELL * k)).min(1.0);
-        let r = Rect::around(point(row + lx, dock.apps.bottom() - 5.0 * k), (15.0 + 12.0 * far) * k * there, 3.4 * k);
-        ui.paint.plate(r, r.h / 2.0, faded(ui.ink.text, 0.92 * there));
-
+        let r = dock.mark(dock.foot(row + lx), (15.0 + 12.0 * far) * k * there, 3.4 * k);
+        ui.paint.plate(r, r.shorter() / 2.0, faded(ui.ink.text, 0.92 * there));
     }
 
     // The one in the hand goes over the others.
@@ -599,11 +712,11 @@ pub fn draw(
         // An open app has a point of light at its foot.
         let run_t = ui.spring(id(("run-dot", &app.path, &app.name)), 0, if app.running && !app.active { 1.0 } else { 0.0 }, 0.22, 1.0).clamp(0.0, 1.0);
         if run_t > 0.01 {
-            ui.paint.disc(point(cell.center().x, dock.apps.bottom() - 5.0 * k), if app.calls { 2.6 } else { 2.0 * run_t.sqrt() } * k, if app.calls { ui.ink.lit } else { faded(ui.ink.text, 0.55 * run_t) });
+            ui.paint.disc(dock.foot(middle(*cell)), if app.calls { 2.6 } else { 2.0 * run_t.sqrt() } * k, if app.calls { ui.ink.lit } else { faded(ui.ink.text, 0.55 * run_t) });
         }
         if app.path == crate::art::BIN {
             // It stands apart from the apps, and lights up under files that are held over it.
-            ui.paint.plate(Rect::around(point(cell.x, dock.apps.center().y), 1.5, 26.0 * k), 0.75, faded(ui.ink.text, 0.22));
+            ui.paint.plate(dock.mark(dock.on(dock.axis(cell.origin()), 0.0), 1.5, 26.0 * k), 0.75, faded(ui.ink.text, 0.22));
             let aimed = ui.spring(id("bin aimed"), 1, ui.kept(id("bin aimed"), 0), 0.18, 1.0).clamp(0.0, 1.0);
             ui.paint.disc(cell.center(), 25.0 * k, faded(ui.ink.hover, 2.0 * aimed));
         }
@@ -613,7 +726,9 @@ pub fn draw(
         // A hop, a smaller one, and still.
         let hop = ui.spring(id(("hop", &app.path)), 0, if app.calls { 1.0 } else { 0.0 }, if app.calls { 0.62 } else { 0.01 }, 0.46);
         let up = self::up(ui, dock, app, i);
-        let r = dock.icon(i, up).shifted(astray(ui, dock, app, i), if app.calls { -10.0 * k * (4.0 * hop * (1.0 - hop)).abs().min(1.0) } else { 0.0 });
+        let hop = if app.calls { 10.0 * k * (4.0 * hop * (1.0 - hop)).abs().min(1.0) } else { 0.0 };
+        let r = dock.icon(i, up);
+        let r = Rect::around(dock.on(middle(r) + astray(ui, dock, app, i), (2.0 + (RISE - 2.0) * up) * k + hop), r.w, r.h);
         let face = r.grown(-0.04 * r.w * touch.flex() - 0.3 * r.w * (1.0 - came).max(0.0));
         // On its way between its two sizes a kept picture will do; where it comes to rest it is drawn in full.
         if came < 0.98 {
@@ -634,11 +749,12 @@ pub fn draw(
         }
     }
 
-    // Its name floats above it, a drop of its own.
+    // Its name floats beyond it, a drop of its own.
     let named = on.filter(|_| !open && c.names && !peeking && tug.is_none());
     let seen = ui.spring(hill, 2, if named.is_some() { 1.0 } else { 0.0 }, 0.26, 1.0);
     if let Some(app) = apps.get(((x - row) / (CELL * k)).max(0.0) as usize).filter(|_| seen > 0.02) {
-        name(ui, wall, point(x, dock.apps.y - if c.lift { RISE * k } else { 0.0 } - 27.0 + 8.0 * (1.0 - seen)), &app.name, seen);
+        let off = dock.deep() / 2.0 + if c.lift { RISE * k } else { 0.0 } + 12.0 - 8.0 * (1.0 - seen);
+        name(ui, wall, dock, x, off, &app.name, seen);
     }
 
     if ui.pointer.menu && did.is_none() && ui.over(dock.launcher) {
@@ -657,60 +773,15 @@ fn group_face(ui: &Ui, r: Rect, app: &Entry) -> bool {
     true
 }
 
-fn vertical(ui: &Ui, wall: &Canvas, dock: &Dock, apps: &[Entry], away: &[Open], open: bool, clock: &Clock, c: &Config, tug: Option<usize>) -> Option<Did> {
-    let mut did = start(ui, wall, dock, away, open);
-    let _ = ui.board.pane(&Pane::new(dock.apps, dock.apps.shorter() * 0.5, ui.tone()).over(wall));
-    let dir = if dock.edge == 1 { 1.0 } else { -1.0 };
-    for (i, app) in apps.iter().enumerate() {
-        if away.contains(&Open::Menu(i)) { continue; }
-        let cell = dock.cell(i);
-        let touch = ui.touch(id(("app", &app.path, &app.name)), cell);
-        let rise = ui.spring(slot(app), 3, f32::from(c.lift && (touch.hover || tug == Some(i))), 0.26, 0.78);
-        let face = dock.icon(i, rise).shifted(0.0, astray(ui, dock, app, i));
-        app_face(ui, face, app);
-        let run = ui.spring(slot(app), 4, if app.active { 15.0 } else if app.running { 4.0 } else { 0.0 }, 0.24, 0.84);
-        if run > 0.1 {
-            let pos = point(cell.center().x - dir * (cell.w / 2.0 - 5.0), cell.center().y);
-            ui.paint.plate(Rect::around(pos, 3.5, run), 1.75, ui.ink.text);
-        }
-        if !open && c.names { ui.hint(&touch, &app.name, cell); }
-        if touch.clicked { did = Some(Did::App(i)); }
-        if touch.hover && ui.pointer.menu { did = Some(Did::Menu(i)); }
-    }
-    if !away.contains(&Open::Now) {
-        let r = dock.now;
-        let _ = ui.board.pane(&Pane::new(r, r.w * 0.5, ui.tone()).over(wall));
-        let key = dock.keyboard();
-        let r = if key.h > 1.0 {
-            let touch = ui.touch(id("osk"), key);
-            let at = key.center() + point(0.0, 3.0 * dock.k);
-            ui::controls::pressed(ui, id("osk"), &touch, Rect::around(at, 36.0 * dock.k, 36.0 * dock.k), white(0.0), 1.0);
-            ui.paint.icon(at, Icon::Keyboard, 26.0 * dock.k, ui.ink.text, touch.t);
-            if !open { ui.hint(&touch, "On-Screen Keyboard", key); }
-            if touch.clicked { did = Some(Did::Keyboard); }
-            Rect::new(r.x, key.bottom(), r.w, r.h - key.h)
-        } else { r };
-        let touch = ui.touch(id("clock-rail"), r);
-        ui.paint.text(r, clock.time.split_whitespace().next().unwrap_or_default(), 15.0 * dock.k, Weight::Bold, Side::Middle, ui.ink.text);
-        ui.hint(&touch, clock.long, r);
-        if touch.clicked { did = Some(Did::Open(Open::Now)); }
-        if touch.hover && ui.pointer.menu { did = Some(Did::Tray); }
-    }
-    if ui.pointer.menu && ui.over(dock.launcher) { did = Some(Did::Open(Open::Tools)); }
-    if ui.pointer.menu && ui.over(dock.apps) && did.is_none() { did = Some(Did::Settings); }
-    did
-}
-
 /// Apps that just left draw in where they stood while the row closes up.
 pub fn leaving(ui: &Ui, dock: &Dock, gone: &mut Vec<(Entry, f32)>) {
-    if dock.edge != 0 { gone.clear(); return; }
     gone.retain(|(app, x)| {
         let k = ui.spring_from(id(("app-out", &app.path, &app.name)), 0, 1.0, 0.0, 0.26, 1.0).clamp(0.0, 1.0);
         if k < 0.02 {
             return false;
         }
         let size = dock.icon(0, 0.0).w * (0.4 + 0.6 * k);
-        let face = Rect::around(point(*x, dock.icon(0, 0.0).center().y), size, size);
+        let face = Rect::around(dock.on(*x, 2.0 * dock.k), size, size);
         ui.paint.rounded(face.grown(size), 0.0, k, || growing(ui, face, app, dock.icon(0, 1.0).w));
         true
     });
@@ -756,29 +827,33 @@ fn beside(ui: &Ui, wall: &Canvas, dock: &Dock, away: &[Open], open: bool, clock:
         let clips = ui.touch(id("clips"), dock.clips());
         let key = dock.keyboard();
         let keyboard = ui.touch(id("osk"), key);
-        let rest = Rect::new(key.right(), dock.now.y, (dock.now.right() - key.right()).max(0.0), dock.now.h);
+        let rest = if lies(dock.edge) {
+            Rect::new(key.right(), dock.now.y, (dock.now.right() - key.right()).max(0.0), dock.now.h)
+        } else {
+            Rect::new(dock.now.x, key.bottom(), dock.now.w, (dock.now.bottom() - key.bottom()).max(0.0))
+        };
         let touch = ui.touch(id("now"), rest);
         let r = ui.give(id("now"), &touch, dock.now);
         let light = ui.light(id("corner-light"), dock.now);
         let _ = ui.board.pane(&Pane { light, ..Pane::new(r, round(r), ui.tone()).over(wall) });
-        ui.paint.plate(r, r.h, faded(wash, touch.wash));
-        if dock.tray().w > 1.0 {
+        ui.paint.plate(r, round(r), faded(wash, touch.wash));
+        if dock.tray().shorter() > 1.0 {
             ui::controls::pressed(ui, id("tray"), &tray, Rect::around(dock.tray().center(), 36.0 * k, 36.0 * k), white(0.0), 1.0);
         }
         if !open { ui.hint(&tray, "System tray", dock.tray()); }
         if tray.clicked { did = Some(Did::Tray); }
-        if dock.clips().w > 1.0 {
+        if dock.clips().shorter() > 1.0 {
             ui::controls::pressed(ui, id("clips"), &clips, Rect::around(dock.clips().center(), 36.0 * k, 36.0 * k), white(0.0), 1.0);
         }
-        if key.w > 1.0 {
+        if key.shorter() > 1.0 {
             ui::controls::pressed(ui, id("osk"), &keyboard, Rect::around(key.center(), 36.0 * k, 36.0 * k), white(0.0), 1.0);
             if !open { ui.hint(&keyboard, "On-Screen Keyboard", key); }
             if keyboard.clicked { did = Some(Did::Keyboard); }
         }
         let acts = [tray.t, clips.t, keyboard.t, ui.act_in(id("net"), &touch, dock.net()), ui.act_in(id("sound"), &touch, dock.sound())];
         // Drawing together to nothing, or coming out of it, it holds its words in.
-        if r.h < HEIGHT * k - 4.0 {
-            ui.paint.rounded(r, round(r), (r.h / (HEIGHT * k)).clamp(0.0, 1.0), || now_face(ui, r, &dock.parts, clock, acts));
+        if r.shorter() < HEIGHT * k - 4.0 {
+            ui.paint.rounded(r, round(r), (r.shorter() / (HEIGHT * k)).clamp(0.0, 1.0), || now_face(ui, r, &dock.parts, clock, acts));
         } else {
             now_face(ui, r, &dock.parts, clock, acts);
         }
@@ -827,9 +902,10 @@ pub fn app_face(ui: &Ui, r: Rect, app: &Entry) {
     }
 }
 
-fn name(ui: &Ui, wall: &Canvas, at: Point, s: &str, seen: f32) {
+/// The name of what stands `along` the dock, `off` its middle.
+fn name(ui: &Ui, wall: &Canvas, dock: &Dock, along: f32, off: f32, s: &str, seen: f32) {
     let w = (ui.paint.width(s, 13.0, Weight::Medium) + 28.0).min(260.0);
-    let r = Rect::around(at, w, 30.0);
+    let r = Rect::around(dock.on(along, off + if lies(dock.edge) { 15.0 } else { w / 2.0 }), w, 30.0);
     let pane = Pane { look: Recipe::hint(ui.tone()), opacity: seen.clamp(0.0, 1.0), ..Pane::new(r, 15.0, ui.tone()).over(wall) };
     let _ = ui.board.pane(&pane);
     let words = Rect::new(r.x + 13.0, r.y, r.w - 26.0, r.h);
@@ -883,7 +959,7 @@ mod tests {
             start: crate::open::Start::Id(String::new()),
             path: format!(r"C:\Apps\{n}.exe"),
             icon: shelldata::Image { width: 1, height: 1, bgra: vec![255; 4] },
-            light: ui::ink::WHITE,
+            light: WHITE,
             running: n == 3,
             active: n == 3,
             kept: true,
@@ -897,8 +973,8 @@ mod tests {
         let run = |s: &mut crate::scene::Scene, what: &str| {
             for i in 0..300 {
                 s.frame(0.01).unwrap();
-                let dock = Dock::gliding(&s.ui, &s.dock(), 0.3);
-                let mark = dock.row_x() + s.ui.spring_now(id("dock-lens"), 0);
+                let dock = Dock::gliding(&s.ui, &s.dock(), 0.3, 90.0);
+                let mark = dock.row() + s.ui.spring_now(id("dock-lens"), 0);
                 let drift = mark - dock.icon(3, 0.0).center().x;
                 assert!(drift.abs() < 0.01, "active marker off by {drift} on frame {i} {what}");
                 for n in 0..4 {
@@ -919,12 +995,33 @@ mod tests {
         }
     }
 
+    /// The light in the glass of an open panel comes up under the pointer and goes out behind it.
+    #[test]
+    fn an_open_panel_is_lit_where_the_pointer_is() {
+        let mut s = crate::scene::Scene::new(&render::Device::new().unwrap(), (1280, 1000), 1.0, true).unwrap();
+        (s.dock_only, s.ui.still) = (true, false);
+        let stock = s.stock(crate::art::Art { wallpaper: None, docked: Vec::new(), all: Vec::new() }).unwrap();
+        s.furnish(stock);
+        s.toggle(Some(Open::Now));
+        let light = |s: &mut crate::scene::Scene, at: Option<ui::Point>| {
+            s.ui.pointer.at = at;
+            for _ in 0..200 {
+                s.frame(0.01).unwrap();
+            }
+            s.ui.spring_now(id("panel-light"), 245)
+        };
+        assert!(light(&mut s, None) < 0.02);
+        let middle = s.cover().unwrap().center();
+        assert!(light(&mut s, Some(middle)) > 0.9);
+        assert!(light(&mut s, None) < 0.02);
+    }
+
     /// The icon rides home on a round drop: its corners are back before the drop is gone, and it lands as large as it stays.
     #[test]
     fn an_icon_comes_back_from_its_menu_whole() {
         let app = |n: usize| crate::art::App {
             name: format!("App {n}"), start: crate::open::Start::Id(String::new()), path: format!(r"C:\Apps\{n}.exe"),
-            icon: shelldata::Image { width: 1, height: 1, bgra: vec![255; 4] }, light: ui::ink::WHITE,
+            icon: shelldata::Image { width: 1, height: 1, bgra: vec![255; 4] }, light: WHITE,
             running: false, active: false, kept: true, far: None,
         };
         let size = (1280usize, 720usize);

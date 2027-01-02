@@ -383,6 +383,13 @@ pub fn file_icons(paths: &[&str], px: i32) -> Vec<Option<shelldata::Image>> {
 /// What `--read` does.
 pub fn tell(what: &str) {
     use std::io::{BufRead, Write};
+    // What is asked for here is read here.
+    icons_kept::reads();
+    if let Some(path) = what.strip_prefix("picture:") {
+        let _ = icons_kept::icon(path, "");
+        let _ = std::io::stdout().lock().write_all(&icons_kept::tell());
+        return;
+    }
     if what == "file-icons" {
         let mut lines = std::io::BufReader::new(std::io::stdin()).lines().map_while(Result::ok);
         let px: i32 = lines.next().and_then(|l| l.parse().ok()).unwrap_or(48);

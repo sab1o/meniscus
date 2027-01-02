@@ -5,7 +5,7 @@ use crate::runline::{self, History, Hint, Kind};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::mpsc::{Sender, channel};
-use ui::ink::{faded, white};
+use ui::ink::white;
 use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
@@ -249,7 +249,7 @@ impl RunBox {
         ui.paint.text(title, "Run", 15.0, Weight::Bold, Side::Left, ui.ink.text);
 
         let bar = Rect::new(r.x + PAD + shake, r.y + PAD + HEAD, r.w - 2.0 * PAD, FIELD);
-        ui.paint.plate(bar, bar.h / 2.0, ui.ink.fill);
+        ui::controls::tile(ui, bar, bar.h / 2.0, ui.ink.fill, 1.0);
         let mut hint = None;
         for (i, (icon, says)) in [(Icon::Folder, "Browse"), (Icon::Shield, "Run as administrator  Ctrl+Shift+Enter")].into_iter().enumerate() {
             let at = point(bar.right() - 24.0 - 36.0 * i as f32, bar.center().y);
@@ -281,10 +281,13 @@ impl RunBox {
             y += WHY;
         }
         y += 6.0;
+        let plate = ui::list::plate(ui, id("run-rows"), Rect::new(r.x + PAD, y, r.w - 2.0 * PAD, ROW));
         for (i, h) in self.hints.iter().enumerate() {
             let row = Rect::new(r.x + PAD, y + i as f32 * ROW, r.w - 2.0 * PAD, ROW);
             let t = ui.touch(id(("run-row", i)), row);
-            ui.paint.plate(Rect::new(row.x, row.y + 1.0, row.w, row.h - 2.0), ROW / 2.0 - 1.0, faded(ui.ink.hover, t.wash.max(f32::from(self.chosen == Some(i)))));
+            if t.hover || self.chosen == Some(i) && !self.hints.iter().enumerate().any(|(n, _)| n != i && ui.over(Rect { y: y + n as f32 * ROW, ..row })) {
+                plate.on(ui::list::lies(row));
+            }
             let at = point(row.x + 24.0, row.center().y);
             match h.file.as_ref().and_then(|f| self.icons.get(f)) {
                 Some(picture) => ui.paint.image(Rect::around(at, 24.0, 24.0), picture, 1.0),

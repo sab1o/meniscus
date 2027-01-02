@@ -18,8 +18,8 @@ public static class Hlsl{
 foreach ($shader in 'render\src\glass\glass', 'meniscus\src\replay\pointer') {
     $path = Join-Path (Resolve-Path (Join-Path $PSScriptRoot '..\crates')).Path $shader
     $from = [IO.File]::ReadAllBytes("$path.hlsl")
-    foreach ($stage in @(('vertex', 'vs_5_0', 'vs'), ('pixel', 'ps_5_0', 'ps'), ('lens', 'ps_5_0', 'lens'))) {
-        if ($stage[2] -eq 'lens' -and $shader -notlike '*glass') { continue }
+    foreach ($stage in @(('vertex', 'vs_5_0', 'vs'), ('pixel', 'ps_5_0', 'ps'), ('lens', 'ps_5_0', 'lens'), ('edge', 'ps_5_0', 'edge'))) {
+        if ($stage[2] -in 'lens', 'edge' -and $shader -notlike '*glass') { continue }
         $made = [Hlsl]::Make($from, $stage[0], $stage[1])
         [IO.File]::WriteAllBytes("$path.$($stage[2]).cso", $made)
         "$(Split-Path $path -Leaf).$($stage[2]).cso: $($made.Length) bytes"

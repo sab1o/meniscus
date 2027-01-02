@@ -384,7 +384,7 @@ fn fresh(forced: Option<bool>, args: &[String]) -> Result<()> {
         let mut inner = RECT::default();
         let _ = GetClientRect(hwnd, &mut inner);
         let size = (inner.right.max(1) as u32, inner.bottom.max(1) as u32);
-        let surface = Surface::on(&dev, hwnd, size.0, size.1, 2)?;
+        let surface = crate::frame::surface(&dev, hwnd, size, forced.unwrap_or_else(style::dark))?;
         let mut files = Files::new(&dev, size, scale, forced.unwrap_or_else(style::dark), hwnd.0 as isize, &path, marked, ahead)?;
         // What was seen stays as it is: nothing grows or fades in again.
         files.ui.still = there.is_some() || !style::motion();
@@ -485,6 +485,7 @@ fn wake(forced: Option<bool>, made: standby::Made, args: &[String], show: bool) 
         let _ = GetClientRect(hwnd, &mut inner);
         let size = (inner.right.max(1) as u32, inner.bottom.max(1) as u32);
         surface.resize(size.0, size.1)?;
+        crate::frame::rim(&surface, hwnd, dark);
         let mut files = Files::new(&dev, size, scale, dark, hwnd.0 as isize, &path, marked, ahead)?;
         files.ui.still = !style::motion();
         // Rows that are there already come with the window: they would fade in twice.
@@ -595,7 +596,7 @@ pub fn pick(forced: Option<bool>) -> Result<()> {
         let mut inner = RECT::default();
         let _ = GetClientRect(hwnd, &mut inner);
         let size = (inner.right.max(1) as u32, inner.bottom.max(1) as u32);
-        let surface = Surface::on(&dev, hwnd, size.0, size.1, 2)?;
+        let surface = crate::frame::surface(&dev, hwnd, size, dark)?;
         let mut files = Files::new(&dev, size, scale, dark, hwnd.0 as isize, &path, None, ahead)?;
         files.ui.still = !style::motion();
         files.there = files.filled();
@@ -709,7 +710,8 @@ impl Window {
         if self.files.ui.turn_to(Ink::page(dark)) {
             self.again();
         }
-        crate::frame::rim(self.hwnd, self.files.ui.dark());
+        crate::ground::lay(&self.files.ui);
+        crate::frame::rim(&self.surface, self.hwnd, self.files.ui.dark());
         self.files.ui.still = !style::motion();
     }
 
@@ -898,7 +900,10 @@ extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) ->
                 });
                 return DefWindowProcW(hwnd, msg, wparam, lparam);
             }
-            WM_NCACTIVATE => return crate::frame::activate(hwnd, wparam),
+            WM_NCACTIVATE => {
+                with(|w| w.surface.awake(wparam.0 != 0));
+                return crate::frame::activate(hwnd, wparam);
+            }
             WM_ACTIVATE if wparam.0 & 0xffff == WA_INACTIVE as usize => {
                 with(|w| {
                     w.files.high_unit = None;

@@ -1,7 +1,8 @@
 //! The frame Windows keeps round a window of ours: none of it is drawn, yet the window has Windows'
-//! shadow, larger while it is the active one, and its round corners. DWM does all of it, so it costs
-//! nothing here; it leaves both off by itself while a window is maximized.
+//! shadow, larger while it is the active one. The corners and the hairline are our own (`Surface::window`):
+//! those of Windows are far tighter than what stands in them.
 
+use render::{Device, Surface};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::UI::Controls::MARGINS;
@@ -14,8 +15,16 @@ const RIM: u32 = 0x004E_4A4A;
 pub fn dress(hwnd: HWND, dark: bool) {
     // SAFETY: our own window.
     let _ = unsafe { DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cyTopHeight: 1, ..Default::default() }) };
-    round(hwnd, true);
-    rim(hwnd, dark);
+    set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND);
+    set(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+    set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, i32::from(dark));
+}
+
+/// What a window with a frame is drawn on.
+pub fn surface(dev: &Device, hwnd: HWND, (w, h): (u32, u32), dark: bool) -> windows_core::Result<Surface> {
+    let made = Surface::window(dev, hwnd, w, h)?;
+    rim(&made, hwnd, dark);
+    Ok(made)
 }
 
 fn set<T>(hwnd: HWND, what: DWMWINDOWATTRIBUTE, value: T) {
@@ -23,18 +32,10 @@ fn set<T>(hwnd: HWND, what: DWMWINDOWATTRIBUTE, value: T) {
     let _ = unsafe { DwmSetWindowAttribute(hwnd, what, (&raw const value).cast(), size_of::<T>() as u32) };
 }
 
-pub fn round(hwnd: HWND, on: bool) {
-    set(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, if on { DWMWCP_ROUND } else { DWMWCP_DONOTROUND });
-}
-
 /// The hairline round the window: a light one in the dark, none in the light.
-pub fn rim(hwnd: HWND, dark: bool) {
+pub fn rim(on: &Surface, hwnd: HWND, dark: bool) {
     set(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, i32::from(dark));
-    set(hwnd, DWMWA_BORDER_COLOR, if dark { RIM } else { DWMWA_COLOR_NONE });
-}
-
-pub fn no_rim(hwnd: HWND) {
-    set(hwnd, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE);
+    on.rim(dark.then_some(RIM));
 }
 
 /// Whether Windows animates this window as it opens, shrinks, grows and closes.

@@ -177,7 +177,8 @@ impl Page {
         self.tall = y + off - list.y + 8.0;
         let ui = &self.ui;
         ui.paint.plate(Rect::new(r.x, 0.0, r.w, list.y), 0.0, ui.ink.page);
-        ui.paint.text(Rect::new(r.x + 20.0, NAV - 22.0, 200.0, 36.0), "Details", 17.0, Weight::Bold, Side::Left, ui.ink.text);
+        self.edges(list, off);
+        ui.paint.text(self.title_at(r), "Details", NAME, Weight::Bold, Side::Left, ui.ink.text);
         let (mut sort, mut columns) = (None, None);
         // The edges first: a press on one is not a press on its heading.
         let mut over = self.sizing.is_some();

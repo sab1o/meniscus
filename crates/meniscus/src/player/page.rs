@@ -27,6 +27,8 @@ use windows_core::Result;
 pub const RATES: [f64; 7] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 /// The line of the volume stays out so long after a key or the wheel.
 const LOUD: Duration = Duration::from_millis(1300);
+/// Films are seen in the dark, whatever the rest looks like: nothing bright lies beside them.
+const DARK: bool = true;
 /// Two clicks within this time are one.
 const TWICE: Duration = Duration::from_millis(400);
 
@@ -127,9 +129,9 @@ pub struct Page {
 }
 
 impl Page {
-    pub fn new(dev: &Device, size: (u32, u32), scale: f32, dark: bool, path: &str) -> Result<Self> {
-        let mut ui = Ui::new(dev, size, scale, dark)?;
-        ui.turn_to(Ink::page(dark));
+    pub fn new(dev: &Device, size: (u32, u32), scale: f32, path: &str) -> Result<Self> {
+        let mut ui = Ui::new(dev, size, scale, DARK)?;
+        ui.turn_to(Ink::page(DARK));
         Ok(Self {
             ui,
             win: State::default(),
@@ -855,6 +857,10 @@ impl show::Page for Page {
         &mut self.win
     }
 
+    fn ink(&self, _dark: bool) -> Ink {
+        Ink::page(DARK)
+    }
+
     fn title(&self) -> String {
         name(self.path()).to_string()
     }
@@ -971,7 +977,7 @@ mod tests {
     use crate::player::engine::Track;
 
     fn page() -> Page {
-        let mut p = Page::new(&Device::new().unwrap(), (1000, 600), 1.0, true, r"C:\nowhere\b.mp4").unwrap();
+        let mut p = Page::new(&Device::new().unwrap(), (1000, 600), 1.0, r"C:\nowhere\b.mp4").unwrap();
         p.opened(Facts { size: (1920, 1080), long: 100.0, sounds: vec![Track { at: 1, name: "One".into(), on: true }], heard: true });
         p.pretend((64, 36), &[90; 64 * 36 * 4]).unwrap();
         p.time(20.0);

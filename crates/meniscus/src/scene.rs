@@ -18,7 +18,7 @@ use start::power::Power;
 use render::glass::{Canvas, Low};
 use render::glass::recipe::Recipe;
 use ui::panel::Panel;
-use ui::ink::{Ink, Rgba};
+use ui::ink::Rgba;
 use ui::{Point, Rect, Touch, Ui, point};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use shelldata::apps;
@@ -227,7 +227,23 @@ pub enum DockFocus {
     Corner,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+/// The panes that go by what is behind them, next to the panels: see [`Ui::stand`].
+#[derive(Hash)]
+enum Who {
+    Dock,
+    Peek,
+    Loud,
+    Hint,
+    Panel(Open),
+}
+
+impl Who {
+    fn key(self) -> ui::Id {
+        ui::id(self)
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Open {
     Tray,
     Launcher,
@@ -276,6 +292,8 @@ pub struct Scene {
     pub only_behind: bool,
     /// How many such frames came one after another, and what the open panel holds, as a picture for them.
     alike: u32,
+    /// The glass its words were drawn for.
+    kept_on: render::glass::recipe::Tone,
     kept: Option<(Open, Rect, Rect, windows::Win32::Graphics::Direct2D::ID2D1Bitmap1)>,
     /// The dock at rest, as an earlier frame drew it, and what it depends on.
     print: Option<(u64, render::glass::board::Print, ui::Moves)>,
@@ -399,6 +417,7 @@ impl Scene {
             shot: 0,
             only_behind: false,
             alike: 0,
+            kept_on: render::glass::recipe::Tone::from(dark),
             kept: None,
             print: None,
             sides: None,
@@ -569,7 +588,7 @@ impl Scene {
             }
             return (None, false);
         }
-        let (first, step) = (dock.axis(dock.cell(0).center()), if dock.edge == 0 { dock.cell(0).w } else { dock.cell(0).h });
+        let (first, step) = (dock.axis(dock.cell(0).center()), if dock::lies(dock.edge) { dock.cell(0).w } else { dock.cell(0).h });
         let x = (dock.axis(at) - tug.grab).clamp(first, first + step * last as f32);
         let to = (((x - first) / step).round().max(0.0) as usize).min(last);
         if crate::field::held(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT)
@@ -633,7 +652,15 @@ impl Scene {
     }
 
     pub fn grid(&self) -> Grid {
-        Grid::new(self.config.icons, self.ui.board.bounds().w, self.panel_floor(&self.dock_at_rest()) - 40.0)
+        let (dock, b) = (self.dock_at_rest(), self.ui.board.bounds());
+        // Beside a dock at the side, as far as that reaches.
+        let beside = if self.config.hides { 0.0 } else { self.reserve_dips() };
+        let (from, to) = match dock.edge {
+            1 => (beside, b.w),
+            2 => (0.0, b.w - beside),
+            _ => (0.0, b.w),
+        };
+        Grid::new(self.config.icons, (from, to), (if dock.edge == dock::TOP { beside } else { 0.0 }, self.panel_floor(&dock) - 40.0))
     }
 
     /// The files of Windows' desktop, read anew.
@@ -885,7 +912,7 @@ impl Scene {
     }
 
     pub fn set_dark(&mut self, dark: bool) {
-        self.ui.turn_to(Ink::of(dark));
+        self.ui.set_night(dark);
     }
 
     /// Whether the dock misses an open app, or shows one that is neither kept nor open.
@@ -944,10 +971,7 @@ impl Scene {
         // Windows lists the one used last first. Here an app stays where it came up.
         let place = |a: &Entry| self.docked.iter().position(|d| d.path == a.path).unwrap_or(usize::MAX);
         docked.sort_by_key(|a| (!a.kept, if a.kept { 0 } else { place(a) }));
-        // What was put in order by hand stays so; an app that comes up anew goes to the end.
-        let order = &self.config.order;
-        docked.sort_by_key(|a| order.iter().position(|p| *p == a.path).filter(|_| a.kept || place(a) != usize::MAX).unwrap_or(usize::MAX));
-        docked.sort_by_key(|a| a.path == crate::art::BIN);
+        by_hand(&mut docked, &self.config.order, |a| a.kept || place(a) != usize::MAX);
         self.groups = self.collect_apps(&mut docked);
         // At the first sight of the dock all of them are there.
         if !self.docked.is_empty() {
@@ -959,7 +983,7 @@ impl Scene {
         let stood = self.dock_at_rest();
         for (i, a) in std::mem::replace(&mut self.docked, docked).into_iter().enumerate() {
             if !self.docked.iter().any(|d| d.path == a.path) {
-                self.parted.push((a, stood.cell(i).center().x));
+                self.parted.push((a, stood.axis(stood.cell(i).center())));
             }
         }
         self.relight();
@@ -978,9 +1002,7 @@ impl Scene {
     }
 
     pub fn entry(&self, a: App) -> Result<Entry> {
-        let on = if a.far.is_some() { None } else { Some(self.ui.paint.picture(a.icon.width, a.icon.height, &a.icon.to_premultiplied_bgra())?) };
-        let icon = Rc::new(Face { size: (a.icon.width, a.icon.height), far: a.far, on: on.into() });
-        Ok(Entry { name: a.name, start: a.start, path: a.path, icon, light: a.light, running: a.running, active: a.active, kept: a.kept, calls: false })
+        entry(&self.ui, a)
     }
 
     /// Another window came to the front: the lights follow. True when one changed.
@@ -1013,7 +1035,7 @@ impl Scene {
 
     /// Whether the dock shows a time that changes with every second.
     pub fn counts(&self) -> bool {
-        self.config.seconds && self.config.edge == 0 && self.config.corner[crate::config::CLOCK]
+        self.config.seconds && dock::lies(self.config.edge) && self.config.corner[crate::config::CLOCK]
     }
 
     /// The second changed. Whether it is a new minute too.
@@ -1082,6 +1104,11 @@ impl Scene {
     /// What the open panel covers.
     pub fn cover(&self) -> Option<Rect> {
         self.panels.last().filter(|p| p.is_open()).map(Panel::cover)
+    }
+
+    /// What it holds on the card, for `MENISCUS_HEAPS`.
+    pub fn holds(&self) -> String {
+        format!("wall {:?} backdrop {:?} low {:?}", self.wall.as_ref().map(|w| (w.0.size(), Rc::strong_count(w))), self.backdrop.as_ref().map(|b| b.size()), self.low_down.as_ref().map(|l| l.stands()))
     }
 
     /// Nothing moves: what only drawing needs goes, and the smaller sizes of the picture behind the dock.
@@ -1304,8 +1331,10 @@ impl Scene {
             return 0.0;
         }
         let dock = self.dock_at_rest();
-        if dock.edge != 0 { return dock.apps.w + 12.0; }
-        {
+        if !dock::lies(dock.edge) { return dock.apps.w + 12.0; }
+        if dock.edge == dock::TOP {
+            (dock.apps.bottom() + dock.apps.y).ceil()
+        } else {
             let floor = self.ui.board.bounds().bottom();
             (floor - dock.apps.y + floor - dock.apps.bottom()).ceil()
         }
@@ -1322,6 +1351,7 @@ impl Scene {
         let floor = self.ui.board.bounds().bottom();
         let edge = self.config.edge;
         if edge == 0 { out.iter_mut().for_each(|r| r.h = floor - r.y); }
+        else if edge == dock::TOP { out.iter_mut().for_each(|r| *r = Rect::new(r.x, 0.0, r.w, r.bottom().max(0.0))); }
         else { for r in &mut out { if edge == 1 { r.x -= 6.0; } r.w += 6.0; } }
         // The edge that brings it back. It stays while the dock shows: a pointer resting there holds it.
         if self.away || self.config.hides {
@@ -1329,6 +1359,7 @@ impl Scene {
             out.push(match edge {
                 1 => Rect::new(0.0, 0.0, EDGE, floor),
                 2 => Rect::new(w - EDGE, 0.0, EDGE, floor),
+                dock::TOP => Rect::new(0.0, 0.0, w, EDGE),
                 _ => Rect::new(0.0, floor - EDGE, w, EDGE),
             });
         }
@@ -1348,6 +1379,10 @@ impl Scene {
             out.push(match edge {
                 1 => Rect::new(r.x - 16.0, r.y, r.w + 16.0, r.h),
                 2 => Rect::new(r.x, r.y, r.w + 16.0, r.h),
+                dock::TOP => {
+                    let from = self.dock().apps.bottom() - 2.0;
+                    Rect::new(r.x, from, r.w, r.bottom() - from)
+                }
                 _ => Rect::new(r.x, r.y, r.w, self.dock().apps.y - r.y + 2.0),
             });
         }
@@ -1460,7 +1495,7 @@ impl Scene {
         if self.opened().is_some() || !(p.pressed || p.menu) {
             return None;
         }
-        let what = self.panels.iter().rev().find(|p| !p.is_open() && inside(at, p.home()))?.what;
+        let what = self.panels.iter().rev().find(|p| !p.is_open() && !p.leaves_it() && inside(at, p.home()))?.what;
         match what {
             Open::Launcher | Open::Tools | Open::Run => Some(Did::Open(if p.menu { Open::Tools } else { Open::Launcher })),
             Open::Menu(i) if i < self.docked.len() => Some(if p.menu { Did::Menu(i) } else { Did::App(i) }),
@@ -1653,7 +1688,7 @@ impl Scene {
         let Some((plays, cover)) = crate::media::take() else { return };
         self.now.plays = plays;
         if let Some(c) = cover {
-            self.now.cover = c.and_then(|i| self.ui.paint.picture(i.width, i.height, &i.to_premultiplied_bgra()).ok());
+            self.now.covered(&self.ui, c.as_ref());
         }
         self.now_fits();
     }
@@ -2060,15 +2095,17 @@ impl Scene {
 
     pub fn dock(&self) -> Dock {
         let mut dock = self.dock_at_rest();
-        if matches!(self.opened(), Some(Open::Launcher | Open::Tools | Open::Run)) {
+        // Only where the button is the panel now.
+        if self.panels.last().is_some_and(|p| p.is_open() && !p.leaves_it() && matches!(p.what, Open::Launcher | Open::Tools | Open::Run)) {
             dock.close_up(&self.config);
         }
         if self.away {
-            let down = self.ui.board.bounds().bottom() - dock.apps.y + 40.0;
+            let (down, up) = (self.ui.board.bounds().bottom() - dock.apps.y + 40.0, dock.apps.bottom() + 40.0);
             for r in [&mut dock.launcher, &mut dock.apps, &mut dock.now] {
                 match dock.edge {
                     1 => r.x -= r.w + 48.0,
                     2 => r.x += r.w + 48.0,
+                    dock::TOP => r.y -= up,
                     _ => r.y += down,
                 }
             }
@@ -2091,6 +2128,7 @@ impl Scene {
         at.is_some_and(|p| match self.config.edge {
             1 => p.x <= EDGE + 1.0,
             2 => p.x >= b.right() - EDGE - 1.0,
+            dock::TOP => p.y <= EDGE + 1.0,
             _ => p.y >= b.bottom() - EDGE - 1.0,
         })
     }
@@ -2109,18 +2147,21 @@ impl Scene {
 
     fn between(&self, dock: &Dock, what: Open) -> (Rect, Rect) {
         let floor = self.panel_floor(&dock) - ABOVE;
+        // Below a dock at the top.
+        let roof = if dock.edge == dock::TOP { dock.apps.bottom() + ABOVE } else { 12.0 };
         let panel = |x: f32, w: f32, h: f32| {
             let room = self.ui.board.bounds();
-            if dock.edge != 0 {
+            if !dock::lies(dock.edge) {
                 let x = if dock.edge == 1 { dock.apps.right() + 16.0 } else { dock.apps.x - w - 16.0 };
                 let cy = match what {
                     Open::Menu(i) => dock.cell(i).center().y,
                     Open::Launcher | Open::Tools => dock.launcher.center().y,
+                    Open::Tray if dock.tray().shorter() > 1.0 => dock.tray().center().y,
                     _ => dock.now.center().y,
                 };
                 return Rect::new(x.clamp(12.0, (room.right() - w - 12.0).max(12.0)), (cy - h / 2.0).clamp(12.0, (floor - h).max(12.0)), w, h);
             }
-            Rect::new(x.clamp(12.0, (room.right() - w - 12.0).max(12.0)), (floor - h).max(12.0), w, h)
+            Rect::new(x.clamp(12.0, (room.right() - w - 12.0).max(12.0)), if dock.edge == dock::TOP { roof } else { (floor - h).max(12.0) }, w, h)
         };
         match what {
             Open::Desk(x, y, _) => {
@@ -2129,7 +2170,7 @@ impl Scene {
                 let w = self.desk.wide(&self.ui);
                 let left = if at.x + w + 12.0 > room.right() { at.x - w } else { at.x };
                 let top = if at.y + h + 12.0 > floor { at.y - h } else { at.y };
-                let top = top.clamp(12.0, (floor - h).max(12.0));
+                let top = top.clamp(roof, (floor - h).max(roof));
                 (Rect::around(at, 14.0, 14.0), Rect::new(left.max(12.0), top, w, h))
             }
             Open::Item(i) => {
@@ -2143,17 +2184,17 @@ impl Scene {
                     None => (menu::item_wide(&self.ui, &rows), menu::item_height(&rows)),
                 };
                 let room = self.ui.board.bounds();
-                let y = (from.y - 12.0).clamp(12.0, (floor - h).max(12.0));
+                let y = (from.y - 12.0).clamp(roof, (floor - h).max(roof));
                 (from, Rect::new((from.x - 12.0).clamp(12.0, room.right() - w - 12.0), y, w, h))
             }
             Open::Tray => {
                 // With its arrow not shown it grows out of the corner itself.
-                let anchor = if dock.tray().w > 1.0 { dock.tray().center() } else { dock.now.center() };
+                let anchor = if dock.tray().shorter() > 1.0 { dock.tray().center() } else { dock.now.center() };
                 (Rect::around(anchor, 28.0, 28.0), panel(anchor.x - crate::tray::WIDTH / 2.0, crate::tray::WIDTH, self.tray.height()))
             }
             Open::Launcher => {
                 let room = self.ui.board.bounds();
-                let (w, h) = launcher::Geo::of(&self.config, (room.w - 24.0, floor - 12.0)).size();
+                let (w, h) = launcher::Geo::of(&self.config, (room.w - 24.0, floor - roof)).size();
                 let x = if self.config.left { dock.launcher.x.min(dock.apps.x) } else { (self.ui.board.bounds().w - w) / 2.0 };
                 (dock.launcher, panel(x, w, h))
             }
@@ -2516,7 +2557,11 @@ impl Scene {
         let down = if self.config.hides { self.config.slide() } else { 0.3 };
         // The apps close up once the glass that comes out from beside them has risen over them.
         let goal = if self.panels.iter().any(Panel::leaves) { self.dock_at_rest() } else { self.dock() };
-        let dock = Dock::gliding(&self.ui, &goal, down);
+        let dock = Dock::gliding(&self.ui, &goal, down, goal.deep() + 40.0);
+        self.ui.beside.set(match dock.edge {
+            e if dock::lies(e) => None,
+            _ => Some((dock.apps.x, dock.apps.right())),
+        });
         self.live_dock = Some([dock.launcher, dock.apps, dock.now]);
         let step = self.ui.dt();
         for i in 0..self.panels.len() {
@@ -2552,17 +2597,29 @@ impl Scene {
         }
         self.peek.step(&mut self.ui, &self.docked, on, dock.floor(&self.config), quiet, &dock)?;
 
+        // While the dock stands alone its strip is all that is drawn, and all of the picture behind it that is needed.
+        if self.low().is_none() || tug.is_some() || self.low_down.is_none() {
+            self.unfold();
+        }
+        let photo = self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot)).filter(|_| self.dock_only);
+        if let Some(under) = photo.or(self.wall.as_ref().map(|w| &w.0)) {
+            let panels = self.panels.iter().map(|p| Who::Panel(p.what).key());
+            self.ui.look(under, self.shot, panels.chain((!self.desktop_only).then(|| Who::Dock.key())));
+        }
+
         // What the moving panels carry is drawn anew each frame, so that it feels the pointer from
         // the first one on.
         let mut done = false;
         for i in 0..self.panels.len() {
             if let Some((what, r)) = self.panels[i].before() {
                 self.ui.asleep.set(true);
+                self.stand_on_panel(i);
                 let rows = self.rows(what, r, Rect::new(0.0, 0.0, r.w, r.h), None);
                 self.panels[i].remember(rows.ok().map(|r| r.0));
             }
             // A closing panel no longer takes input. Reuse its two textures until it lands.
             if self.panels[i].moving() && (self.panels[i].is_open() || self.panels[i].bare()) {
+                self.stand_on_panel(i);
                 let calm = self.calm(i);
                 if calm.is_none() || self.panels[i].bare() || self.panels[i].calm != calm {
                     self.ui.moved();
@@ -2579,10 +2636,7 @@ impl Scene {
         self.keep_contents();
         lap("faces");
         lap("beside");
-        // While the dock stands alone its strip is all that is drawn, and all of the picture behind it that is needed.
-        if self.low().is_none() || tug.is_some() || self.low_down.is_none() {
-            self.unfold();
-        }
+        self.ui.stand_free();
         let grid = self.grid();
         let show_items = !self.dock_only && (!self.desktop_only || self.desktop_icons);
         let items = if show_items { icons::items(&self.files, &self.all, &self.config, &grid) } else { Vec::new() };
@@ -2636,8 +2690,10 @@ impl Scene {
             }
         };
         self.ui.covered.set(top);
-        let clock = Clock { long: &self.clock[4], time: if self.config.seconds { &self.exact } else { &self.clock[0] }, counts: self.config.seconds, date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: self.opened() == Some(Open::Tray) };
-        let away: Vec<Open> = self.panels.iter().map(|p| p.what).collect();
+        let clock = Clock { long: &self.clock[4], time: if self.config.seconds && dock::lies(dock.edge) { &self.exact } else { &self.clock[0] }, counts: self.config.seconds, tall: !dock::lies(dock.edge), date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: self.opened() == Some(Open::Tray) };
+        let away: Vec<Open> = self.panels.iter().filter(|p| !p.leaves_it()).map(|p| p.what).collect();
+        self.ui.stand(Who::Dock.key(), dock.apps);
+        let button = Recipe::panel(self.ui.tone());
         lap("under");
         let did = if self.desktop_only {
             None
@@ -2682,6 +2738,7 @@ impl Scene {
             }
         }
         if !self.desktop_only {
+            self.ui.stand(Who::Peek.key(), self.peek.place());
             self.peek.draw(&self.ui, under)?;
         }
         let bare = !self.dock_only && did.is_none() && self.ui.pointer.menu && !(self.peek.shown() && self.ui.over(self.peek.place()));
@@ -2689,19 +2746,22 @@ impl Scene {
         // A button of the dock does its own when let go of. Closing at the press would give the keys
         // back to a game below, which then hides the dock before the click is one.
         let beside = self.ui.pointer.pressed
-            && self.ui.pointer.at.is_some_and(|p| !top.is_some_and(|r| inside(p, r)) && !(self.dock_only && dock.button(self.docked.len(), &away, p)));
+            && self.ui.pointer.at.is_some_and(|p| !top.is_some_and(|r| inside(p, r)) && !(!self.desktop_only && dock.button(self.docked.len(), &away, p)));
 
         for i in 0..self.panels.len() {
+            self.stand_on_panel(i);
+            if !self.panels[i].moving() {
+                // Under all that can be done nothing answers. Its glass feels the pointer as well.
+                self.ui.covered.set(self.extra.is_open().then(|| self.ui.board.bounds()));
+            }
             if let Some(under) = self.dock_only.then(|| self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot))).flatten().or_else(|| self.wall.as_ref().map(|w| &w.0)) {
                 let p = &self.panels[i];
                 // A menu comes out of a bare icon on the dock's own glass, the others out of a drop.
                 let bare = matches!(p.what, Open::Tray | Open::Menu(_) | Open::Desk(..) | Open::Item(_)) || p.what == Open::Now && !dock.cornered() || dock.joined > 0.5 && matches!(p.what, Open::Launcher | Open::Tools | Open::Run);
-                let button = (!bare).then(|| Recipe::panel(self.ui.tone()));
+                let button = (!bare).then_some(button);
                 p.draw(&self.ui, button, (!bare || self.dock_only).then_some(under))?;
             }
             if !self.panels[i].moving() {
-                // Under all that can be done nothing answers.
-                self.ui.covered.set(self.extra.is_open().then(|| self.ui.board.bounds()));
                 match &self.kept {
                     Some((what, r, on, picture)) if *what == self.panels[i].what && *r == self.panels[i].place() => {
                         self.ui.hold();
@@ -2803,13 +2863,19 @@ impl Scene {
         }
         if !self.desktop_only {
             let quiet = self.opened().is_some() || self.peek.shown();
+            let floor = self.panel_floor(&dock);
+            self.ui.stand(Who::Loud.key(), Rect::around(point(self.ui.board.bounds().w / 2.0, floor - 46.0), 220.0, 52.0));
             let under = if self.dock_only { self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot)).unwrap_or(&hung.0) } else { &hung.0 };
             crate::hud::draw(&self.ui, under, self.panel_floor(&dock), self.loud && !quiet, self.state.sound);
             let desk_on = self.desk_pill.is_some() && !self.loud && !quiet;
             crate::hud::draw_desk(&self.ui, under, self.panel_floor(&dock), desk_on, self.desk_pill.as_deref().unwrap_or(""));
         }
         let hint_under = self.dock_only.then(|| self.backdrop.as_ref().or(self.low_down.as_ref().map(Low::foot)).or_else(|| self.wall.as_ref().map(|w| &w.0))).flatten();
+        if let Some(r) = self.ui.hinted() {
+            self.ui.stand(Who::Hint.key(), r);
+        }
         self.ui.show_hint_over(hint_under);
+        self.ui.stand_free();
         match did {
             Some(Did::Open(what)) => self.toggle(Some(what)),
             Some(Did::Menu(i)) => self.toggle(Some(Open::Menu(i))),
@@ -2864,7 +2930,7 @@ impl Scene {
         };
         let to = p.place();
         let free = self.within(i).is_none_or(|at| !inside(at, Rect::new(0.0, 0.0, to.w, to.h)));
-        free.then(|| looks ^ u64::from(to.h.to_bits()) ^ u64::from(self.ui.dark()))
+        free.then(|| looks ^ u64::from(to.h.to_bits()) ^ (self.ui.tone().shade() * 255.0) as u64 ^ u64::from(self.ui.dark()) << 9)
     }
 
     /// The pointer as the contents of a moving panel see it. Rows sweep past the click that opened
@@ -2875,8 +2941,14 @@ impl Scene {
         match p.what {
             Open::Desk(x, y, _) if (at.x - x as f32).abs() < 1.0 && (at.y - y as f32).abs() < 1.0 => None,
             Open::Menu(_) if self.config.edge == 0 && at.y >= self.dock().apps.y - 4.0 => None,
+            Open::Menu(_) if self.config.edge == dock::TOP && at.y <= self.dock().apps.bottom() + 4.0 => None,
             _ => p.inward(at),
         }
+    }
+
+    fn stand_on_panel(&mut self, i: usize) {
+        let p = &self.panels[i];
+        self.ui.stand(Who::Panel(p.what).key(), p.place());
     }
 
     /// Whether what is open is shown as a picture right now.
@@ -2889,6 +2961,12 @@ impl Scene {
         if !self.only_behind {
             (self.alike, self.kept) = (0, None);
             return;
+        }
+        if let Some(i) = self.panels.len().checked_sub(1) {
+            self.stand_on_panel(i);
+        }
+        if std::mem::replace(&mut self.kept_on, self.ui.tone()) != self.ui.tone() {
+            (self.alike, self.kept) = (0, None);
         }
         self.alike += 1;
         // A single such frame is not worth a picture.
@@ -2918,8 +2996,12 @@ impl Scene {
         let (r, to) = (self.panels[i].face(s), self.panels[i].place());
         let px = |v: f32| (v * s).ceil().max(1.0) as u32;
         self.ui.asleep.set(true);
-        let button = Canvas::draw(&dev, &ctx, px(r.right()), px(r.bottom()), |_| {
+        self.ui.stand(Who::Dock.key(), self.live_dock.map_or(r, |d| d[1]));
+        // A large one leaves its button where it is.
+        let size = if self.panels[i].leaves_it() { [1, 1] } else { [px(r.right()), px(r.bottom())] };
+        let button = Canvas::draw(&dev, &ctx, size[0], size[1], |_| {
             match what {
+                _ if size == [1, 1] => {}
                 Open::Desk(..) | Open::Tray => {}
                 Open::Item(i) => {
                     let grid = self.grid();
@@ -2928,8 +3010,7 @@ impl Scene {
                     }
                 }
                 Open::Launcher | Open::Tools | Open::Run => dock::launcher_face(&self.ui, r, Touch::default()),
-                Open::Now if self.config.edge != 0 => self.ui.paint.text(r, &self.clock[0], 13.0, ui::Weight::Medium, ui::Side::Middle, self.ui.ink.text),
-                Open::Now => dock::now_face(&self.ui, r, &self.dock().parts, &Clock { long: &self.clock[4], time: if self.config.seconds { &self.exact } else { &self.clock[0] }, counts: self.config.seconds, date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: false }, [0.0; 5]),
+                Open::Now => dock::now_face(&self.ui, r, &self.dock().parts, &Clock { long: &self.clock[4], time: if self.counts() { &self.exact } else { &self.clock[0] }, counts: self.config.seconds, tall: !dock::lies(self.config.edge), date: if self.config.date { &self.clock[1] } else { "" }, state: &self.state, tray: false }, [0.0; 5]),
                 Open::Menu(i) => {
                     if let Some(app) = self.docked.get(i) {
                         dock::app_face(&self.ui, r, app);
@@ -2940,6 +3021,7 @@ impl Scene {
         });
         // The pointer, seen from the contents where they are now.
         let at = self.within(i);
+        self.stand_on_panel(i);
         self.ui.asleep.set(!open);
         let (rows, picked) = self.rows(what, to, Rect::new(0.0, 0.0, to.w, to.h), at)?;
         Ok(([button?, rows], picked && open))
@@ -3080,7 +3162,14 @@ fn inside(p: Point, r: Rect) -> bool {
     p.x >= r.x && p.x < r.right() && p.y >= r.y && p.y < r.bottom()
 }
 
-fn clock() -> [String; 5] {
+/// The time, the date, its weekday, the day without that and all of it.
+/// What was put in order by hand stays so; an app that comes up anew, and is not `known`, goes to the end.
+pub fn by_hand(apps: &mut [Entry], order: &[String], known: impl Fn(&Entry) -> bool) {
+    apps.sort_by_key(|a| order.iter().position(|p| *p == a.path).filter(|_| known(a)).unwrap_or(usize::MAX));
+    apps.sort_by_key(|a| a.path == crate::art::BIN);
+}
+
+pub fn clock() -> [String; 5] {
     use windows::Win32::Globalization::{ENUM_DATE_FORMATS_FLAGS, GetDateFormatEx};
     use windows_core::{HSTRING, PCWSTR};
     // Where Windows speaks the same language, dates are as it is set there.
@@ -3104,6 +3193,13 @@ fn clock() -> [String; 5] {
     [shelldata::clock::now().0, date(short), date("dddd"), date(day), date(long)]
 }
 
+/// An app with its icon on the graphics card.
+pub fn entry(ui: &Ui, a: App) -> Result<Entry> {
+    let on = if a.far.is_some() { None } else { Some(ui.paint.picture(a.icon.width, a.icon.height, &a.icon.to_premultiplied_bgra())?) };
+    let icon = Rc::new(Face { size: (a.icon.width, a.icon.height), far: a.far, on: on.into() });
+    Ok(Entry { name: a.name, start: a.start, path: a.path, icon, light: a.light, running: a.running, active: a.active, kept: a.kept, calls: false })
+}
+
 /// How large an icon is drawn in a place of `room` DIPs: a small one is not blown up to mush.
 pub fn tidy(app: &Entry, room: f32) -> f32 {
     let pixels = app.icon.size.0 as f32;
@@ -3118,7 +3214,7 @@ mod tests {
     fn on_screen_keyboard_is_optional_and_separate_from_control_center() {
         use crate::files::accessibility::Nodes;
         let dev = Device::new().unwrap();
-        for edge in 0..=2 {
+        for edge in 0..=3 {
             let mut s = Scene::new(&dev, (1050, 740), 1.0, true).unwrap();
             s.dock_only = true;
             s.ui.still = true;
@@ -3171,7 +3267,7 @@ mod tests {
             app
         }).collect();
         let entries = scene.entries(list);
-        for edge in 0..=2 {
+        for edge in 0..=3 {
             scene.config.edge = edge;
             scene.restock(entries.clone());
             let dock = scene.dock();

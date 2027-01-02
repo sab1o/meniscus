@@ -7,6 +7,8 @@
 pub mod alert;
 #[cfg(windows)]
 pub mod controls;
+#[cfg(windows)]
+pub mod edge;
 pub mod ink;
 
 #[cfg(windows)]
@@ -14,17 +16,23 @@ mod line;
 #[cfg(windows)]
 pub mod list;
 #[cfg(windows)]
+mod mood;
+#[cfg(windows)]
 pub mod paint;
 #[cfg(windows)]
 pub mod panel;
 #[cfg(windows)]
 pub mod pen;
 #[cfg(windows)]
+pub mod plate;
+#[cfg(windows)]
 pub mod popup;
 #[cfg(windows)]
 pub mod say;
 #[cfg(windows)]
 pub mod sheet;
+#[cfg(windows)]
+pub mod side;
 #[cfg(windows)]
 pub mod sketch;
 #[cfg(windows)]

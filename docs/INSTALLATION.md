@@ -18,6 +18,8 @@ Get-FileHash "$HOME\Downloads\Meniscus-Setup.exe"
 
 | Version | Size | SHA-256 of `Meniscus-Setup.exe` |
 |---|--:|---|
+| [1.2.0](https://github.com/sab1o/meniscus/releases/tag/v1.2.0) | 4,977,152 bytes | `74011eac302b79a2bf4f2970184133f35ea5a16b4a12493597b0123ee0011ed7` |
+| [1.1.5](https://github.com/sab1o/meniscus/releases/tag/v1.1.5) | 4,823,040 bytes | `ca09c038ba06abcece29fb960b3d255af41d3d73ecf140d0afe6224caf73671d` |
 | [1.1.4](https://github.com/sab1o/meniscus/releases/tag/v1.1.4) | 4,832,768 bytes | `53e52e54a2352e78c4911192b4bbd5bae9c50fa6aaef27eb322da2b04ab36aae` |
 | [1.1.3](https://github.com/sab1o/meniscus/releases/tag/v1.1.3) | 4,832,256 bytes | `a3afc1a5b6e5f1f423b107270f3e0d619b4ba76322317dbbf4681f6c4f0e5da9` |
 | [1.1.2](https://github.com/sab1o/meniscus/releases/tag/v1.1.2) | 4,828,160 bytes | `46eb8e6bff8900f7ccca1213d7d877f13a73a90e612b66f4f92e1e23f0369ce7` |
@@ -82,7 +84,7 @@ Where a program runs as an administrator, Windows does not tell Meniscus about k
 
 ## What you can switch on
 
-None of these is on after installing. **Settings, Setup** opens then and has most of them on one page.
+None of these is on after installing. **Settings, General** opens then and has most of them on one page.
 
 - **Settings, Files, "Open folders and archives in Files":** folders that other programs open, and .zip, .7z, .rar, .tar, .gz, .tgz, .bz2, .xz, .zst and .cab.
   Meniscus remembers what they opened with and gives it back. Some kinds Windows then asks you about once.
@@ -92,9 +94,9 @@ None of these is on after installing. **Settings, Setup** opens then and has mos
 
 These three are written for your account only, and undone when you switch them off or uninstall.
 
-- **Settings, Setup, "Messages and questions of other apps":** the small windows in which other programs ask or tell something, in glass. Meniscus reads them
+- **Settings, General, "Messages and questions of other apps":** the small windows in which other programs ask or tell something, in glass. Meniscus reads them
   from outside and presses on them what you choose on ours. What it cannot read whole stays as Windows shows it.
-- **Settings, Setup, "Ads", "Sent to Microsoft" and "In the background":** ten switches of Windows itself, from tips and ads to error reports and Recall.
+- **Settings, Clean up Windows:** ten switches of Windows itself, from tips and ads to error reports and Recall.
   Nothing changes until you click Apply. For those that belong to the whole PC Windows asks for an administrator. Meniscus remembers how it was, and
   puts it back when you uninstall it.
 
@@ -109,8 +111,8 @@ only when
 This is our own signature (ECDSA with P-256), not a certificate of Windows. It keeps a false update out once Meniscus is installed. It says nothing to
 Windows about the first setup you download.
 
-It goes in by itself once you were away for ten minutes with no window of Meniscus open. **Settings, About:** switch off "Install them
-while I'm away" and it only tells you, or "Tell me when there is an update" and it asks GitHub only when you click.
+It goes in by itself once you were away for ten minutes with no window of Meniscus open. **Settings, About:** switch off "Install updates
+while I'm away" and it only tells you, or "Check for updates automatically" and it asks GitHub only when you click.
 
 ## Going back
 
@@ -120,7 +122,7 @@ while I'm away" and it only tells you, or "Tell me when there is an update" and 
 2. End Meniscus there and choose **Quit**.
 
 The dock closes and Windows' taskbar is back. Start it again from Windows' Start menu. To keep it from starting when you sign in, switch
-off **Settings, About, "Start when you sign in"**.
+off **Settings, General, "Start when you sign in"**.
 
 If you switched our Tasks off, end the programs called Meniscus in Windows' Task Manager. Ended by force and all at once, it cannot bring the
 taskbar back: [what to do then](TROUBLESHOOTING.md#the-taskbar-is-gone).

@@ -4,12 +4,20 @@
 use std::cell::Cell;
 use std::time::Instant;
 use ui::ink::faded;
-use ui::{Point, Rect, Side, Ui, Weight};
+use ui::{Id, Point, Rect, Side, Ui, Weight};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 
 /// How soon a press after another one, and how near, counts with it.
 const TWICE: (f32, f32) = (0.45, 5.0);
 const LONGEST: usize = 2000;
+
+/// A search field with less room for words than this shows none.
+pub const NARROW: f32 = 30.0;
+
+/// How much is to be seen of the words in a search field that is opening or closing.
+pub fn room(words: Rect) -> f32 {
+    ((words.w - NARROW) / 60.0).clamp(0.0, 1.0)
+}
 
 #[derive(Default)]
 pub struct Field {
@@ -327,7 +335,7 @@ impl Field {
 
     /// The field with the place it is typed in. `on`: what is typed goes here. True when it was pressed.
     pub fn well(&mut self, ui: &Ui, r: Rect, size: f32, on: bool, none: &str) -> bool {
-        ui.paint.plate(r, r.h / 2.0, ui.ink.fill);
+        ui::controls::tile(ui, r, r.h / 2.0, ui.ink.fill, 1.0);
         let words = Rect::new(r.x + 16.0, r.y, r.w - 32.0, r.h);
         self.mouse(ui, r, words, size, Side::Left);
         if on {
@@ -340,10 +348,38 @@ impl Field {
         ui.pointer.pressed && ui.over(r)
     }
 
+    /// What is typed in a search field. `on`: what is typed goes there; until then it says what it is for, and then
+    /// `none`. One gives way to the other, and the place it is typed in comes up with that.
+    pub fn seek(&mut self, ui: &Ui, id: Id, find: &ui::controls::Finder, size: f32, on: bool, none: &str) {
+        let r = find.words;
+        if on {
+            self.mouse(ui, find.field, r, size, Side::Left);
+        } else {
+            self.since.set(None);
+        }
+        let k = ui.spring(id, 31, if on { 1.0 } else { 0.0 }, 0.3, 1.0).clamp(0.0, 1.0);
+        let room = room(r);
+        if self.text.is_empty() {
+            let same = none == "Search";
+            let said = |words: &str, y: f32, seen: f32| ui.paint.text(r.shifted(0.0, y), words, size, Weight::Regular, Side::Left, faded(ui.ink.second, seen * room));
+            if same || k < 0.5 {
+                said("Search", if same { 0.0 } else { -12.0 * k }, if same { 1.0 } else { 1.0 - 2.0 * k });
+            } else {
+                said(none, 12.0 * (1.0 - k), 2.0 * k - 1.0);
+            }
+        }
+        self.drawn(ui, r, size, Side::Left, "", k * room);
+    }
+
     /// `none`: what it says while it is empty.
     pub fn draw(&self, ui: &Ui, r: Rect, size: f32, side: Side, none: &str) {
+        self.drawn(ui, r, size, side, none, 1.0);
+    }
+
+    /// `lit`: how much there is of the place it is typed in.
+    fn drawn(&self, ui: &Ui, r: Rect, size: f32, side: Side, none: &str, lit: f32) {
         // In a mirrored window what runs from the left still does.
-        if self.from_the_right() { self.laid(ui, r, size, side, none) } else { ui.paint.upright(r, || self.laid(ui, r, size, side, none)) }
+        if self.from_the_right() { self.laid(ui, r, size, side, none, lit) } else { ui.paint.upright(r, || self.laid(ui, r, size, side, none, lit)) }
     }
 
     /// Whether it begins with a letter that runs from the right, or is yet to begin.
@@ -351,7 +387,7 @@ impl Field {
         self.text.iter().find(|c| c.is_alphabetic()).map_or(self.text.is_empty(), |c| ui::say::runs_from_the_right(*c))
     }
 
-    fn laid(&self, ui: &Ui, r: Rect, size: f32, side: Side, none: &str) {
+    fn laid(&self, ui: &Ui, r: Rect, size: f32, side: Side, none: &str, lit: f32) {
         let words = self.shown(self.text.len());
         if words.is_empty() {
             ui.paint.text(r, none, size, Weight::Regular, side, ui.ink.second);
@@ -362,16 +398,16 @@ impl Field {
         ui.paint.clipped(Rect::new(r.x - 5.0, r.y, r.w + 7.0, r.h), || {
             if a < b {
                 let (from, till) = (to(a), to(b));
-                ui.paint.plate(Rect::new(x + from - 1.0, r.center().y - size * 0.72, till - from + 2.0, size * 1.44), 4.0, faded(ui.ink.lit, 0.35));
+                ui.paint.plate(Rect::new(x + from - 1.0, r.center().y - size * 0.72, till - from + 2.0, size * 1.44), 4.0, faded(ui.ink.lit, 0.35 * lit));
             }
             ui.paint.own(Rect::new(x, r.y, to(self.text.len()) + 20.0, r.h), &words, size, Weight::Medium, Side::Left, ui.ink.text);
             let since = self.since.get().unwrap_or_else(|| {
                 self.since.set(Some(Instant::now()));
                 Instant::now()
             });
-            if a == b && crate::blink::lit(since, ui.still || ui.asleep.get()) {
+            if a == b && lit > 0.0 && crate::blink::lit(since, ui.still || ui.asleep.get()) {
                 let gap = if words.is_empty() { -4.0 } else { 0.0 };
-                ui.paint.plate(Rect::new((x + to(self.at) + gap).min(r.right() - 2.0), r.center().y - size * 0.64, 2.0, size * 1.28), 1.0, ui.ink.lit);
+                ui.paint.plate(Rect::new((x + to(self.at) + gap).min(r.right() - 2.0), r.center().y - size * 0.64, 2.0, size * 1.28), 1.0, faded(ui.ink.lit, lit));
             }
         });
     }

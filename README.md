@@ -6,7 +6,7 @@ Dock, Start, control center, files, tasks and more, in one small Rust program.</
 
 <p align="center"><a href="https://github.com/sab1o/meniscus/releases/latest/download/Meniscus-Setup.exe"><picture><source media="(prefers-color-scheme: dark)" srcset="media/download-dark.svg"><img src="media/download-light.svg" alt="Download for Windows 11" height="48"></picture></a></p>
 
-<p align="center"><sub><a href="https://github.com/sab1o/meniscus/releases/latest">Version 1.1.4</a> &nbsp;·&nbsp; 64-bit Intel and AMD &nbsp;·&nbsp; <a href="docs/INSTALLATION.md#going-back">Easy to remove</a></sub></p>
+<p align="center"><sub><a href="https://github.com/sab1o/meniscus/releases/latest">Version 1.2.0</a> &nbsp;·&nbsp; 64-bit Intel and AMD &nbsp;·&nbsp; <a href="docs/INSTALLATION.md#going-back">Easy to remove</a></sub></p>
 
 <br>
 
@@ -78,7 +78,7 @@ Processes, services, startup and users, and a chart for every core, disk and gra
 - **Notepad** has tabs and keeps what you did not save. Win+. brings every emoji, there and everywhere.
 - **The player** and **the viewer** open your films and photos.
 - **Screenshots** can be drawn on, and the text in them copied.
-- **51 languages**, the one of your Windows at first. Change it in Settings, under Look.
+- **51 languages**, the one of your Windows at first. Change it in Settings, under General.
 - **Instant Replay** keeps the last moments of your screen, and a key saves them. It is off until you want it.
 
 <br>

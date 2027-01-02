@@ -4,7 +4,7 @@ use crate::dock::app_face;
 use crate::jump::{Jump, Way};
 use crate::scene::Entry;
 use ui::list::{List, Look, act};
-use ui::{Icon, Rect, Side, Ui, Weight, apart, id, point};
+use ui::{Icon, Rect, Side, Ui, Weight, id, point};
 
 pub use ui::list::{named, slide};
 
@@ -151,6 +151,7 @@ impl Sheet {
         title(ui, head, Rect::new(head.x + 53.0, head.y, head.w - 62.0, 50.0), app);
         if let Some(split) = self.split { return crate::snap::preview(ui, r, split); }
         let mut picked = None;
+        let plate = ui::list::plate(ui, id(("dock-menu", crate::icons::key(&app.start))), r);
         let mut y = r.y + PAD + HEAD;
         for (g, group) in self.groups.iter().enumerate() {
             if g > 0 {
@@ -163,7 +164,9 @@ impl Sheet {
                 let key = id(("dock-menu", crate::icons::key(&app.start), name, g, n));
                 let touch = ui.touch(key, row);
                 let ink = if matches!(pick, Pick::End | Pick::Close | Pick::Empty) { ui.ink.warn } else { ui.ink.text };
-                ui.paint.plate(apart(row), LOW / 2.0 - 2.0, ui::ink::faded(ui.ink.hover, touch.wash * 1.6));
+                if touch.hover {
+                    plate.on(ui::list::lies(row));
+                }
                 ui.paint.icon(point(row.x + 25.0, row.center().y), *icon, if *pick == Pick::Close { 14.0 } else { 18.0 }, ink, touch.t);
                 named(ui, key, Rect::new(row.x + 53.0, row.y, row.w - 62.0, row.h), name, ink, touch.hover);
                 if touch.clicked {

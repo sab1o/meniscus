@@ -103,6 +103,8 @@ pub struct Part {
 #[derive(Clone, Default, Debug)]
 pub struct Perf {
     pub cpu: Line,
+    /// How much of that was Windows' own work.
+    pub kernel: Line,
     pub cores: Vec<Line>,
     /// Percent of memory in use; bytes used, in all, committed.
     pub memory: Line,
@@ -112,7 +114,8 @@ pub struct Perf {
     pub disks: Vec<Part>,
     pub nets: Vec<Part>,
     pub cards: Vec<super::gpu::Card>,
-    pub was: Vec<(i64, i64)>,
+    /// Of every processor: its time idle, in Windows' own work (idle with it), and in all.
+    pub was: Vec<(i64, i64, i64)>,
     pub last: Option<Instant>,
     /// Read once the page that shows them is open.
     pub cpu_is: hardware::Cpu,
@@ -193,19 +196,20 @@ impl Perf {
         }
         let n = (len as usize / size_of::<Core>()).min(all.len());
         let first = self.was.len() != n;
-        self.was.resize(n, (0, 0));
+        self.was.resize(n, (0, 0, 0));
         self.cores.resize(n, Line::default());
-        let (mut idle, mut whole) = (0, 0);
+        let (mut idle, mut own, mut whole) = (0, 0, 0);
         for ((c, was), line) in all[..n].iter().zip(&mut self.was).zip(&mut self.cores) {
-            let (i, w) = (c.idle - was.0, c.kernel + c.user - was.1);
-            *was = (c.idle, c.kernel + c.user);
-            (idle, whole) = (idle + i, whole + w);
+            let (i, k, w) = (c.idle - was.0, c.kernel - was.1, c.kernel + c.user - was.2);
+            *was = (c.idle, c.kernel, c.kernel + c.user);
+            (idle, own, whole) = (idle + i, own + k, whole + w);
             if !first {
                 line.push(busy(i, w));
             }
         }
         if !first {
             self.cpu.push(busy(idle, whole));
+            self.kernel.push(busy(whole - (own - idle), whole));
         }
     }
 

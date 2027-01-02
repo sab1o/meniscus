@@ -56,6 +56,18 @@ enum Phase {
     Taken(ID2D1Bitmap1, Instant),
     /// Words were copied.
     Said(String, Instant),
+    /// Nothing was: the bar runs together and goes.
+    Closing,
+}
+
+/// How the small picture goes.
+#[derive(Clone, Copy, PartialEq)]
+enum Way {
+    Aside,
+    /// Into that one of its buttons.
+    Into(usize),
+    /// It is opened.
+    Up,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -80,6 +92,8 @@ pub struct Page {
     from: Option<Point>,
     path: Vec<Point>,
     hole: Rect,
+    /// What of the screen was last left light, and whether that was drawn freely: it dims again when it is let go of.
+    light: (Rect, bool),
     read: Option<Arc<Read>>,
     asked: bool,
     chosen: Vec<usize>,
@@ -90,6 +104,7 @@ pub struct Page {
     grabbed: Option<Point>,
     phase: Phase,
     leaving: bool,
+    way: Way,
     pub gone: bool,
     act: Vec<Do>,
 }
@@ -114,7 +129,13 @@ fn small(r: Rect) -> (f32, f32) {
 }
 
 impl Page {
-    pub fn new(ui: Ui, screen: ID2D1Bitmap1, screens: Vec<(Rect, Rect)>, windows: Vec<Rect>, home: usize, mode: Mode) -> Self {
+    pub fn new(mut ui: Ui, screen: ID2D1Bitmap1, screens: Vec<(Rect, Rect)>, windows: Vec<Rect>, home: usize, mode: Mode) -> Self {
+        // The bar goes by the strip of the screen it comes over, and the rest goes by the bar.
+        let (b, at) = (ui.board.bounds(), screens[home].0);
+        let strip = ui.board.canvas(at.w, HIGH + 36.0, || ui.paint.turned(point(b.w / 2.0 - at.x, b.h / 2.0 - at.y), (b.w, b.h), 0.0, &screen, true));
+        if let Ok(strip) = strip {
+            ui.stand_on(&strip, Rect::around(point(at.w / 2.0, 18.0 + HIGH / 2.0), 360.0, HIGH));
+        }
         Self {
             ui,
             screen: Some(screen),
@@ -126,6 +147,7 @@ impl Page {
             from: None,
             path: Vec::new(),
             hole: Rect::default(),
+            light: Default::default(),
             read: None,
             asked: false,
             chosen: Vec::new(),
@@ -136,6 +158,7 @@ impl Page {
             grabbed: None,
             phase: Phase::Choosing,
             leaving: false,
+            way: Way::Aside,
             gone: false,
             act: Vec::new(),
         }
@@ -185,6 +208,13 @@ impl Page {
         self.phase = Phase::Said(words, Instant::now() + SAID);
     }
 
+    /// The screen is live again, and the bar goes.
+    pub fn close(&mut self) {
+        self.put_under();
+        self.phase = Phase::Closing;
+        self.ui.pointer = Default::default();
+    }
+
     fn put_under(&mut self) {
         // The glass has it from here on, and nothing else asks for it any more.
         let Some(screen) = self.screen.take() else { return };
@@ -218,7 +248,6 @@ impl Page {
     fn choose(&mut self, mode: Mode) {
         self.mode = mode;
         self.from = None;
-        self.path.clear();
         self.chosen.clear();
         // With one screen there is nothing to choose any more.
         if mode == Mode::Screen && self.screens.len() == 1 {
@@ -233,7 +262,6 @@ impl Page {
         match k {
             VK_ESCAPE if self.from.is_some() || !self.chosen.is_empty() => {
                 self.from = None;
-                self.path.clear();
                 self.chosen.clear();
             }
             VK_ESCAPE => self.act.push(Do::Close),
@@ -262,6 +290,10 @@ impl Page {
     }
 
     pub fn frame(&mut self, dt: f32) -> Result<(bool, Vec<Do>)> {
+        // What was there goes, and minds the hand no more.
+        if matches!(self.phase, Phase::Closing | Phase::Said(..)) {
+            self.ui.pointer = Default::default();
+        }
         self.ui.advance(dt);
         self.ui.begin();
         if self.choosing() {
@@ -270,7 +302,18 @@ impl Page {
             self.draw_copy();
             self.ui.show_hint();
         } else {
-            self.draw_rest();
+            let dark = self.ui.spring(id("dim"), 0, 0.0, 0.24, 1.0).clamp(0.0, 1.0);
+            self.ui.paint.plate(self.ui.board.bounds(), 0.0, [0.0, 0.0, 0.0, 0.36 * dark]);
+            if !matches!(self.phase, Phase::Said(..)) && self.ui.spring_now(id("bar"), 0) >= 0.03 {
+                self.draw_bar();
+            } else {
+                self.gone = matches!(self.phase, Phase::Closing);
+            }
+            if matches!(self.phase, Phase::Closing) {
+                self.ui.show_hint_over(self.under.as_ref());
+            } else {
+                self.draw_rest();
+            }
         }
         self.ui.pointer.menu = false;
         Ok((self.ui.end()?, std::mem::take(&mut self.act)))
@@ -325,9 +368,8 @@ impl Page {
                         hole = Some(r);
                         if p.released {
                             self.from = None;
-                            let path = std::mem::take(&mut self.path);
                             if r.w > 3.0 && r.h > 3.0 {
-                                self.act.push(Do::Take(r, if self.mode == Mode::Free { path } else { Vec::new() }));
+                                self.act.push(Do::Take(r, if self.mode == Mode::Free { self.path.clone() } else { Vec::new() }));
                             }
                         }
                     }
@@ -338,8 +380,7 @@ impl Page {
                 if let Some(r) = aim {
                     self.hole = r;
                 }
-                let key = id("aim");
-                let seen = self.ui.spring_from(key, 9, 0.0, if aim.is_some() { 1.0 } else { 0.0 }, 0.2, 1.0);
+                let (key, seen) = (id("aim"), self.ui.spring_now(id("light"), 0));
                 let h = self.hole;
                 // It glides from one window to the next.
                 let mut to = [h.x, h.y, h.w, h.h];
@@ -356,55 +397,67 @@ impl Page {
                     }
                 }
             }
-            Mode::Words => self.mark(free, dark),
+            Mode::Words => self.mark(free),
+        }
+        if let Some(r) = hole {
+            self.light = (r, self.mode == Mode::Free);
         }
         let ui = &self.ui;
-        if self.mode == Mode::Words {
-            return;
+        let shade = |k: f32| [0.0, 0.0, 0.0, 0.36 * dark * k];
+        // Under the hand it is light at once; one that is aimed at, or given up, comes and goes.
+        let key = id("light");
+        if self.from.is_some() && hole.is_some() {
+            ui.put(key, 0, 1.0);
         }
-        let shade = [0.0, 0.0, 0.0, 0.36 * dark];
-        let Some(r) = hole else { return ui.paint.plate(b, 0.0, shade) };
+        let seen = ui.spring_from(key, 0, 0.0, if hole.is_some() { 1.0 } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0);
+        let (r, freely) = self.light;
+        if seen < 0.01 {
+            ui.paint.plate(b, 0.0, shade(1.0));
+            return self.draw_marks();
+        }
         let sides = [
             Rect::new(0.0, 0.0, b.w, r.y),
             Rect::new(0.0, r.bottom(), b.w, b.h - r.bottom()),
             Rect::new(0.0, r.y, r.x, r.h),
             Rect::new(r.right(), r.y, b.w - r.right(), r.h),
         ];
-        if self.mode != Mode::Free {
-            sides.iter().for_each(|side| ui.paint.plate(*side, 0.0, shade));
-        }
-        if self.mode == Mode::Free {
+        if freely {
             // All but what lies within the outline.
             let mut points = vec![point(0.0, 0.0), point(b.w, 0.0), point(b.w, b.h), point(0.0, b.h), point(0.0, 0.0)];
             points.extend(&self.path);
             points.extend(self.path.first());
-            ui.paint.shape(&points, shade);
-            ui.paint.stroke(&self.path, 4.0, [0.0, 0.0, 0.0, 0.35]);
-            ui.paint.stroke(&self.path, 2.0, WHITE);
+            ui.paint.shape(&points, shade(1.0));
+            if seen < 1.0 && self.path.len() > 2 {
+                ui.paint.shape(&self.path, shade(1.0 - seen));
+            }
+            ui.paint.stroke(&self.path, 4.0, [0.0, 0.0, 0.0, 0.35 * seen]);
+            ui.paint.stroke(&self.path, 2.0, faded(WHITE, seen));
         } else {
-            ui.paint.ring(r.grown(1.5), 0.0, 3.0, [0.0, 0.0, 0.0, 0.3]);
-            ui.paint.ring(r.grown(0.75), 0.0, 1.5, WHITE);
+            sides.iter().for_each(|side| ui.paint.plate(*side, 0.0, shade(1.0)));
+            ui.paint.plate(r, 0.0, shade(1.0 - seen));
+            ui.paint.ring(r.grown(1.5), 0.0, 3.0, [0.0, 0.0, 0.0, 0.3 * seen]);
+            ui.paint.ring(r.grown(0.75), 0.0, 1.5, faded(WHITE, seen));
         }
         // How large it is, beside the hand.
-        if self.from.is_some() && r.w + r.h > 24.0 {
+        let held = self.from.is_some() && r.w + r.h > 24.0;
+        let k = ui.spring_from(id("size"), 0, 0.0, if held { 1.0 } else { 0.0 }, if held { 0.25 } else { 0.16 }, if held { 0.92 } else { 1.0 });
+        if k > 0.02 {
             let s = ui.board.scale;
             let text = format!("{} \u{d7} {}", (r.w * s).round(), (r.h * s).round());
             let w = ui.paint.width(&text, 13.0, Weight::Bold) + 24.0;
             let below = r.bottom() + 42.0 < b.h;
             let y = if below { r.bottom() + 24.0 } else { (r.bottom() - 24.0).max(20.0) };
             let at = Rect::around(point((r.right() - w / 2.0).clamp(w / 2.0 + 6.0, b.w - w / 2.0 - 6.0), y), w, 28.0);
-            let k = ui.spring_from(id("size"), 0, 0.0, 1.0, 0.25, 0.92);
             let (at, seen) = (Rect::around(at.center(), at.w * (0.2 + 0.8 * k), at.h * (0.2 + 0.8 * k)), k.clamp(0.0, 1.0).powi(3));
             let _ = ui.board.pane(&Pane { look: Recipe::hint(ui.tone()), opacity: seen, ..Pane::new(at, at.h / 2.0, ui.tone()) });
             ui.paint.text(at, &text, 13.0, Weight::Bold, Side::Middle, faded(ui.ink.text, seen));
         }
+        self.draw_marks();
     }
 
-    /// Words can be taken by hand as in any text. All the rest is dimmed.
-    fn mark(&mut self, free: Option<Point>, dark: f32) {
-        let b = self.ui.board.bounds();
+    /// Words can be taken by hand as in any text.
+    fn mark(&mut self, free: Option<Point>) {
         let Some(read) = self.read.clone() else {
-            self.ui.paint.plate(b, 0.0, [0.0, 0.0, 0.0, 0.36 * dark]);
             if !std::mem::replace(&mut self.asked, true) {
                 self.act.push(Do::Read);
             }
@@ -434,9 +487,16 @@ impl Page {
         if p.released {
             self.from = None;
         }
-        let ui = &self.ui;
-        let lit = ui.spring_from(id("lit"), 0, 0.0, 1.0, 0.25, 1.0).clamp(0.0, 1.0);
-        ui.paint.plate(b, 0.0, [0.0, 0.0, 0.0, 0.36 * dark]);
+    }
+
+    /// The words stand out of the dimmed rest while they can be taken.
+    fn draw_marks(&self) {
+        let (ui, Some(read)) = (&self.ui, &self.read) else { return };
+        let (b, s) = (ui.board.bounds(), ui.board.scale);
+        let lit = ui.spring_from(id("lit"), 0, 0.0, if self.mode == Mode::Words { 1.0 } else { 0.0 }, 0.25, 1.0).clamp(0.0, 1.0);
+        if lit < 0.01 {
+            return;
+        }
         let dips = |r: Rect| Rect::new(r.x / s, r.y / s, r.w / s, r.h / s);
         for r in read.marks(&(0..read.words.len()).collect::<Vec<_>>()) {
             let to = dips(r).grown(3.0);
@@ -448,8 +508,8 @@ impl Page {
     }
 
     /// The bar drops out of the edge of the screen and pours out to its width; the cross parts from its end, and in
-    /// between comes what there is to do with words. While something is drawn, all of it runs together into one
-    /// small drop, out of the way of the hand.
+    /// between comes what there is to do with words. While something is drawn, all of it is out of the way of the hand,
+    /// beyond the edge.
     fn draw_bar(&mut self) {
         const TOOLS: f32 = 16.0 + CELL * 5.0;
         const WORDS: f32 = 138.0;
@@ -458,61 +518,71 @@ impl Page {
         let mix = |a: f32, b: f32, t: f32| a + (b - a) * t;
         let screen = self.screens[self.home].0;
         let on = |i: u8, goal: bool, law: (f32, f32)| ui.spring_from(id("bar"), i, 0.0, if goal { 1.0 } else { 0.0 }, law.0, law.1);
-        let (come, grown, apart) = (on(0, true, (0.34, 0.8)), on(1, true, (0.42, 0.78)), on(2, true, (0.5, 0.88)));
-        let drawn = self.from.zip(ui.pointer.at).is_some_and(|(a, b)| (a - b).length() > 6.0);
-        let away = on(3, drawn, if drawn { (0.38, 0.78) } else { (0.34, 0.7) });
-        let words = on(4, self.mode == Mode::Words, (0.35, 0.75));
+        // It goes the way it came: all into one drop, and that out of the screen.
+        let closing = !self.choosing();
+        let laws = if closing { [(0.24, 1.0), (0.24, 1.0), (0.2, 1.0)] } else { [(0.34, 0.8), (0.42, 0.78), (0.5, 0.88)] };
+        let (grown, apart) = (on(1, !closing, laws[1]), on(2, !closing, laws[2]));
+        let come = on(0, !closing || grown > 0.3, laws[0]);
+        let drawn = self.mode != Mode::Words && self.from.zip(ui.pointer.at).is_some_and(|(a, b)| (a - b).length() > 6.0);
+        // Gone once, it does not come back to go.
+        let drawn = drawn || closing && ui.spring_now(id("bar"), 3) > 0.3;
+        let away = on(3, drawn, if drawn { (0.3, 1.0) } else { (0.42, 0.78) });
+        let talks = self.mode == Mode::Words && !closing;
+        let words = on(4, talks, if talks { (0.38, 0.78) } else { (0.32, 1.0) }).max(0.0);
         // Where everything is while nothing is drawn.
         let tools = mix(HIGH, TOOLS, grown);
         let all = tools + (WORDS + GAP) * words + (HIGH + GAP) * apart;
-        let y = screen.y + 18.0 + HIGH / 2.0 - (HIGH + 30.0) * (1.0 - come);
+        let y = screen.y + 18.0 + HIGH / 2.0 - (HIGH + 30.0) * (1.0 - come + away);
         let main = Rect::new(screen.center().x - all / 2.0, y - HIGH / 2.0, tools, HIGH);
         let size = mix(HIGH * 0.6, HIGH, apart);
         let cross = Rect::around(point(mix(main.right() - HIGH / 2.0, main.right() + (WORDS + GAP) * words + GAP + HIGH / 2.0, apart), y), size, size);
-        let says = Rect::new(mix(main.right() - HIGH, main.right() + GAP, words), y - HIGH / 2.0, mix(HIGH * 0.6, WORDS, words), HIGH);
+        // It grows out of the end of the tools as a drop does, and shrinks back into that.
+        let says = Rect::around(point(mix(main.right() - HIGH / 2.0, main.right() + GAP + WORDS / 2.0, words), y), mix(HIGH * 0.5, WORDS, words), mix(HIGH * 0.5, HIGH, (words / 0.6).min(1.0)));
         self.bar = main.union(&cross);
-        // And while something is.
-        let spot = Rect::around(point(screen.center().x, screen.y + 12.0), 72.0, 10.0);
-        let gather = |r: Rect| Rect::around(r.center().lerp(spot.center(), away), mix(r.w, spot.w, away).max(1.0), mix(r.h, spot.h, away).max(1.0));
-        let seen = (1.0 - 2.0 * away).clamp(0.0, 1.0);
+        if away > 0.97 {
+            return;
+        }
+        let seen = (1.0 - 1.2 * away).clamp(0.0, 1.0);
         let glass = |r: Rect, other: Option<Rect>, part: f32| {
-            let drop = |r: Rect| (gather(r), gather(r).shorter() / 2.0);
-            let (rect, radius) = drop(r);
+            let round = |r: Rect| r.shorter() / 2.0;
             // Both hang together for as long as they part.
-            let melt = 14.0 * ((1.0 - part) / 0.4).clamp(0.0, 1.0);
-            let _ = ui.board.pane(&Pane { other: other.map(drop), melt, ..Pane::new(rect, radius, ui.tone()) });
+            let melt = 16.0 * ((1.0 - part) / 0.4).clamp(0.0, 1.0);
+            let pane = Pane { other: other.map(|r| (r, round(r))), melt, opacity: seen, ..Pane::new(r, round(r), ui.tone()) };
+            let _ = ui.board.pane(&if let Some(under) = &self.under { pane.over(under) } else { pane });
         };
-        let talks = words > 0.01;
-        glass(main, Some(if talks { says } else { cross }), if talks { words } else { apart });
-        if talks && away < 0.6 {
+        if words > 0.001 {
+            glass(main, Some(says), words);
             glass(cross, None, 1.0);
+        } else {
+            glass(main, Some(cross), apart);
         }
 
         let shown = seen * ((grown - 0.4) / 0.6).clamp(0.0, 1.0);
-        let cell = |i: usize| Rect::new(main.x + main.w * (8.0 + CELL * i as f32) / TOOLS, main.y + 4.0, main.w * CELL / TOOLS, HIGH - 8.0);
-        let goal = MODES.iter().position(|m| m.0 == self.mode).unwrap_or(0) as f32;
-        // Its front runs ahead and its back follows.
-        let ends = [(5, 0.2, 0.84), (6, 0.34, 0.9)].map(|(i, response, damping)| cell(0).center().x + cell(0).w * ui.spring_from(id("bar"), i, goal, goal, response, damping));
-        let (left, right) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
-        let thin = (right - left).min(CELL) * 0.14;
-        ui.paint.plate(Rect::around(point((left + right) / 2.0, y), right - left + cell(0).w, HIGH - 10.0 - thin), HIGH / 2.0, faded(ui.ink.fill, shown));
-        let mut picked = None;
-        let mut near = false;
-        for (i, (mode, icon, name)) in MODES.iter().enumerate() {
-            let c = cell(i);
-            let t = ui.touch(id(("mode", i)), c);
-            near |= t.hover;
-            ui.hint(&t, name, c);
-            let ink = if *mode == self.mode { ui.ink.accent } else { ui.ink.text };
-            let at = ui::controls::pressed(ui, id(("mode", i)), &t, Rect::around(c.center(), HIGH - 10.0, HIGH - 10.0), white(0.0), shown);
-            ui.paint.icon(at.center(), *icon, (20.0 + t.flex() * 2.0) * mix(0.8, 1.0, shown), faded(ink, shown), t.t);
-            if t.clicked {
-                picked = Some(*mode);
-            }
+        let modes = Rect::new(main.x + main.w * 8.0 / TOOLS, y - (HIGH - 8.0) / 2.0, main.w * CELL * MODES.len() as f32 / TOOLS, HIGH - 8.0);
+        let goal = MODES.iter().position(|m| m.0 == self.mode).unwrap_or(0);
+        // The mark goes along with the bar as that changes its width: nobody moved it.
+        if grown != 1.0 {
+            ui.put(id("modes"), 5, modes.w * (goal as f32 + 0.5) / MODES.len() as f32);
         }
-        if words > 0.3 {
-            let k = ((words - 0.3) / 0.7).clamp(0.0, 1.0) * seen;
-            let c = says.grown(-8.0);
+        // Each is asked once, though it is drawn twice where the drop goes over it.
+        let acts: [std::cell::Cell<Option<f32>>; MODES.len()] = Default::default();
+        let near = std::cell::Cell::new(false);
+        let picked = if shown < 0.01 { None } else { ui::controls::choice(ui, id("modes"), modes, MODES.len(), goal, 1.0, faded(ui.ink.fill, shown), |i, c, zoom, strong| {
+            let (_, icon, name) = MODES[i];
+            let act = acts[i].get().unwrap_or_else(|| {
+                let t = ui.touch(id(("mode", i)), c);
+                near.set(near.get() || t.hover);
+                ui.hint(&t, name, c);
+                acts[i].set(Some(t.t));
+                t.t
+            });
+            let ink = if strong == 1.0 { ui.ink.accent } else { faded(ui.ink.text, strong) };
+            ui.paint.icon(c.center(), icon, 20.0 * zoom * mix(0.8, 1.0, shown), faded(ink, shown), act);
+        }) };
+        let (picked, near) = (picked.map(|i| MODES[i].0), near.get());
+        if words > 0.6 {
+            let k = ((words - 0.6) / 0.35).clamp(0.0, 1.0) * seen;
+            let c = Rect::around(says.center(), WORDS - 16.0, HIGH);
             if self.read.is_none() {
                 let wait = ui::controls::wait_seen(ui, id("snip-wait"));
                 if wait > 0.01 {
@@ -594,13 +664,16 @@ impl Page {
                 now >= *until
             }
             Phase::Said(_, until) => now >= *until,
-            Phase::Choosing => false,
+            Phase::Choosing | Phase::Closing => false,
         };
         self.leaving |= shut;
         let ui = &self.ui;
         let out = ui.spring_from(id("card"), 8, 0.0, if self.leaving { 1.0 } else { 0.0 }, 0.3, 1.0).clamp(0.0, 1.0);
-        self.gone = self.leaving && out > 0.985;
-        let seen = 1.0 - out;
+        // Into one of its buttons, which goes with the last of it.
+        let into = if let Way::Into(i) = self.way { Some(i) } else { None };
+        let small = ui.spring_from(id("card"), 9, 0.0, if into.is_some() { 1.0 } else { 0.0 }, 0.46, 1.0).clamp(0.0, 1.0);
+        self.gone = self.leaving && if into.is_some() { small } else { out } > 0.985;
+        let seen = if into.is_some() { 1.0 } else { 1.0 - out };
         match &self.phase {
             Phase::Taken(picture, _) => {
                 let c = self.card;
@@ -608,17 +681,33 @@ impl Page {
                 for (i, v) in now.iter_mut().enumerate() {
                     *v = ui.spring(id("card"), i as u8, *v, 0.42, 0.86);
                 }
-                let r = Rect::new(now[0] + 60.0 * out * out, now[1], now[2].max(1.0), now[3].max(1.0));
-                let round = 14.0;
+                let whole = Rect::new(now[0], now[1], now[2].max(1.0), now[3].max(1.0));
+                // The small buttons on it come first: a press on them is not one on the picture.
+                let spots = [point(whole.x + 21.0, whole.y + 21.0), point(whole.right() - 57.0, whole.y + 21.0), point(whole.right() - 21.0, whole.y + 21.0)].map(|at| Rect::around(at, 30.0, 30.0));
+                let small_ones = [ui.touch(id("card-close"), spots[0]), ui.touch(id("card-bin"), spots[1]), ui.touch(id("card-show"), spots[2])];
+                let t = ui.touch(id("card-open"), whole);
+                let smooth = |from: f32, over: f32| {
+                    let t = ((small - from) / over).clamp(0.0, 1.0);
+                    t * t * (3.0 - 2.0 * t)
+                };
+                let r = match (self.way, into.map(|i| spots[i])) {
+                    // All of it shrinks into the button, and is a drop in it before it fades.
+                    (_, Some(s)) => {
+                        let far = (small / 0.74).min(1.0);
+                        let side = |from: f32| from + (s.w - 8.0 - from) * far;
+                        Rect::around(whole.center().lerp(s.center(), far * far * (3.0 - 2.0 * far)), side(whole.w), side(whole.h))
+                    }
+                    (Way::Up, _) => whole.grown(12.0 * out),
+                    _ => whole.shifted(70.0 * out * out, 0.0),
+                };
+                // What is left of the button, and of the picture.
+                let (button, seen) = (1.0 - smooth(0.78, 0.19), seen * (1.0 - smooth(0.6, 0.16)));
+                let round = 14.0_f32.min(r.shorter() / 2.0).max(0.1);
                 // In fine steps: wider ones show as rings on a light page.
                 for i in 0..19 {
                     let g = 2.0 + i as f32;
                     ui.paint.plate(Rect::new(r.x - g, r.y - g + 5.0, r.w + 2.0 * g, r.h + 2.0 * g), round + g, [0.0, 0.0, 0.0, 0.017 * seen]);
                 }
-                // The small buttons on it come first: a press on them is not one on the picture.
-                let spots = [point(r.x + 21.0, r.y + 21.0), point(r.right() - 57.0, r.y + 21.0), point(r.right() - 21.0, r.y + 21.0)].map(|at| Rect::around(at, 30.0, 30.0));
-                let small = [ui.touch(id("card-close"), spots[0]), ui.touch(id("card-bin"), spots[1]), ui.touch(id("card-show"), spots[2])];
-                let t = ui.touch(id("card-open"), r);
                 let size = {
                     // SAFETY: a plain query.
                     let s = unsafe { picture.GetSize() };
@@ -637,31 +726,35 @@ impl Page {
                     }
                 });
                 ui.paint.ring(r.grown(-0.75), round, 1.5, [1.0, 1.0, 1.0, 0.75 * seen]);
-                if t.wash > 0.02 && !self.leaving {
-                    let k = t.wash;
+                let others = (1.0 - 4.0 * small).clamp(0.0, 1.0);
+                if t.wash > 0.02 || into.is_some() {
+                    let k = t.wash * others * seen;
                     for (i, (icon, says)) in [(Icon::Close, "Close"), (Icon::Trash, "Delete"), (Icon::Folder, "Show in folder")].into_iter().enumerate() {
-                        ui::controls::bead(ui, &small[i], spots[i], icon, k);
-                        ui.hint(&small[i], says, spots[i]);
+                        // The one it goes into stays to the end, and swells as it swallows it.
+                        if into == Some(i) {
+                            ui::controls::bead(ui, &small_ones[i], spots[i].grown(4.0 * smooth(0.5, 0.25) - 9.0 * (1.0 - button)), icon, button);
+                        } else if k > 0.01 {
+                            ui::controls::bead(ui, &small_ones[i], spots[i].grown(-5.0 * (1.0 - k)), icon, k);
+                        }
+                        if !self.leaving {
+                            ui.hint(&small_ones[i], says, spots[i]);
+                        }
                     }
-                    let [shut, bin, show] = small.map(|t| t.clicked);
                     ui.paint.text(Rect::new(r.x, r.bottom() - 34.0, r.w, 28.0), "Click to edit", 13.5, Weight::Bold, Side::Middle, faded(WHITE, k));
-                    if shut {
-                        self.leaving = true;
-                    } else if bin {
-                        self.act.push(Do::Delete);
-                        self.leaving = true;
-                    } else if show {
-                        self.act.push(Do::Show);
-                        self.leaving = true;
+                }
+                if !self.leaving {
+                    if let Some(i) = small_ones.iter().position(|t| t.clicked) {
+                        self.act.extend([None, Some(Do::Delete), Some(Do::Show)].into_iter().nth(i).flatten());
+                        (self.leaving, self.way) = (true, if i == 0 { Way::Aside } else { Way::Into(i) });
                     } else if t.clicked {
                         self.act.push(Do::Open);
-                        self.leaving = true;
+                        (self.leaving, self.way) = (true, Way::Up);
                     }
                     ui.go_on(self.leaving);
                 }
                 // Dragged away, it lands as a file.
                 let p = ui.pointer;
-                if p.pressed && over && !small.iter().any(|t| t.hover) {
+                if p.pressed && over && !small_ones.iter().any(|t| t.hover) {
                     self.grabbed = p.at;
                 }
                 if !p.down {
@@ -684,10 +777,11 @@ impl Page {
                 if let Some(under) = &self.under {
                     let _ = ui.board.pane(&pane.over(under));
                 }
+                let seen = seen * ui.spring_from(id("said"), 1, 0.0, 1.0, 0.24, 1.0).clamp(0.0, 1.0);
                 ui.paint.icon(point(r.x + 27.0, r.center().y), Icon::Check, 17.0, faded(ui.ink.lit, seen), 0.0);
                 ui.paint.text(Rect::new(r.x + 44.0, r.y, r.w - 56.0, r.h), words, 15.0, Weight::Bold, Side::Left, faded(ui.ink.text, seen));
             }
-            Phase::Choosing => {}
+            Phase::Choosing | Phase::Closing => {}
         }
     }
 

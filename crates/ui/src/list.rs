@@ -2,21 +2,41 @@
 //! alone at the end. And the pane that grows out of one of its rows and lies over it.
 
 use crate::ink::{Rgba, black, faded, white};
-use crate::{Icon, Id, Rect, Side, Touch, Ui, Weight, apart, point};
+use crate::plate::{Plate, Way};
+use crate::{Icon, Id, Rect, Side, Touch, Ui, Weight, point};
 use render::glass::Canvas;
 use std::borrow::Cow;
 use render::glass::board::Pane;
-use render::glass::recipe::Tone;
+use render::glass::recipe::{Recipe, Tone};
 use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 
-pub const ROW: f32 = 37.0;
+/// With the air between two of them.
+pub const ROW: f32 = 40.0;
+const AIR: f32 = 2.0;
 /// Between two groups, with the line in it.
-pub const LINE: f32 = 11.0;
-const QUICK: f32 = 60.0;
+pub const LINE: f32 = 9.0;
+const QUICK: f32 = 62.0;
 /// From the edge of a row to the middle of its icon, and to its words.
-const ICON: f32 = 22.0;
-const WORDS: f32 = 44.0;
-const SIZE: f32 = 15.0;
+pub const ICON: f32 = 21.0;
+pub const WORDS: f32 = 40.0;
+const SIZE: f32 = 14.0;
+/// How large an icon is in a row, and its keys.
+pub const PX: f32 = 17.0;
+const KEYS: f32 = 12.0;
+/// The corner of the plate behind a row.
+pub const PLATE: f32 = 14.0;
+
+/// The plate behind the rows of a menu: make it before them, and tell it the one the pointer is on.
+pub fn plate<'a>(ui: &'a Ui, key: Id, r: Rect) -> Plate<'a> {
+    let plate = Plate::new(ui, key.with("plate"), r.origin(), Way::Down);
+    plate.draw(PLATE, ui.ink.plate);
+    plate
+}
+
+/// The part of a row that its plate covers.
+pub fn lies(row: Rect) -> Rect {
+    Rect { y: row.y + AIR / 2.0, h: row.h - AIR, ..row }
+}
 
 /// The end of a long label shows once while the pointer is on it. At rest it asks for no frames.
 pub fn label(ui: &Ui, key: Id, r: Rect, text: &str, size: f32, ink: Rgba, hover: bool) {
@@ -65,6 +85,7 @@ pub fn slide(ui: &Ui, key: Id, r: Rect, text: &str, size: f32, weight: Weight, i
 }
 
 /// One thing to do.
+#[derive(Clone)]
 pub struct Act<'a, T> {
     /// None: the picture that belongs to it, or nothing.
     pub icon: Option<Icon>,
@@ -76,10 +97,12 @@ pub struct Act<'a, T> {
     pub checked: bool,
     /// There is more behind it.
     pub more: bool,
+    /// What it is found by too, where one can search.
+    pub also: String,
 }
 
 pub fn act<'a, T>(icon: Icon, name: impl Into<Cow<'a, str>>, what: T) -> Act<'a, T> {
-    Act { icon: Some(icon), name: name.into(), keys: "", what, on: true, red: icon == Icon::Trash, checked: false, more: false }
+    Act { icon: Some(icon), name: name.into(), keys: "", what, on: true, red: icon == Icon::Trash, checked: false, more: false, also: String::new() }
 }
 
 /// One of several choices.
@@ -98,6 +121,10 @@ impl<'a, T> Act<'a, T> {
 
     pub fn red(self, red: bool) -> Self {
         Self { red, ..self }
+    }
+
+    pub fn also(self, also: String) -> Self {
+        Self { also, ..self }
     }
 
     pub fn more(self) -> Self {
@@ -150,6 +177,15 @@ impl<'a, T: Copy + PartialEq> List<'a, T> {
         self
     }
 
+    /// Those of its rows that have `words` in their names: what begins with them comes first.
+    pub fn sought(&self, words: &str) -> Self {
+        let words = words.trim().to_lowercase();
+        let found = |a: &Act<T>| [&*a.name, &a.also].iter().filter_map(|n| n.to_lowercase().find(&words)).min();
+        let mut rows: Vec<_> = self.acts().filter_map(|a| Some((found(a)?.min(1), a.clone()))).collect();
+        rows.sort_by_key(|r| r.0);
+        Self::default().and(rows.into_iter().map(|r| r.1))
+    }
+
     pub fn acts(&self) -> impl Iterator<Item = &Act<'a, T>> {
         self.quick.iter().chain(self.groups.iter().flatten())
     }
@@ -187,7 +223,7 @@ impl<'a, T: Copy + PartialEq> List<'a, T> {
     /// How wide its rows must be for every name to fit: at least `least`, and no end of it.
     pub fn wide(&self, ui: &Ui, least: f32) -> f32 {
         let rows = self.groups.iter().flatten().map(|a| WORDS + right(ui, a) + room(ui, &a.name));
-        let quick = self.quick.iter().map(|a| (ui.paint.width(&a.name, 12.5, Weight::Bold) + 14.0) * self.quick.len() as f32);
+        let quick = self.quick.iter().map(|a| (ui.paint.width(&a.name, KEYS, Weight::Medium) + 14.0) * self.quick.len() as f32);
         rows.chain(quick).fold(least, f32::max).min(MOST)
     }
 
@@ -200,27 +236,26 @@ impl<'a, T: Copy + PartialEq> List<'a, T> {
 
     pub fn draw(&self, ui: &Ui, key: Id, r: Rect, look: &Look<T>) -> Did<T> {
         let mut did = Did { clicked: None, over: None };
+        // What is side by side has a plate of its own.
+        let wide = Plate::new(ui, key.with("quick-plate"), r.origin(), Way::Across);
+        wide.draw(PLATE + 4.0, ui.ink.plate);
+        let high = plate(ui, key, r);
         let row = |i: usize, a: &Act<'a, T>, at: Rect, quick: bool| {
             let key = key.with(i);
             let t = if a.on && look.live { ui.touch(key, at) } else { Touch::default() };
             let ink = if !a.on { ui.ink.third } else if a.red { ui.ink.warn } else { ui.ink.text };
-            let lit = ui.spring(key, 0, if look.lit == Some(a.what) { 1.0 } else { 0.0 }, 0.2, 1.0).clamp(0.0, 1.0);
-            let wash = if a.red {
-                faded(ui.ink.warm, t.wash.max(lit))
-            } else {
-                faded(ui.ink.text, 0.07 * t.wash.max(lit) + 0.05 * t.flex())
-            };
+            if t.hover || look.lit == Some(a.what) && !ui.over(r) {
+                if quick { wide.on(at.grown(-1.0)) } else { high.on(lies(at)) }
+            }
             if quick {
-                ui.paint.plate(at.grown(-2.0), 18.0, wash);
-                ui.paint.icon(point(at.center().x, at.y + 21.0), a.icon.unwrap_or(Icon::Dots), 19.0, ink, t.t);
-                ui.paint.text(Rect::new(at.x, at.y + 34.0, at.w, 18.0), &a.name, 12.5, Weight::Bold, Side::Middle, ink);
-            } else {
-                ui.paint.plate(apart(at), ROW / 2.0 - 2.0, wash);
+                ui.paint.icon(point(at.center().x, at.y + 22.0), a.icon.unwrap_or(Icon::Dots), 19.0, ink, t.t);
+                ui.paint.text(Rect::new(at.x, at.y + 36.0, at.w, 18.0), &a.name, KEYS, Weight::Medium, Side::Middle, ink);
+            } else if !ui.lent(at) {
                 let c = point(at.x + ICON, at.center().y);
                 if a.checked {
-                    ui.paint.icon(c, Icon::Check, 16.0, ui.ink.accent, 0.0);
+                    ui.paint.icon(c, Icon::Check, 16.0, if ui.dark() { ui.ink.text } else { ui.ink.accent }, 0.0);
                 } else if let Some(icon) = a.icon {
-                    ui.paint.icon(c, icon, if icon == Icon::Close { 14.0 } else { 17.5 }, ink, t.t);
+                    ui.paint.icon(c, icon, if icon == Icon::Close { 14.0 } else { PX }, ink, t.t);
                 } else if let Some(p) = (look.image)(&a.what) {
                     ui.paint.image(Rect::around(c, 18.0, 18.0), &p, if a.on { 1.0 } else { 0.5 });
                 }
@@ -229,7 +264,7 @@ impl<'a, T: Copy + PartialEq> List<'a, T> {
                     ui.paint.icon(point(at.right() - 18.0, at.center().y), Icon::Right, 12.0, ui.ink.third, 0.0);
                 } else if !a.keys.is_empty() {
                     let quiet = faded(ui.ink.second, if a.on { 1.0 } else { 0.5 });
-                    ui.paint.text(Rect::new(at.x, at.y, at.w - 14.0, at.h), a.keys, 12.5, Weight::Regular, Side::Right, quiet);
+                    ui.paint.text(Rect::new(at.x, at.y, at.w - 12.0, at.h), a.keys, KEYS, Weight::Regular, Side::Right, quiet);
                 }
             }
             if t.hover || !a.on && look.live && ui.over(at) {
@@ -276,16 +311,16 @@ pub fn room(ui: &Ui, name: &str) -> f32 {
 
 /// What stands on the right of a name.
 fn right<T>(ui: &Ui, a: &Act<T>) -> f32 {
-    if a.more { 32.0 } else if a.keys.is_empty() { 12.0 } else { ui.paint.width(a.keys, 12.5, Weight::Regular) + 26.0 }
+    if a.more { 32.0 } else if a.keys.is_empty() { 12.0 } else { ui.paint.width(a.keys, KEYS, Weight::Regular) + 26.0 }
 }
 
 /// Between two groups.
 pub fn line(ui: &Ui, r: Rect, y: f32, seen: f32) {
-    ui.paint.hairline(r.x, r.right(), y, faded(ui.ink.line, seen));
+    ui.paint.hairline(r.x + 10.0, r.right() - 10.0, y, faded(ui.ink.line, seen));
 }
 
 /// The corner of a menu at rest.
-pub const ROUND: f32 = 30.0;
+pub const ROUND: f32 = 28.0;
 
 /// How a pane leaves its row and goes back into it, and how what stands below its head comes and goes.
 const OPEN: (f32, f32) = (0.4, 0.85);
@@ -303,6 +338,8 @@ pub struct Grown {
     pub seen: f32,
     /// How much there is of what stands below its head.
     pub kept: f32,
+    /// And of its head, which is the row itself: that never goes, unless the whole menu does.
+    pub head: f32,
 }
 
 impl Grown {
@@ -313,9 +350,11 @@ impl Grown {
         (drop + (ROUND.min(most) - drop) * k * k * (3.0 - 2.0 * k)).min(most)
     }
 
-    /// Its glass. `wall`: what is behind it, where the window has nothing of its own there.
+    /// Its glass: as it opens, so soft that no word it lies on can be read. `wall`: what is behind it, where the window
+    /// has nothing of its own there.
     pub fn pane(&self, ui: &Ui, wall: Option<&Canvas>) {
-        let pane = Pane { opacity: self.seen, ..Pane::new(self.r, self.round(), ui.tone()) };
+        let look = Recipe::panel(ui.tone()).toward(Recipe::sheet(ui.tone()), self.k.clamp(0.0, 1.0));
+        let pane = Pane { look, opacity: self.seen, ..Pane::new(self.r, self.round(), ui.tone()) };
         let _ = ui.board.pane(&if let Some(wall) = wall { pane.over(wall) } else { pane });
     }
 
@@ -333,7 +372,7 @@ impl Grown {
     pub fn veil(&self, ui: &Ui, below: Rect, round: f32) {
         let k = self.k.clamp(0.0, 1.0);
         ui.paint.plate(below, round, match ui.tone() {
-            Tone::Dark => black(0.34 * k),
+            Tone::Dark | Tone::Over(_) => black(0.34 * k),
             Tone::Page => white(0.42 * k),
         });
     }
@@ -344,18 +383,20 @@ impl Grown {
 pub fn grow(ui: &Ui, key: Id, row: Rect, to: Rect, open: bool) -> Option<Grown> {
     let (there, pace) = if open { (1.0, OPEN) } else { (0.0, CLOSE) };
     let k = ui.spring_from(key, 0, 0.0, there, pace.0, pace.1);
-    if !open && k < 0.012 {
-        return None;
-    }
     // Where it goes may change on its way.
     let end = |part: u8, to: f32| ui.spring_from(key, part, to, to, OPEN.0, OPEN.1);
     let to = Rect::new(end(1, to.x), end(2, to.y), end(3, to.w), end(4, to.h));
+    // It is a row again once that is less than half a pixel away.
+    let far = (to.x - row.x).abs().max((to.y - row.y).abs()).max(40.0);
+    if !open && k * far < 0.5 {
+        return None;
+    }
     let mix = |from: f32, to: f32, k: f32| from + (to - from) * k;
     let down = k.clamp(0.0, 1.0);
     let r = Rect::new(mix(row.x, to.x, k), mix(row.y, to.y, down), mix(row.w, to.w, k).max(8.0), mix(row.h, to.h, down).max(8.0));
     let kept = ui.spring_from(key, KEPT, 0.0, there, LOOK.0, LOOK.1).clamp(0.0, 1.0);
     let seen = (k / if open { 0.22 } else { 0.4 }).clamp(0.0, 1.0);
-    Some(Grown { r, k, seen: seen * seen * (3.0 - 2.0 * seen), kept })
+    Some(Grown { r, k, seen: seen * seen * (3.0 - 2.0 * seen), kept, head: 1.0 })
 }
 
 /// The same for a pane whose menu goes too: it has no row to go back into, and is not to be seen for longer than the
@@ -363,33 +404,39 @@ pub fn grow(ui: &Ui, key: Id, row: Rect, to: Rect, open: bool) -> Option<Grown> 
 pub fn go(ui: &Ui, key: Id, row: Rect, to: Rect) -> Option<Grown> {
     let left = ui.spring_from(key, 5, 1.0, 0.0, 0.11, 1.0);
     let g = grow(ui, key, row, to, false)?;
-    (left > 0.02).then(|| Grown { seen: g.seen * left.min(1.0), ..g })
+    (left > 0.02).then(|| Grown { seen: g.seen * left.min(1.0), head: left.clamp(0.0, 1.0), ..g })
 }
 
-/// The row it came out of, on top of what was behind it. A click on it goes back.
-pub fn head(ui: &Ui, key: Id, r: Rect, icon: Option<Icon>, picture: Option<&ID2D1Bitmap1>, name: &str, less: Option<&str>, k: f32, live: bool) -> Touch {
+/// The row it came out of, on top of what was behind it. A click on it goes back. With `k` at 0 it is that row, to the
+/// pixel. `seen`: how much of it there is.
+#[allow(clippy::too_many_arguments)]
+pub fn head(ui: &Ui, key: Id, r: Rect, icon: Option<Icon>, picture: Option<&ID2D1Bitmap1>, name: &str, less: Option<&str>, k: f32, seen: f32, live: bool) -> Touch {
     let t = if live { ui.touch(key, r) } else { Touch::default() };
-    ui.paint.plate(apart(r), r.h / 2.0 - 2.0, faded(ui.ink.hover, t.wash.max(1.0 - k.clamp(0.0, 1.0))));
-    let at = point(r.x + ICON, r.center().y);
     let k = k.clamp(0.0, 1.0);
+    // None at either end: there the row has its own, or none.
+    ui.paint.plate(lies(r), PLATE, faded(ui.ink.plate, t.wash.max((4.0 * k * (1.0 - k)).min(1.0)) * seen));
+    let at = point(r.x + ICON, r.center().y);
+    let text = faded(ui.ink.text, seen);
     if let (Some(less), Some(icon)) = (less, icon) {
-        // One melts into the other while it opens.
+        // One goes before the other comes: two that are nearly alike are never read at once.
+        let [row, open] = [(0.5 - k) / 0.3, (k - 0.5) / 0.3].map(|v| v.clamp(0.0, 1.0));
         let words = Rect::new(r.x + WORDS, r.y, r.w - WORDS - 14.0, r.h);
-        for (icon, name, seen) in [(icon, name, 1.0 - k), (Icon::Left, less, k)] {
-            ui.paint.icon(at, icon, 17.5, faded(ui.ink.text, seen), t.t);
-            ui.paint.text(words, name, 15.0, Weight::Bold, Side::Left, faded(ui.ink.text, seen));
+        for (icon, name, weight, seen) in [(icon, name, Weight::Medium, row), (Icon::Left, less, Weight::Bold, open)] {
+            ui.paint.icon(at, icon, PX, faded(text, seen), t.t);
+            ui.paint.text(words, name, SIZE, weight, Side::Left, faded(text, seen));
         }
+        ui.paint.icon(point(r.right() - 18.0, r.center().y), Icon::Right, 12.0, faded(ui.ink.third, row * seen), 0.0);
         return t;
     }
     if let Some(p) = picture {
-        ui.paint.image(Rect::around(at, 18.0, 18.0), p, 1.0);
+        ui.paint.image(Rect::around(at, 18.0, 18.0), p, seen);
     } else if let Some(icon) = icon {
-        ui.paint.icon(at, icon, 17.5, ui.ink.text, t.t);
+        ui.paint.icon(at, icon, PX, text, t.t);
     }
-    ui.paint.text(Rect::new(r.x + WORDS, r.y, r.w - WORDS - 32.0, r.h), name, 15.0, Weight::Bold, Side::Left, ui.ink.text);
+    ui.paint.text(Rect::new(r.x + WORDS, r.y, r.w - WORDS - 32.0, r.h), name, SIZE, Weight::Medium, Side::Left, text);
     let mark = point(r.right() - 18.0, r.center().y);
-    ui.paint.icon(mark, Icon::Right, 12.0, faded(ui.ink.third, 1.0 - k), 0.0);
-    ui.paint.icon(mark, Icon::Down, 12.0, faded(ui.ink.text, k), 0.0);
+    ui.paint.icon(mark, Icon::Right, 12.0, faded(ui.ink.third, (1.0 - k) * seen), 0.0);
+    ui.paint.icon(mark, Icon::Down, 12.0, faded(text, k), 0.0);
     t
 }
 
@@ -397,6 +444,13 @@ pub fn head(ui: &Ui, key: Id, r: Rect, icon: Option<Icon>, picture: Option<&ID2D
 mod tests {
     use super::*;
     use crate::id;
+
+    #[test]
+    fn what_begins_with_the_words_comes_first() {
+        let all = List::default().and([choice("Bahasa Indonesia", false, 1), choice("Deutsch", false, 2).also("German".into()), choice("Indo", false, 3)]);
+        let of = |words: &str| all.sought(words).acts().map(|a| a.what).collect::<Vec<_>>();
+        assert_eq!((of("indo"), of(" GERM"), of(""), of("x")), (vec![3, 1], vec![2], vec![1, 2, 3], vec![]));
+    }
 
     /// With its menu gone a pane goes at once, not back into a row that is no more.
     #[test]

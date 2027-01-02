@@ -66,6 +66,85 @@ fn launcher_turns() -> Result<()> {
     Ok(())
 }
 
+/// How long whole frames take, graphics card and all, while the panels open and close. Nothing waits for a screen.
+#[test]
+#[ignore = "a measurement: wants the graphics card for itself"]
+fn panels_open() -> Result<()> {
+    use std::time::Instant;
+    let dev = Device::new()?;
+    let mut s = Scene::new(&dev, SIZE, 1.0, true)?;
+    (s.dock_only, s.ui.still) = (true, false);
+    s.config = crate::config::Config::default();
+    let app = |n| App { name: format!("Example application {n}"), start: Start::Id(format!("app{n}")), path: format!("{n}.exe"), icon: icon(n), light: [0.4, 0.6, 1.0, 1.0], running: n == 4, active: n == 4, kept: true, far: None };
+    let stock = s.stock(Art { wallpaper: None, docked: (0..9).map(app).collect(), all: (0..120).map(app).collect() })?;
+    s.furnish(stock);
+    s.behind((0, 0), SIZE, &ground(SIZE));
+    let px: Vec<u8> = (0..144 * 144).flat_map(|i| [(90 + i / 144) as u8, (40 + i % 144) as u8, 220 - (i / 288) as u8, 255]).collect();
+    s.now.covered(&s.ui, Some(&Image { width: 144, height: 144, bgra: px }));
+    s.now.plays = Some(crate::media::Plays { title: "Paper Boats".into(), artist: "The Lanterns".into(), on: true, pos: Some(82.0), end: Some(243.0), can_seek: true, at: None, count: 2, index: 0 });
+    s.state.radios = [Some(true), Some(true)];
+    s.state.sound = Some((0.6, false));
+    s.now.room = s.ui.board.bounds().h;
+    for (name, what) in [("control center", Open::Now), ("start menu", Open::Launcher), ("menu", Open::Menu(3))] {
+        let mut ms = Vec::new();
+        for round in 0..14 {
+            for open in [true, false] {
+                s.toggle(open.then_some(what));
+                for i in 0..90 {
+                    // The hand wanders over what is open.
+                    s.ui.pointer.at = (open && i > 40).then(|| s.cover()).flatten().map(|r| point(r.x + r.w * (0.2 + 0.012 * (i - 40) as f32), r.y + r.h * (0.1 + 0.015 * (i - 40) as f32)));
+                    let t = Instant::now();
+                    s.frame(1.0 / 165.0)?;
+                    dev.landed();
+                    if round > 1 {
+                        ms.push(t.elapsed().as_secs_f32() * 1000.0);
+                    }
+                }
+            }
+        }
+        ms.sort_by(f32::total_cmp);
+        let at = |p: f32| ms[((ms.len() - 1) as f32 * p) as usize];
+        println!("{name}: p50 {:.2}, p95 {:.2}, p99 {:.2}, longest {:.2} ms, {} of {} over 6.06 ms", at(0.5), at(0.95), at(0.99), at(1.0), ms.iter().filter(|v| **v > 6.06).count(), ms.len());
+    }
+    Ok(())
+}
+
+/// The same of windows with a sidebar, on the page's own colour and on the wallpaper's.
+#[test]
+#[ignore = "a measurement: wants the graphics card for itself"]
+fn windows_draw() -> Result<()> {
+    use std::time::Instant;
+    let dev = Device::new()?;
+    let mut tasks = crate::tasks::demo(&dev, SIZE_OF_A_WINDOW)?;
+    let mut settings = crate::settings::Settings::new(&dev, SIZE_OF_A_WINDOW, 1.0, true, true)?;
+    crate::ground::give(&icon(3));
+    for with in [false, true, false, true] {
+        let mut ms = [Vec::new(), Vec::new()];
+        for ui in [&tasks.ui, &settings.ui] {
+            if with { crate::ground::lay(ui) } else { drop(ui.ground.take()) }
+        }
+        for i in 0..1500 {
+            for (n, ms) in ms.iter_mut().enumerate() {
+                let t = Instant::now();
+                let _ = if n == 0 { tasks.frame(1.0 / 165.0)?.0 } else { settings.frame(1.0 / 165.0)?.0 };
+                dev.landed();
+                if i > 100 {
+                    ms.push(t.elapsed().as_secs_f32() * 1000.0);
+                }
+            }
+        }
+        for (name, mut ms) in ["charts", "settings"].into_iter().zip(ms) {
+            ms.sort_by(f32::total_cmp);
+            let at = |p: f32| ms[((ms.len() - 1) as f32 * p) as usize];
+            println!("{name}, {}: p50 {:.2}, p95 {:.2}, p99 {:.2} ms", if with { "colours" } else { "plain" }, at(0.5), at(0.95), at(0.99));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+const SIZE_OF_A_WINDOW: (u32, u32) = (960, 700);
+
 /// A round picture with rings of colour: something a filter has work with.
 fn icon(n: usize) -> Image {
     const S: usize = 128;

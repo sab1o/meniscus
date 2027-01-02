@@ -1,17 +1,20 @@
 //! The pointer, the springs behind every control, and the board they are drawn on.
 
 use crate::ink::Ink;
+use crate::mood::Moods;
 use crate::paint::{Paint, Side, Weight};
 use crate::pen;
 use render::Device;
+use render::glass::Canvas;
 use render::glass::board::{Board, Light, Pane};
 use render::glass::geometry::{Point, Rect, point};
 use render::glass::recipe::{Recipe, Tone};
-use render::glass::spring::{FINE, LENGTH, Spring};
+use render::glass::spring::{FINE, LENGTH, Spring, elasticity};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::rc::Rc;
+use windows::Win32::Graphics::Direct2D::ID2D1Bitmap1;
 use windows::Win32::UI::Input::KeyboardAndMouse::{VIRTUAL_KEY, VK_LEFT, VK_RIGHT};
 use windows_core::Result;
 
@@ -86,16 +89,21 @@ impl Touch {
 
 /// A button that is a menu now, or was clicked to become one: see [`Ui::turns`].
 struct Source {
+    id: Id,
     at: Rect,
     look: Option<Recipe>,
     face: Rc<dyn Fn(&Ui, Rect)>,
     seen: u64,
+    visible: bool,
 }
 
 pub struct Ui {
     pub board: Board,
     pub paint: Paint,
     pub ink: Ink,
+    /// The shell's own look, dark or light: see [`Ui::stand`].
+    night: bool,
+    moods: Moods,
     pub pointer: Pointer,
     /// Changes at once instead of moving: the user's own "Reduce motion".
     pub still: bool,
@@ -116,11 +124,13 @@ pub struct Ui {
     /// A menu was opened: whoever has the window takes this after the frame and has the others close theirs.
     pub menued: Cell<bool>,
     /// The buttons that are menus in this frame, and what is known of them.
-    gone: RefCell<Vec<Rect>>,
+    gone: RefCell<Vec<(Option<Id>, Rect)>>,
     sources: RefCell<Vec<Source>>,
     /// The name of what the pointer is on, and the one shown last.
     hints: RefCell<[Option<(String, Rect)>; 2]>,
     hint_rect: Cell<Option<Rect>>,
+    /// A column at the side of the screen, from its left to its right edge: what is in it is named beside it.
+    pub beside: Cell<Option<(f32, f32)>>,
     /// Where the pointer was while what lies under it turned: no names until it moves from there.
     hushed: Cell<Option<Option<Point>>>,
     frame: u64,
@@ -128,6 +138,11 @@ pub struct Ui {
     held_on: Cell<bool>,
     /// The values asked for since [`Ui::noted`] began.
     notes: RefCell<Option<Vec<(Id, u8)>>>,
+    /// Rows of a menu whose words are on their way with the pane that came out of them: those of the last frame, and of
+    /// this one.
+    lent: RefCell<[Vec<Rect>; 2]>,
+    /// What the sidebar stands on, where that is not the page.
+    pub ground: RefCell<Option<ID2D1Bitmap1>>,
     dt: f32,
     moving: Cell<bool>,
     /// The hover animation of some control is on its way. It takes frames only where an icon is drawn with it.
@@ -144,9 +159,24 @@ const NEAR: f32 = 0.0025;
 
 /// A press lights the glass for so many seconds at least.
 const FLARE: f32 = 0.1;
-/// How far a button is drawn along by the pointer, and how much longer it gets, at the most: so much of its shorter
-/// side, and no more than so many DIPs.
-const REINS: (f32, f32) = (0.2, 9.0);
+/// A press makes the longer side of a button larger by so much, and that of a card; one smaller than a button less.
+const SWELL: [f32; 2] = [16.0, 4.0];
+const BUTTON: f32 = 44.0;
+/// A pull lengthens glass at this rate, and by this share at most. Its middle goes along by so much of that, and more on
+/// glass that swells more.
+const STRETCH: [f32; 2] = [0.0012, 0.14];
+const LEAN: [f32; 2] = [0.9, 3.0];
+
+/// 0 up to `from`, 1 from `to` on.
+fn ramp(v: f32, from: f32, to: f32) -> f32 {
+    ((v - from) / (to - from)).clamp(0.0, 1.0)
+}
+
+/// How much a press makes glass of this size grow, as a share of it.
+fn swell(r: Rect) -> f32 {
+    let long = r.w.max(r.h).max(1.0);
+    (SWELL[0] + (SWELL[1] - SWELL[0]) * ramp(r.shorter(), 80.0, 140.0)) * (long / BUTTON).min(1.0) / long
+}
 
 /// Whether a menu that came out of `a` belongs to the button in `b`, which may give a little under the press, and gets
 /// wider or narrower to one side with what was picked.
@@ -155,9 +185,8 @@ fn same_place(a: Rect, b: Rect) -> bool {
     (a.center() - b.center()).length() < 4.0 || line && (a.right() - b.right()).abs().min((a.x - b.x).abs()) < 1.0
 }
 
-/// How much of a pane a glass button is: 0 for a small one, 1 for one as large as a card.
-fn bulk(r: Rect) -> f32 {
-    if r.w.max(r.h) < 120.0 { 0.0 } else { ((r.shorter() - 44.0) / 116.0).clamp(0.0, 1.0) }
+fn same_source(id: Option<Id>, r: Rect, s: &Source) -> bool {
+    id.map_or_else(|| same_place(r, s.at), |id| id == s.id)
 }
 
 /// The longest step of one frame, in seconds: after a stall things go on from where they were.
@@ -171,6 +200,8 @@ impl Ui {
             board,
             paint,
             ink: Ink::of(dark),
+            night: dark,
+            moods: Moods::default(),
             pointer: Pointer::default(),
             still: false,
             covered: Cell::new(None),
@@ -186,10 +217,13 @@ impl Ui {
             sources: RefCell::default(),
             hints: RefCell::default(),
             hint_rect: Cell::new(None),
+            beside: Cell::new(None),
             hushed: Cell::new(None),
             frame: 0,
             held_on: Cell::new(false),
             notes: RefCell::new(None),
+            lent: RefCell::default(),
+            ground: RefCell::default(),
             dt: 0.0,
             moving: Cell::new(false),
             acting: Cell::new(false),
@@ -210,6 +244,9 @@ impl Ui {
         let frame = self.frame;
         self.sources.get_mut().retain(|s| s.seen + 2 >= frame);
         self.asked.get_mut().clear();
+        let [last, now] = self.lent.get_mut();
+        std::mem::swap(last, now);
+        now.clear();
         self.lit.get_mut().clear();
         self.paint.turn();
     }
@@ -295,6 +332,79 @@ impl Ui {
         std::mem::replace(&mut self.ink, ink) != ink
     }
 
+    /// As [`Ui::turn_to`], for a surface whose panes go by what is behind them: see [`Ui::stand`].
+    pub fn set_night(&mut self, dark: bool) -> bool {
+        self.night = dark;
+        self.turn_to(Ink::of(dark))
+    }
+
+    /// Looks at what is behind the panes of this frame, where `state` says that it has changed. `new`: panes that
+    /// are only just coming, which wait for the answer. Before [`Ui::begin`].
+    pub fn look(&mut self, under: &Canvas, state: u64, new: impl IntoIterator<Item = Id>) {
+        self.ink = Ink::of(self.night);
+        if self.night {
+            return;
+        }
+        self.moods.round();
+        let now = new.into_iter().any(|who| !self.moods.knows(who));
+        if self.moods.gauge.get_mut().look(self.board.device(), under, state, now) {
+            self.moving.set(true);
+        }
+    }
+
+    /// As [`Ui::look`], at what this frame has drawn so far: for panes over a picture in a window of its own.
+    pub fn look_back(&mut self, state: u64, new: Id) {
+        self.night = self.ink.dark;
+        if self.night {
+            return;
+        }
+        self.moods.round();
+        let now = !self.moods.knows(new);
+        if self.board.look(self.moods.gauge.get_mut(), state, now) {
+            self.moving.set(true);
+        }
+    }
+
+    /// What is drawn from now on stands on `who`, a pane at `r`: in the light its glass and its words go by what is
+    /// behind it, as [`Ui::look`] saw it.
+    pub fn stand(&mut self, who: Id, r: Rect) {
+        if self.night {
+            return;
+        }
+        let s = self.board.scale;
+        let px = Rect::new(r.x * s, r.y * s, r.w * s, r.h * s);
+        let (ink, moving) = self.moods.ink(who, px, self.dt, self.still);
+        self.ink = ink;
+        self.go_on(moving);
+    }
+
+    /// How bright it is behind `r`, from 0 to 1, where [`Ui::look`] saw it.
+    pub fn behind(&self, r: Rect) -> Option<f32> {
+        let s = self.board.scale;
+        self.moods.gauge.borrow().over(Rect::new(r.x * s, r.y * s, r.w * s, r.h * s))
+    }
+
+    /// The same at once, for a pane alone over a picture that stays as it is.
+    pub fn stand_on(&mut self, under: &Canvas, r: Rect) {
+        self.moods = Moods::default();
+        self.look(under, 0, [id(0)]);
+        self.stand(id(0), r);
+    }
+
+    /// What is drawn from now on lies on no pane.
+    pub fn stand_free(&mut self) {
+        self.ink = Ink::of(self.night);
+    }
+
+    /// The words of the row at `r` are drawn by the pane that came out of it: in the next frame the row has none.
+    pub fn lend(&self, r: Rect) {
+        self.lent.borrow_mut()[1].push(r);
+    }
+
+    pub fn lent(&self, r: Rect) -> bool {
+        self.lent.borrow()[0].iter().any(|l| (l.x - r.x).abs() < 2.0 && (l.y - r.y).abs() < 2.0)
+    }
+
     pub fn dt(&self) -> f32 {
         self.dt
     }
@@ -310,7 +420,7 @@ impl Ui {
 
     /// Whether words are white here: always on glass.
     pub fn white(&self) -> bool {
-        self.ink.tone != Tone::Page
+        self.ink.tone.shade() > 0.4
     }
 
     /// Whether anything moved so far, and forgets it: see [`Ui::rests`].
@@ -337,6 +447,7 @@ impl Ui {
 
     /// Nothing moves for a moment: gives back what only drawing needs. The next frame makes it again.
     pub fn rest(&self) {
+        self.moods.gauge.borrow_mut().rest();
         self.paint.rest();
         self.board.rest();
         self.board.device().trim();
@@ -405,6 +516,13 @@ impl Ui {
         self.kept.borrow().get(&(id, part)).map_or(0.0, |k| k.spring.x)
     }
 
+    /// Moves a value by so much at once, whatever it is on its way to: what it belongs to moved.
+    pub fn shift(&self, id: Id, part: u8, by: f32) {
+        if let Some(k) = self.kept.borrow_mut().get_mut(&(id, part)) {
+            k.spring.x += by;
+        }
+    }
+
     /// How fast a value moves, in its own measure a second.
     pub fn speed(&self, id: Id, part: u8) -> f32 {
         self.kept.borrow().get(&(id, part)).map_or(0.0, |k| k.spring.v)
@@ -435,7 +553,7 @@ impl Ui {
     }
 
     /// The light in the glass `area` under the pointer: it comes up where the pointer comes in, follows it, and goes
-    /// out behind it. Under a press it flares, and as that is let go it runs apart over the glass.
+    /// out behind it. Under a press it flares. A small control gleams brighter than a large sheet.
     /// For the [`Pane::light`](render::glass::board::Pane) of a pane at rest.
     pub fn light(&self, id: Id, area: Rect) -> Option<Light> {
         if self.still || self.asleep.get() || self.flat.get() || !cfg!(test) && !render::style::icons_act() {
@@ -453,7 +571,6 @@ impl Ui {
             self.put(id, 242, if on { 1.0 } else { 0.0 });
             if on {
                 self.put(id, 241, FLARE);
-                self.put(id, 244, 0.0);
             }
         }
         let (left, here) = (self.kept(id, 241), self.kept(id, 242) > 0.5);
@@ -474,17 +591,15 @@ impl Ui {
         }
         let goes = |part: u8, on: bool, [up, down]: [f32; 2]| self.spring_within(NEAR, id, part, (0.0, if on { 1.0 } else { 0.0 }), if on { up } else { down }, 1.0);
         let (near, flare) = (goes(245, on, [0.3, 0.55]), goes(243, held, [0.1, 0.5]));
-        let apart = goes(244, !held && flare > NEAR, [0.5; 2]);
         let [x, y] = [246, 247].map(|part| self.spring_within(0.25, id, part, (0.0, self.kept(id, part + 2)), 0.14, 1.0));
-        let (bulk, large) = (bulk(area), area.w.max(area.h) >= 120.0);
-        let (soft, bright) = (0.3 * near, flare * if large { 0.3 - 0.1 * bulk } else { 1.0 });
-        (near.max(flare) > NEAR).then(|| Light {
-            at: Point { x: area.x + x, y: area.y + y },
-            // Only what flared runs apart.
-            reach: (0.75 * area.shorter()).min(80.0) * (1.0 + 3.0 * apart * bright / (bright + soft).max(NEAR)),
-            glow: bright.max(soft),
-            wash: flare * (1.0 - bulk),
-        })
+        let small = 0.42 - 0.25 * ramp(area.w.max(area.h), 80.0, 120.0);
+        let gain = small + (0.08 - small) * ramp(area.shorter(), 80.0, 160.0);
+        let at = Point { x: area.x + x, y: area.y + y };
+        // What stands on a large sheet catches it too.
+        if area.shorter() > 160.0 && self.white() {
+            self.paint.lamp.set((near > NEAR).then_some((at, near)));
+        }
+        (near.max(flare) > NEAR).then(|| Light { at, reach: (1.1 * area.shorter()).clamp(30.0, 80.0), glow: gain * flare.max(0.35 * near) })
     }
 
     pub fn holds(&self, id: Id) -> bool {
@@ -500,9 +615,8 @@ impl Ui {
         let mine = self.holds(id);
         let hover = over && (mine || self.held.get().is_none());
         let held = mine && !self.pointer.released;
-        // A long one takes a little more time, and swings less.
-        let long = if area.w.max(area.h) < 120.0 { 0.0 } else { ((area.w.max(area.h) - 44.0) / 116.0).min(1.0) };
-        let (response, damping) = if held { (0.262 + 0.052 * long, 0.625) } else { (0.4 - 0.04 * long, 0.375 + 0.225 * long) };
+        // The more it swelled, the more it bounces.
+        let (response, damping) = if held { (0.255, 0.61) } else { (0.37, 0.6 - 0.22 * ramp(swell(area), 0.08, 0.19)) };
         let (pressed, lit) = (if held && over { 1.0 } else { 0.0 }, if hover { 1.0 } else { 0.0 });
         let (flex, gives) = self.pull(NEAR, id, 250, (pressed, pressed), response, damping);
         let wash = self.spring_within(NEAR, id, 251, (lit, lit), 0.2, 1.0);
@@ -513,8 +627,8 @@ impl Ui {
         Touch { hover, held, clicked, flex, gives, wash, t: self.act(id, hover, self.pointer.at.is_some_and(|at| at.x >= area.x && at.x < area.right() && at.y >= area.y && at.y < area.bottom())) }
     }
 
-    /// The box of a glass button under the pointer: it rises to it, swells in the hand, and is drawn along a little by a
-    /// pointer that moves away with it, longer that way. However far that goes, it does so by [`REINS`] at the most.
+    /// The box of a glass button under the pointer: it rises to it, swells in the hand, stretches along the way of a
+    /// pointer that moves away with it as much as it narrows across that, and leans after it.
     pub fn give(&self, id: Id, touch: &Touch, r: Rect) -> Rect {
         // Parts 239 and 240: where it was taken hold of. 253 and 254: how far the pointer went from there.
         let drawn = [0, 1].map(|n: u8| {
@@ -523,33 +637,33 @@ impl Ui {
                 if self.pointer.pressed {
                     self.put(id, 239 + n, at);
                 }
-                let far = at - self.kept(id, 239 + n);
-                self.put(id, 253 + n, far);
-                return far;
             }
-            let (far, moving) = self.pull(LENGTH, id, 253 + n, (0.0, 0.0), 0.363, 0.5);
+            let (goal, pace) = at.map_or((0.0, (0.37, 0.5)), |at| (at - self.kept(id, 239 + n), (0.25, 0.65)));
+            let (far, moving) = self.pull(LENGTH, id, 253 + n, (0.0, goal), pace.0, pace.1);
             GIVES.set(GIVES.get() || moving);
             far
         });
-        let (long, short) = (r.w.max(r.h).max(1.0), r.shorter().max(1.0));
-        let most = (REINS.0 * short).min(REINS.1);
-        let goes = drawn.map(|far| most * (0.05 * far / most).tanh());
-        let far = drawn[0].hypot(drawn[1]).max(1.0);
-        let longer = |n: usize, thin: f32| {
-            let (side, by) = ([r.w, r.h][n].max(1.0), 4.0 / r.h.max(1.0) * (drawn[n] * drawn[n] / far / long) * thin.min(1.0));
-            most * (by * side / most).tanh() / side
-        };
-        let (near, lift) = (1.0 + 1.5 * touch.wash / long, (13.5 / r.w.max(1.0)).clamp(0.032, 0.108) * touch.flex());
-        let (w, h) = (near + lift + longer(0, r.w / r.h.max(1.0)), near + 0.85 * lift + longer(1, r.h / r.w.max(1.0)));
-        Rect::around(r.center() + point(goes[0], goes[1]), r.w * w, r.h * h)
+        let give = elasticity();
+        let swell = give * swell(r);
+        let size = 1.0 + 1.5 * touch.wash / r.w.max(r.h).max(1.0) + swell * touch.flex();
+        let far = drawn[0].hypot(drawn[1]);
+        if give == 0.0 || far < 0.01 {
+            return Rect::around(r.center(), r.w * size, r.h * size);
+        }
+        let way = drawn.map(|d| d / far);
+        let reach = (way[0].abs() * r.w + way[1].abs() * r.h) / 2.0;
+        let limit = STRETCH[1] * give.min(1.3);
+        let stretch = limit * (STRETCH[0] * swell * far * far / (limit * (far + reach).max(1.0))).tanh();
+        // All of it where it is pulled along an axis, none along the diagonal.
+        let longer = stretch * (way[0] * way[0] - way[1] * way[1]);
+        let lean = stretch * (1.0 + swell) * (LEAN[0] + LEAN[1] * swell);
+        Rect::around(r.center() + point(lean * way[0] * r.w, lean * way[1] * r.h), r.w * size * (1.0 + longer), r.h * size * (1.0 - longer))
     }
 
     /// The light under the pointer in a button that is painted on glass, `r` with this corner.
     pub fn shine(&self, id: Id, r: Rect, radius: f32) {
         if let Some(l) = self.light(id, r) {
-            let bright = if self.white() { [0.05, 0.3] } else { [0.1, 0.8] };
-            self.paint.plate(r, radius, crate::ink::white(bright[0] * l.wash));
-            self.paint.glow_in(r, radius, l.at, 2.6 * l.reach, crate::ink::white(bright[1] * l.glow));
+            self.paint.glow_in(r, radius, l.at, 2.6 * l.reach, crate::ink::white(if self.white() { 0.5 } else { 0.9 } * l.glow));
         }
     }
 
@@ -589,6 +703,11 @@ impl Ui {
         self.show_hint_over(None);
     }
 
+    /// Where a hint is shown, or will be.
+    pub fn hinted(&self) -> Option<Rect> {
+        self.hint_rect.get().or_else(|| self.hints.borrow()[0].as_ref().map(|h| h.1))
+    }
+
     /// Same as [`Self::show_hint`], bending `under` when drawing on a transparent surface.
     pub fn show_hint_over(&self, under: Option<&render::glass::Canvas>) {
         let key = id("hint");
@@ -610,14 +729,20 @@ impl Ui {
         };
         let room = self.board.bounds();
         let w = self.paint.width(name, 13.0, Weight::Medium) + 26.0;
-        // Above it, or under it where there is no room.
+        // Above it, or under it where there is no room. What stands in a column at the side of the screen has others there:
+        // it is named beside that.
         let above = area.y - 38.0 > 4.0;
-        let goal = area.center().x.clamp(w / 2.0 + 6.0, (room.w - w / 2.0 - 6.0).max(w / 2.0 + 6.0));
+        let column = self.beside.get().filter(|(from, to)| area.x >= from - 1.0 && area.right() <= to + 1.0);
+        let out = 10.0 + w / 2.0 - 5.0 * (1.0 - seen);
+        let goal = match column {
+            Some((from, to)) => if from + to < room.w { to + out } else { from - out },
+            None => area.center().x.clamp(w / 2.0 + 6.0, (room.w - w / 2.0 - 6.0).max(w / 2.0 + 6.0)),
+        };
         if was < 0.02 {
             self.put(key, 2, goal);
         }
         let x = self.spring(key, 2, goal, 0.26, 0.86);
-        let y = if above { area.y - 21.0 + 5.0 * (1.0 - seen) } else { area.bottom() + 21.0 - 5.0 * (1.0 - seen) };
+        let y = if column.is_some() { self.spring(key, 3, area.center().y, if was < 0.02 { 0.001 } else { 0.26 }, 0.86) } else if above { area.y - 21.0 + 5.0 * (1.0 - seen) } else { area.bottom() + 21.0 - 5.0 * (1.0 - seen) };
         let r = Rect::around(point(x, y), w, 29.0);
         self.hint_rect.set(Some(r));
         let pane = Pane { look: Recipe::hint(self.tone()), opacity: seen, ..Pane::new(r, 14.5, self.tone()) };
@@ -625,37 +750,53 @@ impl Ui {
         self.paint.text(r, name, 13.0, Weight::Medium, Side::Middle, crate::ink::faded(self.ink.text, seen));
     }
 
-    /// The button in `r` opens a menu, and turns into it: `look` is its glass, if it is made of some, and `face` draws
-    /// what is on it. True while it is that menu: it is not to be drawn then.
-    pub fn turns(&self, r: Rect, clicked: bool, look: Option<Recipe>, face: impl Fn(&Self, Rect) + 'static) -> bool {
-        let gone = self.gone.borrow().iter().any(|g| same_place(*g, r));
+    /// The button `id` in `r` opens a menu, and turns into it: `look` is its glass, if it is made of some, and `face`
+    /// draws what is on it. True while it is that menu: it is not to be drawn then.
+    pub fn turns(&self, id: Id, r: Rect, clicked: bool, look: Option<Recipe>, face: impl Fn(&Self, Rect) + 'static) -> bool {
+        let gone = self.gone.borrow().iter().any(|&(gid, gr)| gid.map_or_else(|| same_place(gr, r), |gid| gid == id));
         if !gone && !clicked {
             return false;
         }
+        let b = self.board.bounds();
+        let inside = |a: Rect, p: Point| p.x >= a.x && p.x < a.right() && p.y >= a.y && p.y < a.bottom();
+        // A partial cover (such as a scrolled page's header) hides a button that moved under it; a full-window cover
+        // only blocks the pointer behind an open menu.
+        let covered = self.covered.get().is_some_and(|c| c != b && inside(c, r.center()));
+        let visible = inside(b, r.center()) && !covered;
         let mut all = self.sources.borrow_mut();
-        let known = all.iter().position(|s| same_place(s.at, r));
+        let known = all.iter().position(|s| s.id == id);
         if let Some(i) = known {
             all.swap_remove(i);
         }
-        all.push(Source { at: r, look, face: Rc::new(face), seen: self.frame });
-        gone && known.is_some()
+        all.push(Source { id, at: r, look, face: Rc::new(face), seen: self.frame, visible });
+        gone && visible && known.is_some()
     }
 
-    /// Said in every frame by the menu that the button in `r` has become. Whether that button is known.
-    pub fn is_menu(&self, r: Rect) -> bool {
-        self.gone.borrow_mut().push(r);
-        self.sources.borrow().iter().any(|s| same_place(s.at, r))
+    /// The button that stands at `r`, if it has told us of itself.
+    pub fn source_id(&self, r: Rect) -> Option<Id> {
+        self.sources.borrow().iter().find(|s| same_place(s.at, r)).map(|s| s.id)
     }
 
-    /// Where that button is now.
-    pub fn stands(&self, r: Rect) -> Option<Rect> {
-        self.sources.borrow().iter().find(|s| same_place(s.at, r)).map(|s| s.at)
+    /// Said in every frame by the menu that the button `id` (or the one in `r`) has become. Whether that button is known.
+    pub fn is_menu(&self, id: Option<Id>, r: Rect) -> bool {
+        self.gone.borrow_mut().push((id, r));
+        self.sources.borrow().iter().any(|s| same_source(id, r, s))
+    }
+
+    /// Where that button is now (or was on the previous frame, before controls draw in this one).
+    pub fn stands(&self, id: Option<Id>, r: Rect) -> Option<Rect> {
+        self.sources.borrow().iter().find(|s| same_source(id, r, s)).map(|s| s.at)
+    }
+
+    /// Where that button stood in this frame, and whether it is visible there. None if it was not drawn.
+    pub fn stands_now(&self, id: Option<Id>, r: Rect) -> Option<(Rect, bool)> {
+        self.sources.borrow().iter().find(|s| s.seen == self.frame && same_source(id, r, s)).map(|s| (s.at, s.visible))
     }
 
     /// The glass of that button, and what draws its face.
     #[allow(clippy::type_complexity)]
-    pub fn source(&self, r: Rect) -> Option<(Option<Recipe>, Rc<dyn Fn(&Self, Rect)>)> {
-        self.sources.borrow().iter().find(|s| same_place(s.at, r)).map(|s| (s.look, s.face.clone()))
+    pub fn source(&self, id: Option<Id>, r: Rect) -> Option<(Option<Recipe>, Rc<dyn Fn(&Self, Rect)>)> {
+        self.sources.borrow().iter().find(|s| same_source(id, r, s)).map(|s| (s.look, s.face.clone()))
     }
 
     /// This control has gone into the panel it opened. Coming back under a pointer that stayed there it does not play
@@ -745,16 +886,16 @@ mod tests {
         assert!(first.glow > 0.0 && first.glow < 0.15 && moves && (first.at.x, first.at.y) == (12.0, 14.0), "{first:?}");
         let (there, moves) = run(&mut ui, Some(point(12.0, 14.0)), 200);
         let there = there.unwrap();
-        assert!((there.glow, there.wash) == (0.3, 0.0) && !moves);
-        // Pressed it flares, let go it runs apart, and is as before after.
+        assert!((there.glow - 0.35 * 0.42).abs() < 0.001 && !moves);
+        // Pressed it flares, and is as before after.
         (ui.pointer.pressed, ui.pointer.down) = (true, true);
         run(&mut ui, there.at.into(), 1);
         ui.pointer.pressed = false;
         let held = run(&mut ui, there.at.into(), 100).0.unwrap();
-        assert!(held.glow == 1.0 && held.wash == 1.0 && held.reach == there.reach, "{held:?}");
+        assert!((held.glow - 0.42).abs() < 0.001 && held.reach == there.reach, "{held:?}");
         ui.pointer.down = false;
         let after = run(&mut ui, there.at.into(), 12).0.unwrap();
-        assert!(after.glow < 0.8 && after.reach > 1.3 * there.reach, "{after:?}");
+        assert!(after.glow < 0.34 && after.glow > there.glow, "{after:?}");
         let (after, moves) = run(&mut ui, there.at.into(), 300);
         assert!(!moves && after.is_some_and(|l| l.glow == there.glow && l.reach == there.reach), "{after:?}");
         assert!(ui.stirs(Some(point(30.0, 30.0))) && !ui.stirs(Some(point(12.0, 14.0))));
@@ -852,7 +993,7 @@ mod tests {
                     ui.end().unwrap();
                     ui.pointer.pressed = false;
                     let away = (now.center() - r.center()).length();
-                    assert!(n == 0 || away < 13.0 && now.w - held.w < 10.0 && now.h - held.h < 10.0, "{n}: {held:?} {now:?}");
+                    assert!(n == 0 || away < 0.2 * r.w.max(70.0) && now.w < 1.16 * held.w && now.h < 1.16 * held.h, "{n}: {held:?} {now:?}");
                 }
                 held = if n == 0 { now } else { held };
             }

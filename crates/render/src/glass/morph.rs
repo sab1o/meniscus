@@ -3,6 +3,7 @@
 //! second and floats into its place. The button draws together meanwhile and is swallowed by it: a drop as well, it
 //! is drawn out towards the glass that hangs on it, and springs back when that lets go or has sunk into it. On its way
 //! the glass is a strong lens, which its contents swim up through. Closing, all of it runs back into the button.
+//! A large sheet comes out of the middle of its button as a menu does out of a place: the button stays as it is.
 //! Pure: the caller gives the time since its last frame.
 
 use super::geometry::{Point, Rect, point};
@@ -13,6 +14,13 @@ type Pace = (f32, f32);
 /// How the button turns into the sheet, and the sheet into the button.
 const EJECT: Pace = (0.35, 0.75);
 const ABSORB: Pace = (0.49, 0.8);
+/// The same for a menu that comes out of a place.
+const POUR: Pace = (0.32, 0.75);
+const DRAIN: Pace = (0.51, 0.78);
+/// What is on it comes up more slowly than it opens, soft at first, and all of it fades before it is back.
+const ROWS: [Pace; 2] = [(0.15, 1.0), (0.3, 1.0)];
+const ROWS_BLUR: f32 = 9.0;
+const FADES: Pace = (0.15, 1.0);
 /// Those are right for a sheet of this size (the root of its area). A larger one is damped so much less for each time
 /// it is e times as large, so that its swing looks the same, and is quicker by as much: it settles in the same time.
 const LIGHT: f32 = 300.0;
@@ -21,8 +29,10 @@ const HEAVY: f32 = 0.055;
 const DRAW: Pace = (0.21, 1.0);
 /// What throws the glass, rounds it and makes it a lens lets go after so many seconds.
 const LET_GO: f32 = 0.1;
+const POURS: f32 = 0.07;
 /// How far the glass is thrown from its button, how far the button gives as the glass comes back, and how soon.
 const THROW: f32 = 120.0;
+const TOSS: f32 = 80.0;
 const GIVE: f32 = 40.0;
 const KICK: Pace = (0.24, 1.0);
 /// The lens a drop is: how high it is where the glass is `WIDE`, how soon it is there, and how it wears off opening
@@ -57,12 +67,18 @@ const BUTTON: f32 = 44.0;
 const RESHAPE: Pace = (0.32, 0.72);
 
 /// One end of the morph as it is shown: its top left corner, scale, opacity and gaussian blur.
-#[derive(Clone, Copy, Default, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct Layer {
     pub origin: Point,
     pub scale: Point,
     pub opacity: f32,
     pub blur: f32,
+}
+
+impl Default for Layer {
+    fn default() -> Self {
+        Self { origin: Point::default(), scale: Point::default(), opacity: 0.0, blur: 0.0 }
+    }
 }
 
 /// A box that takes on new places without a jump: centre and size.
@@ -99,10 +115,16 @@ pub struct Morph {
     opening: bool,
     /// Whether it comes out of a place and not out of a button.
     pops: bool,
+    /// Whether it leaves its button alone, or is to once it is there.
+    apart: bool,
+    grows_up: bool,
     /// For how long it has gone this way.
     since: f32,
     /// How far along it is: 0 the button, 1 the sheet.
     grown: Spring,
+    /// How much of it all there is, where it has no button to turn into, and of what is on it.
+    shown: Spring,
+    rows: Spring,
     /// The corner of the glass as if it had the width of its sheet.
     round: Spring,
     /// How wide the button is: 0 round, 1 all of it.
@@ -140,8 +162,12 @@ impl Morph {
             sheet: Place::at(goal),
             opening,
             pops,
+            apart: false,
+            grows_up: false,
             since: 0.0,
             grown: Spring::at(end),
+            shown: Spring::at(if pops { end } else { 1.0 }),
+            rows: Spring::at(end),
             round: Spring::at(if opening { goal.w / 2.0 } else { corner }),
             wide: Spring::at(1.0 - end),
             thrown: none,
@@ -151,6 +177,21 @@ impl Morph {
             melt: none,
             flex: none,
         }
+    }
+
+    /// A large sheet, which comes out of the middle of its button and leaves that alone.
+    pub fn apart(from: Rect, goal: Rect, corner: f32) -> Self {
+        Self { pops: true, apart: true, shown: Spring::at(0.0), ..Self::new(from, goal, corner, true) }
+    }
+
+    /// A menu that turned into a large sheet: once it is there it gives its button back.
+    pub fn grow_up(&mut self) {
+        self.grows_up = !self.apart;
+    }
+
+    /// Whether it leaves its button where that is.
+    pub fn leaves_it(&self) -> bool {
+        self.apart
     }
 
     /// Turns around mid-flight: all of it keeps its place and speed.
@@ -181,21 +222,35 @@ impl Morph {
         self.from = from;
     }
 
+    /// Its button is gone: it fades out where it is without turning back into one.
+    pub fn detach(&mut self) {
+        self.pops = true;
+    }
+
+    /// Whether it came out of a button that it still belongs to.
+    pub fn from_button(&self) -> bool {
+        !self.pops
+    }
+
     /// Advances everything. False once all of it rests.
     pub fn step(&mut self, dt: f32) -> bool {
+        if self.grows_up && self.opening && (self.grown.x - 1.0).abs() < 0.01 && self.grown.v.abs() < 0.1 && self.thrown.x < 0.01 {
+            (self.pops, self.apart, self.grows_up) = (true, true, false);
+        }
         // What lets go does so on time, whatever the frame rate.
-        let held = (LET_GO - self.since).clamp(0.0, dt);
+        let held = (if self.pops { POURS } else { LET_GO } - self.since).clamp(0.0, dt);
         let first = held > 0.0 && self.run(held, true);
-        self.since += dt;
         if held < dt { self.run(dt - held, false) } else { first }
     }
 
     fn run(&mut self, dt: f32, held: bool) -> bool {
+        self.since += dt;
         let opening = self.opening;
         let there = |on: bool| if on { 1.0 } else { 0.0 };
         let go = |s: &mut Spring, to: f32, pace: Pace| s.step_within(FINE, to, pace.0, pace.1, dt);
-        let damped = EJECT.1 - HEAVY * self.bulk().ln();
-        let run = if opening { (EJECT.0 * damped / EJECT.1, damped) } else { ABSORB };
+        let [out, back] = if self.pops { [POUR, DRAIN] } else { [EJECT, ABSORB] };
+        let damped = out.1 - HEAVY * self.bulk().ln();
+        let run = if opening { (out.0 * damped / out.1, damped) } else { back };
         let wide = self.sheet.rect().w;
         // Round as a drop, and rounder yet as it leaves; then the corners of the sheet. Changed at rest, as its shape.
         let round = match (opening, held) {
@@ -203,7 +258,11 @@ impl Morph {
             (true, false) => self.corner,
             _ => wide / 2.0,
         };
-        let mut live = held | go(&mut self.grown, there(opening), run);
+        let mut live = held;
+        live |= go(&mut self.grown, there(opening), run);
+        let shown = opening || !self.pops;
+        live |= go(&mut self.shown, there(shown), if opening { run } else { FADES });
+        live |= go(&mut self.rows, there(opening), ROWS[opening as usize]);
         live |= self.round.step_within(LENGTH, round, run.0, run.1, dt);
         live |= go(&mut self.wide, there(!opening), if opening { DRAW } else { ABSORB });
         live |= go(&mut self.thrown, there(held), KICK);
@@ -293,7 +352,7 @@ impl Morph {
         let (home, b, on) = (self.home.rect(), self.drawn(), self.glass().0);
         let off = (b.origin() - home.origin()).length().max((b.right() - home.right()).hypot(b.bottom() - home.bottom()));
         let out = (home.x - on.x).max(home.y - on.y).max(on.right() - home.right()).max(on.bottom() - home.bottom());
-        !self.opening && self.share() < 0.01 && (self.pops || off.max(out) < 0.3)
+        !self.opening && if self.pops { self.shown.x < 0.01 } else { self.share() < 0.01 && off.max(out) < 0.3 }
     }
 
     /// The bead at the button with its corner, and how far it and the drop run into one. None where there is none.
@@ -325,7 +384,7 @@ impl Morph {
 
     /// How much of the glass shows.
     pub fn there(&self) -> f32 {
-        if self.pops { self.share() } else { 1.0 }
+        if self.pops { self.shown.x.clamp(0.0, 1.0) } else { 1.0 }
     }
 
     /// The glass, from the sheet's, 0, to the button's, 1.
@@ -345,7 +404,11 @@ impl Morph {
     pub fn glass(&self) -> (Rect, f32) {
         let (home, sheet, v) = (self.home.rect(), self.sheet.rect(), self.grown.x);
         let seed = 0.5 * if self.pops { PLACE } else { home.h } / sheet.w.max(sheet.h).max(1.0);
-        let k = mix(seed, 1.0, v).max(0.001);
+        // A wide sheet shrinks into its button sooner so it never hangs over it as a large round bulb at the end.
+        let bulk = ((sheet.w * sheet.h).max(0.0).sqrt() / LIGHT).clamp(1.0, 4.0);
+        let power = if self.pops { 1.0 } else { 1.0 + 0.55 * (bulk - 1.0) };
+        let scale = if v < 1.0 { v.max(0.0).powf(power) } else { v };
+        let k = mix(seed, 1.0, scale).max(0.001);
         let past = PAST * self.bulk();
         // As wide as high at first.
         let size = |long: f32| {
@@ -355,7 +418,7 @@ impl Morph {
         let (w, h) = (size(sheet.w), size(sheet.h));
         // The swing is not for the corners: a large sheet's would be all but square for a moment.
         let corner = (self.round.x.max(self.corner) * k).clamp(0.0, w.min(h) / 2.0);
-        let mut c = home.center().lerp(sheet.center(), v) + point(0.0, self.kick(THROW) * self.thrown.x * k);
+        let mut c = home.center().lerp(sheet.center(), v) + point(0.0, self.kick(if self.pops { TOSS } else { THROW }) * self.thrown.x * k);
         // In the row of its button it is no wider than that: a larger one stands on the row, and only its belly is in it.
         let past = self.past();
         if past != 0.0 {
@@ -383,7 +446,12 @@ impl Morph {
         // It stays in the belly of the drop, and goes along with it a little.
         let (b, k) = (self.button(), (self.flex.x * FACE).exp());
         let face = if self.pops { Layer::default() } else { placed(home, Rect::around(b.center(), b.w / k, b.h * k), 1.0 - v) };
-        [face, placed(sheet, self.glass().0, v)]
+        let mut rows = placed(sheet, self.glass().0, v);
+        if self.pops {
+            let there = self.rows.x.clamp(0.0, 1.0);
+            (rows.opacity, rows.blur) = (there, (ROWS_BLUR * (1.0 - there)).hypot(SOFT * p));
+        }
+        [face, rows]
     }
 }
 
@@ -482,27 +550,39 @@ mod tests {
         }
     }
 
-    /// However large, it swings past its end by about as much for its size, in the same time, and stays round.
+    /// A large sheet comes out of its button and goes back, but leaves it alone; what is on it is there with the glass.
     #[test]
-    fn a_large_sheet_swings_like_a_small_one() {
-        let look = |goal: Rect| {
-            let mut m = Morph::new(LOW, goal, 28., true);
-            let (mut t, mut most, mut there, mut square) = (0f32, 0f32, 0f32, f32::MAX);
-            while m.step(1. / 165.) {
-                t += 1. / 165.;
-                let (r, round) = m.glass();
-                most = most.max(r.w / goal.w - 1.);
-                square = square.min(if m.share() > 0.9 { round } else { f32::MAX });
-                if (r.w / goal.w - 1.).abs() > 0.01 {
-                    there = t;
+    fn a_large_sheet_leaves_its_button_alone() {
+        let goal = Rect::new(-150., -230., 960., 605.);
+        for hz in [60., 165.] {
+            let mut m = Morph::apart(LOW, goal, 28.);
+            for opening in [true, false] {
+                m.turn(opening);
+                let (mut t, mut most, mut there, mut was) = (0f32, 0f32, 0f32, m.glass().0);
+                while m.step(1. / hz) && !m.landed() {
+                    t += 1. / hz;
+                    let r = m.glass().0;
+                    assert!(m.bead().is_none() && m.layers()[0].opacity == 0.);
+                    assert!((r.w - was.w).abs() < 10000. / hz, "{was:?} {r:?}");
+                    most = most.max(r.w / goal.w - 1.);
+                    if (r.w / goal.w - 1.).abs() > 0.02 {
+                        there = t;
+                    }
+                    was = r;
                 }
+                assert!(if opening { most > 0.002 && most < 0.08 && there < 0.5 } else { t < 0.6 }, "{most} {there} {t}");
             }
-            (most, there, square)
-        };
-        let (small, large) = (look(Rect::new(200., 20., 250., 356.)), look(Rect::new(-150., -230., 960., 605.)));
-        assert!(large.0 > small.0 && large.0 < 0.06, "{small:?} {large:?}");
-        assert!((large.1 - small.1).abs() < 0.12, "{small:?} {large:?}");
-        assert!(large.2 > 25., "{small:?} {large:?}");
+        }
+        // A menu that became one gives its button back once it is there, without a jump.
+        let mut m = Morph::new(LOW, goal, 28., true);
+        m.grow_up();
+        let mut was = m.glass().0;
+        while m.step(1. / 165.) {
+            let now = m.glass().0;
+            assert!(!m.leaves_it() || (now.w - was.w).abs() < 8., "{was:?} {now:?}");
+            was = now;
+        }
+        assert!(m.leaves_it() && near(was, goal));
     }
 
     #[test]

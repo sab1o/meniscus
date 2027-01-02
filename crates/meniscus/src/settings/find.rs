@@ -83,7 +83,31 @@ const SAME: &[&[&str]] = &[
 
 /// Cards and rows with a new name, and what they were called before: they are still found by that.
 const BEFORE: &[(&str, &str)] = &[
-    ("Clock panel", "Panel behind the clock"),
+    ("Control Center", "Clock panel, panel behind the clock, quick settings"),
+    ("Beside the clock", "Corner"),
+    ("Mode", "Appearance"),
+    ("Text size", "Font and lines, font, font size"),
+    ("Accent color", "Color"),
+    ("Smaller controls everywhere", "Compact"),
+    ("Variant", "Glass transparency, frosted"),
+    ("Hide after", "Hides after"),
+    ("Show again", "Comes back"),
+    ("Sliding speed", "Speed"),
+    ("Web search", "The web"),
+    ("Search results", "Search finds"),
+    ("Search history", "Search habits"),
+    ("Only windows on this screen", "Only from the screen you are on"),
+    ("Include minimized windows", "Minimized windows too"),
+    ("Align to a grid", "Keep icons in rows"),
+    ("Keep the Recycle Bin at the top left", "Lock Recycle Bin"),
+    ("Keep in Pictures > Screenshots", "Save to Pictures"),
+    ("Record in the background", "Keep the last moments of my screen"),
+    ("Show file extensions", "Show file endings"),
+    ("New tabs open", "New ones start at"),
+    ("Reopen the last folders", "Open where I left off"),
+    ("Check for updates automatically", "Tell me when there is an update, update"),
+    ("Use Meniscus for Win+R", "Run box on Windows + R, run, command, win r"),
+    ("Use Meniscus for Win+.", "Emoji picker on Windows + period, emoji"),
     ("System tray", "Hidden icons"),
     ("On-Screen Keyboard", "OSK, onscreen keyboard, touch keyboard, virtual keyboard"),
     ("Keyboard language", "Keyboard layout, input language"),
@@ -156,6 +180,11 @@ fn score(asked: &[String], s: &Spot) -> f32 {
     BEFORE.iter().filter(|b| b.0 == s.name || b.0 == s.card).for_each(|b| other.extend(words(b.1)));
     let parts = [(words(&s.name), 1.0), (words(&s.card), 0.6), (words(s.page), 0.55), (other, 0.6), (words(&s.note), 0.25)];
     let fit = |q: &str| parts.iter().map(|(all, k)| best(q, all) * k).fold(0.0, f32::max);
+    // It was called just that.
+    let joined = asked.join(" ");
+    if BEFORE.iter().filter(|b| b.0 == s.name || b.0 == s.card).any(|b| b.1.split(", ").any(|old| words(old).iter().filter(|w| !EMPTY.contains(&w.as_str())).cloned().collect::<Vec<_>>().join(" ") == joined)) {
+        return 1.05;
+    }
     let mut sum = 0.0;
     for q in asked {
         let mut found = fit(q);
@@ -171,7 +200,8 @@ fn score(asked: &[String], s: &Spot) -> f32 {
         sum += found;
     }
     // Of two that have it all, the one that is called just that, and then the one whose card is.
-    let called = |all: &[String]| !all.is_empty() && all.iter().all(|w| asked.iter().any(|q| fits(q, w) > 0.5));
+    let says = |w: &&String| !EMPTY.contains(&w.as_str());
+    let called = |all: &[String]| all.iter().any(|w| says(&w)) && all.iter().filter(says).all(|w| asked.iter().any(|q| fits(q, w) > 0.5));
     sum / asked.len().max(1) as f32 + if called(&parts[0].0) { 0.04 } else if called(&parts[1].0) { 0.02 } else { 0.0 }
 }
 
@@ -218,64 +248,64 @@ mod tests {
     fn things_are_found_by_what_people_call_them() {
         let all = all();
         for (q, want) in [
-            ("dark mode", "Look: Appearance"),
-            ("theme", "Look: Appearance"),
-            ("accent", "Look: Color"),
+            ("dark mode", "Appearance: Mode"),
+            ("theme", "Appearance: Mode"),
+            ("accent", "Appearance: Accent color"),
             ("autohide taskbar", "Dock: Hide when not in use"),
             ("how do i hide the taskbar", "Dock: Hide when not in use"),
-            ("animations", "Look: Animations in Meniscus"),
+            ("animations", "Appearance: Animations in Meniscus"),
             ("open and save", "Files: Use Files in Open and Save windows"),
             ("save dialog", "Files: Use Files in Open and Save windows"),
-            ("file extensions", "Files: Show file endings"),
+            ("file extensions", "Files: Show file extensions"),
             ("hidden files", "Files: Show hidden files"),
-            ("startup", "About: Start when you sign in"),
+            ("startup", "General: Start when you sign in"),
             ("wsl", "Files: Linux"),
             ("onedrive", "Files: Cloud folders"),
-            ("folder size", "Files: Sizes of folders"),
+            ("folder size", "Files: Folder sizes"),
             ("clipboard history", "Clipboard: Remember what you copy"),
-            ("google", "Launcher: The web"),
-            ("icon size", "Files: Icon size"),
+            ("google", "Start menu: Web search"),
+            ("icon size", "Desktop icons: Size"),
             ("font", "Notepad: Text size"),
             ("wrap lines", "Notepad: Wrap long lines"),
             ("notepad default", "Notepad: Open text files in Notepad"),
             ("version", "About: Version"),
-            ("update", "About: Tell me when there is an update"),
-            ("install updates", "About: Install them while I'm away"),
-            ("upgrade", "About: Check for updates"),
+            ("update", "About: Check for updates automatically"),
+            ("install updates", "About: Install updates while I'm away"),
+            ("upgrade", "About: Check for updates automatically"),
             ("update speed", "Task Manager: Update speed"),
             ("check for updates", "About: Check for updates"),
-            ("autohide delay", "Dock: Hides after"),
-            ("dock speed", "Dock: Speed"),
+            ("autohide delay", "Dock: Hide after"),
+            ("dock speed", "Dock: Sliding speed"),
             ("date format", "Files: Dates"),
             ("iso", "Files: Dates"),
             ("binary", "Files: Sizes"),
             ("decimal units", "Files: Sizes"),
-            ("control center", "Dock: Wi-Fi"),
-            ("quick settings", "Dock: Wi-Fi"),
-            ("music", "Dock: Now playing"),
-            ("media", "Dock: Now playing"),
-            ("calendar", "Dock: Calendar"),
-            ("brightness", "Dock: Brightness slider"),
-            ("battery", "Dock: Battery"),
-            ("language", "Look: Language"),
-            ("translation", "Look: Language"),
-            ("input language", "Dock: Keyboard language"),
-            ("keyboard layout", "Dock: Keyboard language"),
-            ("touch keyboard", "Dock: On-Screen Keyboard"),
-            ("osk", "Dock: On-Screen Keyboard"),
+            ("control center", "Control Center: Wi-Fi"),
+            ("quick settings", "Control Center: Wi-Fi"),
+            ("music", "Control Center: Now playing"),
+            ("media", "Control Center: Now playing"),
+            ("calendar", "Control Center: Calendar"),
+            ("brightness", "Control Center: Brightness slider"),
+            ("battery", "Control Center: Battery"),
+            ("language", "General: Language"),
+            ("translation", "General: Language"),
+            ("input language", "Control Center: Keyboard language"),
+            ("keyboard layout", "Control Center: Keyboard language"),
+            ("touch keyboard", "Control Center: On-Screen Keyboard"),
+            ("osk", "Control Center: On-Screen Keyboard"),
             ("trash in the dock", "Dock: Recycle Bin in the dock"),
-            ("calculator", "Launcher: Answers to sums, units and currencies"),
-            ("habits", "Launcher: Learn from what I pick"),
-            ("forget", "Launcher: Forget what it learned"),
-            ("most used", "Launcher: Order of all apps"),
-            ("launcher size", "Launcher: Launcher size"),
-            ("pinned rows", "Launcher: Rows of pinned apps"),
-            ("app names", "Launcher: App names"),
-            ("shut down button", "Launcher: Shut down button"),
-            ("run", "Launcher: Run box on Windows + R"),
-            ("win r", "Launcher: Run box on Windows + R"),
-            ("command", "Launcher: Run box on Windows + R"),
-            ("emoji", "Launcher: Emoji picker on Windows + ."),
+            ("calculator", "Start menu: Answers to sums, units and currencies"),
+            ("habits", "Start menu: Learn from what I pick"),
+            ("forget", "Start menu: Forget what it learned"),
+            ("most used", "Start menu: Order of all apps"),
+            ("launcher size", "Start menu: Size"),
+            ("pinned rows", "Start menu: Rows of pinned apps"),
+            ("app names", "Start menu: App names"),
+            ("shut down button", "Start menu: Shut down button"),
+            ("run", "Start menu: Use Meniscus for Win+R"),
+            ("win r", "Start menu: Use Meniscus for Win+R"),
+            ("command", "Start menu: Use Meniscus for Win+R"),
+            ("emoji", "Clipboard: Use Meniscus for Win+."),
             ("usb", "Notifications: USB stick notifications"),
         ] {
             assert_eq!(first(q, &all), want, "{q}");
@@ -292,9 +322,9 @@ mod tests {
             }
         }
         for q in ["clock panel", "panel behind the clock"] {
-            assert_eq!(find(q, &all)[0].card, "Clock panel", "{q}");
+            assert_eq!(find(q, &all)[0].card, "Control Center", "{q}");
         }
-        for (q, want) in [("hidden icons", "Dock: System tray"), ("tray", "Dock: System tray"), ("tray arrow", "Dock: System tray")] {
+        for (q, want) in [("hidden icons", "Control Center: System tray"), ("tray", "Control Center: System tray"), ("tray arrow", "Control Center: System tray")] {
             assert_eq!(first(q, &all), want, "{q}");
         }
     }
@@ -302,9 +332,9 @@ mod tests {
     #[test]
     fn a_slip_of_the_fingers_is_forgiven() {
         let all = all();
-        assert_eq!(first("apearance", &all), "Look: Appearance");
+        assert_eq!(first("apearance", &all), "Appearance: Mode");
         assert_eq!(first("recylce bin", &all), "Files: Recycle Bin");
-        assert_eq!(first("minimzed", &all), "Alt+Tab: Minimized windows too");
+        assert_eq!(first("minimzed", &all), "Multitasking: Include minimized windows");
         assert_eq!(first("xqzzt", &all), "");
         assert_eq!(first(" ", &all), "");
     }

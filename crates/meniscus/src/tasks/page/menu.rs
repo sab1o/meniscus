@@ -530,7 +530,7 @@ impl Page {
         const DOES: &str = "Do it as administrator";
         let words = ui.paint.width(&s.words, 15.0, Weight::Bold) + 40.0;
         let more = if s.admin.is_some() { ui.paint.width(DOES, 15.0, Weight::Bold) + 40.0 } else { 0.0 };
-        let r = Rect::around(point(SIDE + (b.w - SIDE) / 2.0, b.bottom() - 46.0 + 8.0 * (1.0 - k)), words + more, 46.0);
+        let r = Rect::around(point((b.w + side::beside(&self.ui, SIDE)) / 2.0, b.bottom() - 46.0 + 8.0 * (1.0 - k)), words + more, 46.0);
         let _ = ui.board.pane(&Pane { look: Recipe::hint(ui.tone()), opacity: k, ..Pane::new(r, r.h / 2.0, ui.tone()) });
         ui.paint.text(Rect::new(r.x, r.y, words, r.h), &s.words, 15.0, Weight::Bold, Side::Middle, faded(ui.ink.text, k));
         if s.admin.is_some() && button(ui, id("as-admin"), Rect::new(r.right() - more - 6.0, r.y + 6.0, more, 34.0), DOES, true) {

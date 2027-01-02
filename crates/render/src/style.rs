@@ -1,7 +1,9 @@
 //! What the user chose about the look, and the file it is kept in. Asked for at every window and in every
 //! event, so the answers come from memory; [`refresh`] reads them again.
 
-use serde_json::{Map, Value};
+use crate::glass::recipe::{self, Glass, Variant};
+use crate::glass::spring::{self, Feel, Kind};
+use serde_json::{Map, Value, json};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{Error, ErrorKind, Read, Result, Write};
@@ -43,19 +45,51 @@ pub struct Look {
     pub calm_icons: bool,
     /// Everything moves a bit faster.
     pub quick: bool,
-    /// From 0, frosted, to 100, clear.
-    pub glass: u32,
+    /// The sidebars of our windows take no colour from the wallpaper.
+    pub plain_sides: bool,
+    pub glass: Glass,
+    pub feel: Feel,
     /// One more than its place in [`LANGUAGES`]. 0: that of Windows.
     pub language: u8,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { theme: Theme::System, reduce_motion: false, calm_icons: false, quick: false, glass: MIDDLE, language: 0 }
+        Self { theme: Theme::System, reduce_motion: false, calm_icons: false, quick: false, plain_sides: false, glass: Glass::default(), feel: Feel::default(), language: 0 }
     }
 }
 
-const MIDDLE: u32 = 50;
+/// What the file says about the glass. What it does not say is as that kind of glass comes.
+fn glass_of(kept: Option<&Value>) -> Glass {
+    let Some(kept) = kept.filter(|v| v.is_object()) else { return Glass::default() };
+    let variant = Variant::ALL.into_iter().find(|v| kept["variant"] == v.name()).unwrap_or_default();
+    let usual = Glass::of(variant);
+    let of = |name: &str, steps: f64, usual: u8| kept[name].as_f64().map_or(usual, |v| (v * steps).round().clamp(0.0, 255.0) as u8);
+    let tint = kept["tint"].as_str().and_then(|t| u32::from_str_radix(t.strip_prefix('#').filter(|t| t.len() == 6)?, 16).ok());
+    Glass {
+        variant,
+        frost: of("frost", 2.0, usual.frost),
+        refraction: of("refraction", 50.0, usual.refraction),
+        dispersion: of("dispersion", 50.0, usual.dispersion),
+        bezel: of("bezel", 1.0, usual.bezel),
+        tint: tint.map_or(usual.tint, |t| [(t >> 16) as u8, (t >> 8) as u8, t as u8]),
+        amount: of("tint_amount", 100.0, usual.amount),
+    }
+    .kept_in()
+}
+
+fn glass_json(g: Glass) -> Value {
+    let [r, gr, b] = g.tint;
+    let of = |v: u8, steps: f64| f64::from(v) / steps;
+    json!({ "variant": g.variant.name(), "frost": of(g.frost, 2.0), "refraction": of(g.refraction, 50.0), "dispersion": of(g.dispersion, 50.0), "bezel": g.bezel, "tint": format!("#{r:02x}{gr:02x}{b:02x}"), "tint_amount": of(g.amount, 100.0) })
+}
+
+fn feel_of(kept: Option<&Value>) -> Feel {
+    let Some(kept) = kept.filter(|v| v.is_object()) else { return Feel::default() };
+    let kind = Kind::ALL.into_iter().find(|k| kept["feel"] == k.name()).unwrap_or_default();
+    let elasticity = kept["elasticity"].as_f64().map_or(Feel::of(kind).elasticity, |v| (v * 20.0).round().clamp(0.0, f64::from(Feel::MOST)) as u8);
+    Feel { kind, elasticity }
+}
 
 impl Look {
     pub fn of(kept: &Map<String, Value>) -> Self {
@@ -66,7 +100,9 @@ impl Look {
             reduce_motion: on("reduce_motion"),
             calm_icons: on("calm_icons"),
             quick: on("quick"),
-            glass: kept.get("glass").and_then(Value::as_u64).filter(|&g| g <= 100).map_or(MIDDLE, |g| g as u32),
+            plain_sides: on("plain_sides"),
+            glass: glass_of(kept.get("glass")),
+            feel: feel_of(kept.get("motion")),
             language: kept.get("language").and_then(Value::as_str).and_then(|c| LANGUAGES.iter().position(|l| l.0 == c)).map_or(0, |n| n as u8 + 1),
         }
     }
@@ -76,7 +112,7 @@ impl Look {
         kept.entry("version").or_insert(3.into());
         kept.insert("theme".into(), self.theme.name().into());
         kept.insert("reduce_motion".into(), self.reduce_motion.into());
-        for (name, on) in [("calm_icons", self.calm_icons), ("quick", self.quick)] {
+        for (name, on) in [("calm_icons", self.calm_icons), ("quick", self.quick), ("plain_sides", self.plain_sides)] {
             if on || kept.contains_key(name) {
                 kept.insert(name.into(), on.into());
             }
@@ -85,13 +121,17 @@ impl Look {
             0 => _ = kept.remove("language"),
             n => _ = kept.insert("language".into(), LANGUAGES[n as usize - 1].0.into()),
         }
-        if self.glass != MIDDLE || kept.contains_key("glass") {
-            kept.insert("glass".into(), self.glass.into());
+        if self.glass != Glass::default() || kept.contains_key("glass") {
+            kept.insert("glass".into(), glass_json(self.glass));
+        }
+        if self.feel != Feel::default() || kept.contains_key("motion") {
+            kept.insert("motion".into(), json!({ "feel": self.feel.kind.name(), "elasticity": f64::from(self.feel.elasticity) / 20.0 }));
         }
     }
 }
 
-/// The look and whether Windows is dark, in one number, so that asking takes no lock. 0: not read yet.
+/// The look and whether Windows is dark, in one number, so that asking takes no lock. 0: not read yet. The glass and the
+/// feel of its springs are kept where they are used.
 static KNOWN: AtomicU32 = AtomicU32::new(0);
 /// Held while they are read, so that an older reading never replaces a newer one.
 static READING: Mutex<()> = Mutex::new(());
@@ -101,15 +141,16 @@ const WINDOWS_DARK: u32 = 1 << 30;
 const STILL: u32 = 1 << 29;
 const CALM: u32 = 1 << 28;
 const QUICK: u32 = 1 << 27;
+const PLAIN: u32 = 1 << 26;
 
 fn packed(look: Look, windows_dark: bool) -> u32 {
     let bit = |on: bool, bit: u32| if on { bit } else { 0 };
-    READ | bit(windows_dark, WINDOWS_DARK) | bit(look.reduce_motion, STILL) | bit(look.calm_icons, CALM) | bit(look.quick, QUICK) | u32::from(look.language) << 10 | (look.theme as u32) << 8 | look.glass
+    READ | bit(windows_dark, WINDOWS_DARK) | bit(look.reduce_motion, STILL) | bit(look.calm_icons, CALM) | bit(look.quick, QUICK) | bit(look.plain_sides, PLAIN) | u32::from(look.language) << 10 | (look.theme as u32) << 8
 }
 
 fn unpacked(known: u32) -> (Look, bool) {
     let theme = Theme::ALL[(known >> 8 & 3) as usize];
-    (Look { theme, reduce_motion: known & STILL != 0, calm_icons: known & CALM != 0, quick: known & QUICK != 0, glass: known & 0xff, language: (known >> 10 & 0x3f) as u8 }, known & WINDOWS_DARK != 0)
+    (Look { theme, reduce_motion: known & STILL != 0, calm_icons: known & CALM != 0, quick: known & QUICK != 0, plain_sides: known & PLAIN != 0, glass: recipe::chosen(), feel: spring::chosen(), language: (known >> 10 & 0x3f) as u8 }, known & WINDOWS_DARK != 0)
 }
 
 fn known() -> (Look, bool) {
@@ -123,7 +164,7 @@ fn known() -> (Look, bool) {
 }
 
 fn read_anew(only_first: bool) {
-    let look = {
+    {
         let _reading = READING.lock().unwrap_or_else(|e| e.into_inner());
         let before = KNOWN.load(Ordering::Acquire);
         if only_first && before != 0 {
@@ -132,10 +173,10 @@ fn read_anew(only_first: bool) {
         // A file that cannot be read just now says nothing new.
         let last = if before == 0 { Look::default() } else { unpacked(before).0 };
         let look = path().and_then(|p| read(&p)).map_or(last, |kept| Look::of(&kept));
+        recipe::choose(look.glass);
+        spring::choose(look.feel);
         KNOWN.store(packed(look, windows_dark()), Ordering::Release);
-        look
-    };
-    crate::glass::recipe::set_clarity(look.glass);
+    }
 }
 
 /// Windows without a word about it is dark.
@@ -352,12 +393,15 @@ mod tests {
     fn every_look_is_read_as_it_was_written() {
         let folder = Folder::new();
         for theme in Theme::ALL {
-            for (glass, reduce_motion) in [(0, false), (50, true), (100, false), (0, true), (50, false), (100, true)] {
-                let new = Look { theme, reduce_motion, calm_icons: glass == 0, quick: glass > 50, glass, language: if glass == 0 { 0 } else { LANGUAGES.len() as u8 } };
+            for (n, reduce_motion) in [(0, false), (1, true), (2, false), (0, true), (1, false), (2, true)] {
+                let glass = Glass { frost: 7, refraction: 3, dispersion: 49, bezel: 9, tint: [1, 160, 255], amount: 33, ..Glass::of(Variant::ALL[n]) };
+                let feel = Feel { elasticity: 13, ..Feel::of(Kind::ALL[n]) };
+                let new = Look { theme, reduce_motion, calm_icons: n == 0, quick: n > 1, plain_sides: n == 1, glass, feel, language: if n == 0 { 0 } else { LANGUAGES.len() as u8 } };
                 assert_eq!(edit(&folder.file(), |l| *l = new).unwrap(), new);
                 assert_eq!(folder.look(), new);
                 for windows in [false, true] {
-                    assert_eq!(unpacked(packed(new, windows)), (new, windows));
+                    let (got, dark) = unpacked(packed(new, windows));
+                    assert_eq!((Look { glass, feel, ..got }, dark), (new, windows));
                 }
             }
         }
@@ -367,7 +411,7 @@ mod tests {
 
     #[test]
     fn nonsense_counts_as_not_said() {
-        for text in [r#"{"theme":"sepia","reduce_motion":"yes"}"#, r#"{"glass":101}"#, r#"{"glass":-1}"#, r#"{"glass":20.5}"#] {
+        for text in [r#"{"theme":"sepia","reduce_motion":"yes"}"#, r#"{"glass":70}"#, r##"{"glass":{"variant":"wood","frost":"much","tint":"#12"}}"##, r#"{"motion":"wild"}"#] {
             assert_eq!(Folder::with(text.as_bytes()).look(), Look::default(), "{text}");
         }
     }

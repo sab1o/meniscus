@@ -53,7 +53,7 @@ pub struct Split {
 /// Virtual locations (`HOME`, `BIN`, network shares `\\...`, archive internals) are kept as-is
 /// so slow or offline network paths never stall the UI thread.
 pub fn existing_ancestor(path: &str) -> String {
-    if path == HOME || path == BIN || path == beyond::NET || path.starts_with(r"\\") || inside::split(path).is_some() {
+    if folder::gathered(path) || path == BIN || path == beyond::NET || path.starts_with(r"\\") || inside::split(path).is_some() {
         return path.to_string();
     }
     let mut cur = path.to_string();
@@ -295,7 +295,7 @@ impl Files {
     pub(super) fn send_to_other(&mut self, move_them: bool) {
         let Some(target) = self.split.as_ref().filter(|s| s.open).map(|s| s.mate.path.clone()) else { return };
         let files = self.picked();
-        if files.is_empty() || target == HOME || target == BIN || target.eq_ignore_ascii_case(&self.path()) {
+        if files.is_empty() || folder::gathered(&target) || target == BIN || target.eq_ignore_ascii_case(&self.path()) {
             return;
         }
         if !self.changeable() {
@@ -307,7 +307,8 @@ impl Files {
     /// Rect of the full content area beside the sidebar (before split, after preview).
     pub(super) fn full_area(&self) -> Rect {
         let b = self.ui.board.bounds();
-        Rect::new(SIDE, 0.0, room(b.w) - pane::WIDE * self.open_by(), b.h - self.foot())
+        let left = self.side_end();
+        Rect::new(left, 0.0, b.w - left - pane::WIDE * self.open_by(), b.h - self.foot())
     }
 
     /// Rect of the active pane's area (same as `full_area()` when not split).
@@ -342,7 +343,7 @@ impl Files {
         }
         let split = self.split.as_ref()?;
         let m = &split.mate;
-        if m.path == HOME {
+        if folder::gathered(&m.path) {
             return None;
         }
         let layout = Layout::new(r.w, m.grid, m.parts.clone(), &self.conf);

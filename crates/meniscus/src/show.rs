@@ -58,6 +58,10 @@ pub trait Page {
     fn ui(&self) -> &Ui;
     fn ui_mut(&mut self) -> &mut Ui;
     fn win(&mut self) -> &mut State;
+    /// Its colours, in the dark or in the light.
+    fn ink(&self, dark: bool) -> Ink {
+        Ink::page(dark)
+    }
     fn frame(&mut self, dt: f32) -> Result<(bool, Vec<Self::Act>)>;
     fn title(&self) -> String;
     /// When it has to be looked at again though nothing moves.
@@ -204,7 +208,7 @@ pub fn inside(r: ui::Rect, p: Point) -> bool {
 
 impl<P: Page> Show<P> {
     pub fn new(dev: &Device, hwnd: HWND, size: (u32, u32), page: P, forced: Option<bool>) -> Result<Self> {
-        let surface = Surface::on(dev, hwnd, size.0, size.1, 2)?;
+        let surface = crate::frame::surface(dev, hwnd, size, dark(forced))?;
         let mouse = (i32::MIN, 0);
         Ok(Self {
             #[cfg(test)]
@@ -283,12 +287,11 @@ impl<P: Page> Show<P> {
     }
 
     fn theme(&mut self) {
-        if self.page.ui_mut().turn_to(Ink::page(dark(self.forced))) {
+        let ink = self.page.ink(dark(self.forced));
+        if self.page.ui_mut().turn_to(ink) {
             self.again();
         }
-        if !self.page.win().full {
-            crate::frame::rim(self.hwnd, self.page.ui().dark());
-        }
+        crate::frame::rim(&self.surface, self.hwnd, self.page.ui().dark());
         self.page.ui_mut().still = !style::motion();
     }
 
@@ -331,8 +334,6 @@ fn whole_screen<H: Host>(hwnd: HWND) {
     unsafe {
         if let Some((r, zoomed)) = before {
             H::with(|w| w.page.win().full = false);
-            crate::frame::round(hwnd, true);
-            H::with(|w| crate::frame::rim(hwnd, w.page.ui().dark()));
             let _ = SetWindowPos(hwnd, None, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_FRAMECHANGED);
             if zoomed {
                 let _ = ShowWindow(hwnd, SW_MAXIMIZE);
@@ -350,8 +351,6 @@ fn whole_screen<H: Host>(hwnd: HWND) {
                 w.before = Some((r, zoomed));
                 w.page.win().full = true;
             });
-            crate::frame::round(hwnd, false);
-            crate::frame::no_rim(hwnd);
             let m = info.rcMonitor;
             let _ = SetWindowPos(hwnd, None, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_NOZORDER | SWP_FRAMECHANGED);
         }
@@ -471,7 +470,10 @@ pub fn proc<H: Host>(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                 w.page.win().gripped = false;
                 w.wake();
             }),
-            WM_NCACTIVATE => return crate::frame::activate(hwnd, wparam),
+            WM_NCACTIVATE => {
+                with(&mut |w| w.surface.awake(wparam.0 != 0));
+                return crate::frame::activate(hwnd, wparam);
+            }
             WM_ACTIVATE if wparam.0 & 0xffff == WA_INACTIVE as usize => with(&mut |w| {
                 w.page.left();
                 w.again();
